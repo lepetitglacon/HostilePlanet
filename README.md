@@ -1,42 +1,215 @@
 # Hostile Planet
 
-Un mod pour [Satisfactory](https://www.satisfactorygame.com/), construit avec le
-[Satisfactory Mod Loader (SML)](https://docs.ficsit.app/satisfactory-modding/latest/index.html).
+> Un mod pour [Satisfactory](https://www.satisfactorygame.com/) où **le monde réagit à ton industrialisation**.
+> La faune n'attaque pas parce qu'un minuteur l'a décidé — elle réagit parce que ton usine est
+> devenue une menace pour la planète.
 
-- **Mod reference** : `HostilePlanet`
-- **Type** : Blueprint + C++ (GameFeature)
-- **Dépendance** : SML `^3.12.0`
-- **Version du jeu** : `>=491125`
+---
+
+## Philosophie
+
+Ce mod s'inspire des attaques de biters de **Factorio**, mais **ne cherche pas à les copier**.
+Satisfactory est plus immersif, en 3D, avec une progression plus lente : des vagues d'attaques trop
+fréquentes deviendraient vite pénibles et casseraient le rythme du jeu.
+
+L'objectif est différent :
+
+> **Faire évoluer le monde pour qu'il réagisse à l'industrialisation du joueur.**
+> La guerre est une *conséquence de la pollution industrielle*, pas une mécanique permanente.
+
+Ce n'est pas un tower defense. C'est une **guerre écologique**.
+
+- **Au début** : le monde est sauvage, les créatures sont neutres — comme le Satisfactory actuel.
+- **Puis l'usine grandit** : plus tu consommes d'énergie, produis, construis et exploites, plus tu
+  génères un **Threat Level**.
+- Les créatures finissent par considérer l'usine comme une menace.
+
+---
+
+## Le Threat Level
+
+Un niveau de menace global, calculé à partir de l'empreinte industrielle du joueur :
+
+```
+Threat = Production
+       + Consommation électrique
+       + Nombre de bâtiments
+       + Pollution
+       + Temps de jeu
+```
+
+- **Il augmente** avec l'activité industrielle.
+- **Il diminue** si l'usine s'arrête ou si certains bâtiments sont détruits.
+
+Le Threat module l'intensité, la fréquence et la spécialisation des attaques.
+
+---
+
+## Les nids (le cœur du système)
+
+Plutôt que des **vagues périodiques** artificielles, les attaques émergent de **nids** :
+
+- Chaque nid **accumule des ressources** au fil du temps.
+- Quand il estime avoir assez de force, il lance une **attaque ciblée**.
+- Plus les infrastructures du joueur sont **proches** ou **perturbent son territoire**, plus cette
+  décision arrive **vite**.
+- **Détruire un nid** réduit durablement la pression dans une région ; en laisser plusieurs prospérer
+  crée naturellement des offensives plus importantes.
+
+Ce modèle rend les attaques moins mécaniques et donne un **vrai choix stratégique** :
+
+1. investir dans des défenses,
+2. partir en expédition pour éliminer des nids,
+3. ou accepter un niveau de menace plus élevé.
+
+Il s'intègre aussi bien mieux à l'exploration propre à Satisfactory qu'un simple minuteur de vagues.
+
+---
+
+## Les phases de la partie
+
+| Phase | Nom | Ce qui se passe |
+|---|---|---|
+| **1** | Exploration | Aucune attaque. Le joueur découvre la map. Comme actuellement. |
+| **2** | Harcèlement | Quelques scouts (ex. 2 chiens, 1 crabe, 1 sanglier) attaquent une petite structure extérieure. *« Il faudrait peut-être protéger mes mineurs. »* → découverte des tourelles. |
+| **3** | Colonisation | Les colonies proches deviennent hostiles. Des groupes (~10 mobs, plusieurs directions) **priorisent les générateurs**. Le joueur construit murs et tours. |
+| **4** | Guerre | Les créatures **se spécialisent** (voir rôles ci-dessous). Il faut mixer les défenses. |
+| **5** | Cataclysme | La planète répond : énormes essaims, **boss**, attaques coordonnées. |
+
+---
+
+## Les biomes = des factions
+
+Chaque biome a sa propre faune, donc ses propres menaces. Les attaques dépendent du **biome**, du
+**niveau industriel** et de la **distance**.
+
+| Biome | Faction |
+|---|---|
+| Grass Fields | Animaux faibles |
+| Rocky Desert | Créatures rapides |
+| Northern Forest | Insectes |
+| Swamp | Créatures toxiques |
+| Dune Desert | Monstres géants |
+| Red Jungle | Très agressifs |
+
+---
+
+## Les ennemis — des rôles, pas juste plus de PV
+
+L'idée n'est pas d'augmenter bêtement les points de vie, mais de créer des **rôles** qui forcent à
+diversifier les défenses.
+
+| Rôle | Comportement |
+|---|---|
+| **Scout** | PV faible, très rapide |
+| **Tank** | Très lent, ~10× PV |
+| **Runner** | Extrêmement rapide |
+| **Flying** | Ignore / contourne les murs |
+| **Burrower** | Passe sous les murs, apparaît derrière les défenses |
+| **Acid** | Détruit les bâtiments |
+| **EMP** | Neutralise / désactive les tours |
+| **Bomber (Suicide)** | Explose au contact |
+| **Healer** | Soigne les autres créatures |
+| **Commander** | Buffe le groupe |
+
+Certains mobs sont **résistants à certains types d'attaque** → chaque défense a ses forces et faiblesses.
+
+---
+
+## Économie de guerre
+
+Une véritable **nouvelle chaîne industrielle**, avec sa propre logistique (chaque tourelle consomme une
+munition différente).
+
+```
+Iron → Steel → Gun Barrel → Turret
+Copper → Powder → Ammo
+```
+
+Puis montée en gamme des munitions :
+
+- Explosive Ammo
+- Incendiary
+- Armor Piercing
+- EMP
+- Missiles
+- Laser Cells
+- Plasma
+- …
+
+---
+
+## Les bâtiments
+
+### Tourelles (progression)
+Mitrailleuse → Canon → Lance-flammes → Laser → Missiles → Artillerie → Railgun
+
+### Supports
+- Radar / Détecteur
+- Mur / Mur renforcé / Porte
+- Projecteur
+- Réparateur automatique
+- Bouclier énergétique
+- Stock de munitions
+- Convoyeur de munitions
+
+---
+
+## Nom du mod
+
+Le nom évoque la **réaction du monde**, pas le tower defense : **Hostile Planet**.
+
+<details>
+<summary>Autres pistes de noms envisagées</summary>
+
+**Immersifs** : Planetary Resistance, Industrial Reckoning, Nature Strikes Back, The Awakening,
+Planet Under Siege, Adaptive Wildlife, Planetfall Defense
+**Style Satisfactory** : Hostile Expansion, Factory Under Siege, FICSIT Defense Initiative,
+FICSIT War Protocol, Planet Defense Program
+**Marquants** : Planetfall, Overrun, Extinction Protocol, War for Massage-2(A-B)b, Siege
+</details>
+
+---
+
+## État du projet
+
+🚧 **Concept / pré-production.** Ce README décrit la vision. L'implémentation démarre.
+
+### Roadmap indicative
+- [ ] Système de **Threat Level** (calcul + persistance)
+- [ ] Système de **nids** (accumulation, décision d'attaque, destruction)
+- [ ] Ciblage IA (priorité générateurs / structures)
+- [ ] Première tourelle + première munition (chaîne `Iron → … → Turret`)
+- [ ] 2-3 rôles d'ennemis (Scout, Tank, Flying)
+- [ ] Phases 1→3
+- [ ] Factions par biome
+- [ ] Boss / phase Cataclysme
+
+---
 
 ## Développement
 
-Ce dépôt contient **uniquement le mod** (`HostilePlanet`). Il se place dans le starter
-project SML sous `Mods/GameFeatures/HostilePlanet/`.
+- **Mod reference** : `HostilePlanet`
+- **Type** : Blueprint + C++ (GameFeature)
+- **Dépendance** : SML `^3.12.0` — **Version du jeu** : `>=491125`
 
-```
-Mods/
-└── GameFeatures/
-    └── HostilePlanet/   ← ce dépôt
-```
+Ce dépôt contient **uniquement le mod**. Il se place dans le starter project SML sous
+`Mods/GameFeatures/HostilePlanet/`.
 
 ### Mise en place
-1. Avoir un environnement de modding Satisfactory fonctionnel (moteur CSS + SML + Wwise).
+1. Environnement de modding Satisfactory fonctionnel (moteur CSS + SML + Wwise).
 2. Cloner ce dépôt dans `SatisfactoryModLoader/Mods/GameFeatures/HostilePlanet`.
-3. Ouvrir `FactoryGame.uproject` dans l'éditeur Unreal, le module se compile automatiquement.
+3. Ouvrir `FactoryGame.uproject` dans l'éditeur Unreal → le module se compile automatiquement.
 
 ### Packaging
-Via le panneau **Alpakit** de l'éditeur (bouton *Alpakit!*), qui produit le `.smod`
-installable par le Satisfactory Mod Manager.
+Via le panneau **Alpakit** de l'éditeur (bouton *Alpakit!*) → produit le `.smod` installable par le
+Satisfactory Mod Manager.
 
-## Structure
+### Structure
 - `Source/HostilePlanet/` — module C++ (`.Build.cs`, `Public/`, `Private/`)
 - `Content/` — assets Blueprint (dont le `GameFeatureData`)
 - `Config/` — configuration du plugin
 - `Resources/Icon128.png` — icône du mod
-
-## Note git-lfs
-Les assets Unreal (`*.uasset`, `*.umap`, …) sont suivis via **git-lfs** (voir `.gitattributes`).
-Après clonage : `git lfs install` puis `git lfs pull` si nécessaire.
 
 ## Licence
 À définir.

@@ -1,9 +1,11 @@
 #include "HP_SpawnCommand.h"
 
+#include "HP_CreatureComponent.h"
 #include "Command/CommandSender.h"
 #include "FGPlayerController.h"
 #include "Creature/FGCreature.h"
 #include "Engine/World.h"
+#include "UObject/ConstructorHelpers.h"
 
 AHP_SpawnCommand::AHP_SpawnCommand()
 {
@@ -11,6 +13,26 @@ AHP_SpawnCommand::AHP_SpawnCommand()
 	Usage = FText::FromString(TEXT("/spawn <type> [nombre] - fait apparaitre des creatures autour de toi"));
 	MinNumberOfArguments = 1;
 	bOnlyUsableByPlayer = true;
+
+	// --- POC cheat : on référence une créature EXISTANTE du jeu (le hog) pour prouver ---
+	// --- que le spawn fonctionne. Le chemin vient du Content Browser de l'éditeur     ---
+	// --- (clic droit sur l'asset Char_Hog -> "Copy Reference"). Format : /Chemin.NomClasse_C ---
+	static ConstructorHelpers::FClassFinder<AFGCreature> HogClass(
+		TEXT("/Game/FactoryGame/Character/Creature/Enemy/Hog/Char_Hog.Char_Hog_C"));
+	if (HogClass.Succeeded())
+	{
+		CreatureClasses.Add(TEXT("hog"), HogClass.Class);
+		// flyer : même corps que le hog, mais on lui colle le rôle Flyer en code (voir plus bas).
+		CreatureClasses.Add(TEXT("flyer"), HogClass.Class);
+	}
+
+	// Ta créature custom (Blueprint enfant de Char_Hog, dans le contenu du mod).
+	static ConstructorHelpers::FClassFinder<AFGCreature> RunnerClass(
+		TEXT("/HostilePlanet/Char_HP_Runner.Char_HP_Runner_C"));
+	if (RunnerClass.Succeeded())
+	{
+		CreatureClasses.Add(TEXT("runner"), RunnerClass.Class);
+	}
 }
 
 EExecutionStatus AHP_SpawnCommand::ExecuteCommand_Implementation(UCommandSender* Sender, const TArray<FString>& Arguments, const FString& Label)
@@ -67,6 +89,24 @@ EExecutionStatus AHP_SpawnCommand::ExecuteCommand_Implementation(UCommandSender*
 		AFGCreature* Creature = World->SpawnActor<AFGCreature>(FoundClass->Get(), Origin + Offset, FRotator::ZeroRotator, SpawnParams);
 		if (Creature)
 		{
+			// On attache la logique custom (composant C++) EN CODE, avec le bon rôle
+			// selon le type demandé -> pas besoin de l'éditeur.
+			EHPCreatureRole CreatureRole = EHPCreatureRole::None;
+			if (RequestedType == TEXT("runner"))
+			{
+				CreatureRole = EHPCreatureRole::Runner;
+			}
+			else if (RequestedType == TEXT("flyer"))
+			{
+				CreatureRole = EHPCreatureRole::Flyer;
+			}
+
+			if (CreatureRole != EHPCreatureRole::None)
+			{
+				UHP_CreatureComponent* Brain = NewObject<UHP_CreatureComponent>(Creature);
+				Brain->Role = CreatureRole;
+				Brain->RegisterComponent();
+			}
 			++SpawnedCount;
 		}
 	}

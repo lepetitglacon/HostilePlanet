@@ -189,6 +189,11 @@ FICSIT War Protocol, Planet Defense Program
 
 ## Développement
 
+> 🛠️ **Tout le guide dev est dans [DEV.md](DEV.md)** : règle d'or **code-first** (le max en C++,
+> le min en Blueprint, pour éviter les rebuilds éditeur), boucle de dev, commandes de cheat,
+> détails complets de l'installation (moteur, msvc-wine, ficsit-cli, jeu Heroic/Proton) et
+> dépannage GPU Linux/Proton.
+
 - **Mod reference** : `HostilePlanet`
 - **Type** : Blueprint + C++ (GameFeature)
 - **Dépendance** : SML `^3.12.0` — **Version du jeu** : `>=491125`

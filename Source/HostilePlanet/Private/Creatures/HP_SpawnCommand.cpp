@@ -1,6 +1,6 @@
-#include "HP_SpawnCommand.h"
+#include "Creatures/HP_SpawnCommand.h"
 
-#include "HP_CreatureComponent.h"
+#include "Creatures/HP_CreatureComponent.h"
 #include "Command/CommandSender.h"
 #include "FGPlayerController.h"
 #include "Creature/FGCreature.h"

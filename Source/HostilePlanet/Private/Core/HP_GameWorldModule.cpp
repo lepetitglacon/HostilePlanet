@@ -1,7 +1,13 @@
-#include "HP_GameWorldModule.h"
+#include "Core/HP_GameWorldModule.h"
 
-#include "HP_PingCommand.h"
-#include "HP_SpawnCommand.h"
+#include "Core/HP_PingCommand.h"
+#include "Creatures/HP_SpawnCommand.h"
+#include "Threat/HP_ThreatCommand.h"
+#include "Threat/HP_ThreatSubsystem.h"
+#include "Siege/HP_DamageCommand.h"
+#include "Siege/HP_SiegeCommand.h"
+#include "Siege/HP_SiegeSubsystem.h"
+#include "Chat/HP_HistoryCommand.h"
 
 UHP_GameWorldModule::UHP_GameWorldModule()
 {
@@ -11,4 +17,14 @@ UHP_GameWorldModule::UHP_GameWorldModule()
 	// Enregistre nos commandes de chat au chargement du monde de jeu.
 	mChatCommands.Add(AHP_PingCommand::StaticClass());  // /hp  -> test pipeline
 	mChatCommands.Add(AHP_SpawnCommand::StaticClass()); // /spawn -> POC créatures
+	mChatCommands.Add(AHP_ThreatCommand::StaticClass()); // /threat -> lire/forcer le Threat Level (module A)
+	mChatCommands.Add(AHP_DamageCommand::StaticClass()); // /dmg -> boucle de siège étape 1 : HP + destruction bâtiment
+	mChatCommands.Add(AHP_SiegeCommand::StaticClass()); // /siege -> boucle de siège étape 2 : mobs qui pathent vers un bâtiment
+	mChatCommands.Add(AHP_HistoryCommand::StaticClass()); // /hist -> outil de dev : inspecte l'historique du chat (UHP_ChatDevSubsystem)
+
+	// Subsystem persistant (AModSubsystem + IFGSaveInterface) : SML le spawn/restaure par nom.
+	// C'est ce qui fait survivre la valeur de Threat à un save/load.
+	ModSubsystems.Add(AHP_ThreatSubsystem::StaticClass());
+	// Chef d'orchestre des vagues de siège, piloté par /siege (start/stop).
+	ModSubsystems.Add(AHP_SiegeSubsystem::StaticClass());
 }

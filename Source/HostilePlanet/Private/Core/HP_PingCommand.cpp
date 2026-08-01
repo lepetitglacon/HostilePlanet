@@ -1,4 +1,4 @@
-#include "HP_PingCommand.h"
+#include "Core/HP_PingCommand.h"
 
 #include "Command/CommandSender.h"
 

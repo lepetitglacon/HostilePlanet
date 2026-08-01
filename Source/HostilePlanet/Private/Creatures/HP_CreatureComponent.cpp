@@ -1,4 +1,4 @@
-#include "HP_CreatureComponent.h"
+#include "Creatures/HP_CreatureComponent.h"
 
 #include "GameFramework/Character.h"
 #include "GameFramework/CharacterMovementComponent.h"

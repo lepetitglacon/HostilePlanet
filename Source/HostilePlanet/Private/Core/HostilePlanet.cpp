@@ -1,6 +1,6 @@
 // Copyright Epic Games, Inc. All Rights Reserved.
 
-#include "HostilePlanet.h"
+#include "Core/HostilePlanet.h"
 
 #define LOCTEXT_NAMESPACE "FHostilePlanetModule"
 

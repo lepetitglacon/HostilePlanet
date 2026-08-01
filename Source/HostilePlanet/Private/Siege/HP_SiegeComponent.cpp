@@ -1,0 +1,517 @@
+#include "Siege/HP_SiegeComponent.h"
+
+#include "Siege/HP_BuildingHealthComponent.h"
+#include "Creature/FGCreature.h"
+#include "Creature/FGAction.h"
+#include "Creature/Actions/FGCreatureActionCharge.h"
+#include "AI/FGCreatureController.h"
+#include "AIController.h"
+#include "BrainComponent.h"
+#include "FGHealthComponent.h"
+#include "FGBuildableSubsystem.h"
+#include "Buildables/FGBuildable.h"
+#include "GameFramework/CharacterMovementComponent.h"
+#include "Engine/World.h"
+#include "TimerManager.h"
+
+UHP_SiegeComponent::UHP_SiegeComponent()
+{
+	PrimaryComponentTick.bCanEverTick = false;
+}
+
+void UHP_SiegeComponent::SetMarchTarget(const FVector& InTarget)
+{
+	MarchTarget = InTarget;
+	bHasMarchTarget = true;
+}
+
+void UHP_SiegeComponent::BeginPlay()
+{
+	Super::BeginPlay();
+
+	// L'IA ne tourne que côté autorité (serveur / solo).
+	if (AActor* Owner = GetOwner())
+	{
+		if (Owner->GetLocalRole() != ROLE_Authority)
+		{
+			return;
+		}
+	}
+
+	// Sens d'orbite tiré au hasard : une horde ne tourne pas toute dans le même sens.
+	bOrbitClockwise = FMath::RandBool();
+
+	// La mort doit couper la boucle IMMÉDIATEMENT : le cadavre reste quelques secondes dans le
+	// monde (ragdoll) et, sans ça, on continuerait à le piloter -> crash différé.
+	if (AFGCreature* Creature = Cast<AFGCreature>(GetOwner()))
+	{
+		if (UFGHealthComponent* Health = Creature->GetHealthComponent())
+		{
+			Health->DeathDelegate.AddDynamic(this, &UHP_SiegeComponent::OnCreatureDied);
+		}
+	}
+
+	if (UWorld* World = GetWorld())
+	{
+		World->GetTimerManager().SetTimer(
+			SiegeTimerHandle, this, &UHP_SiegeComponent::UpdateSiege,
+			UpdateInterval, /*bLoop=*/true, /*FirstDelay=*/0.5f);
+	}
+}
+
+void UHP_SiegeComponent::EndPlay(const EEndPlayReason::Type EndPlayReason)
+{
+	if (AFGCreature* Creature = Cast<AFGCreature>(GetOwner()))
+	{
+		if (UFGHealthComponent* Health = Creature->GetHealthComponent())
+		{
+			Health->DeathDelegate.RemoveDynamic(this, &UHP_SiegeComponent::OnCreatureDied);
+		}
+	}
+
+	StopSiegeLoop();
+	Super::EndPlay(EndPlayReason);
+}
+
+void UHP_SiegeComponent::OnCreatureDied(AActor* DeadActor)
+{
+	StopSiegeLoop();
+}
+
+void UHP_SiegeComponent::StopSiegeLoop()
+{
+	if (UWorld* World = GetWorld())
+	{
+		World->GetTimerManager().ClearTimer(SiegeTimerHandle);
+	}
+
+	// On a lancé la charge nous-mêmes, sans passer par AFGCreatureController::SetCurrentAction :
+	// le controller ne la connaît donc pas et ne la nettoiera pas à la mort. Or une UFGAction est
+	// un FTickableGameObject -> laissée en cours, elle continue de ticker sur une créature morte.
+	if (UFGCreatureActionCharge* Charge = CachedChargeAction.Get())
+	{
+		if (Charge->IsActionExecuting())
+		{
+			Charge->CancelAction();
+		}
+	}
+	CachedChargeAction = nullptr;
+
+	CurrentTarget = nullptr;
+}
+
+void UHP_SiegeComponent::UpdateSiege()
+{
+	AActor* Owner = GetOwner();
+	UWorld* World = GetWorld();
+	if (!Owner || !World)
+	{
+		return;
+	}
+
+	// Filet de sécurité si le delegate de mort n'a pas pu être branché : on ne pilote JAMAIS un mort.
+	AFGCreature* Creature = Cast<AFGCreature>(Owner);
+	if (!Creature || !Creature->IsAliveAndWell())
+	{
+		StopSiegeLoop();
+		return;
+	}
+
+	AFGCreatureController* Controller = EnsureController();
+	if (!Controller)
+	{
+		return; // pas encore possédé : on réessaiera au prochain tick
+	}
+
+	// Coupe le Behavior Tree FG une seule fois, pour qu'il ne re-cible pas le joueur.
+	if (!bBrainStopped)
+	{
+		if (UBrainComponent* Brain = Controller->GetBrainComponent())
+		{
+			Brain->StopLogic(TEXT("HP_Siege"));
+			bBrainStopped = true;
+		}
+	}
+
+	// Prise en main de l'orientation, une seule fois : sans ça le modèle garde le regard hérité
+	// du controller et se déplace en crabe pendant l'orbite.
+	if (!bRotationConfigured)
+	{
+		bRotationConfigured = true;
+
+		// Aucun focus : personne ne force le regard vers un acteur.
+		Controller->ClearFocus(EAIFocusPriority::Gameplay);
+
+		if (UCharacterMovementComponent* Movement = Creature->GetCharacterMovement())
+		{
+			if (bOrientToMovement)
+			{
+				Movement->bOrientRotationToMovement = true;      // le modèle suit sa trajectoire
+				Movement->bUseControllerDesiredRotation = false; // ...et non la rotation du controller
+				Movement->RotationRate = FRotator(0.f, SiegeRotationRate, 0.f);
+			}
+		}
+	}
+	const FVector OwnerLoc = Owner->GetActorLocation();
+	const float Now = World->GetTimeSeconds();
+
+	// Garde la cible tant qu'elle est valable ; sinon cherche le bâtiment suivant.
+	// La cible n'est PAS lâchée parce qu'elle est loin : une fois engagée, la créature va au bout
+	// (sinon, cible détruite + rien à 15 m = créature plantée sur les ruines).
+	AActor* Target = CurrentTarget.Get();
+	if (!IsValidTarget(Target))
+	{
+		Target = nullptr;
+		CurrentTarget = nullptr;
+	}
+	if (!Target)
+	{
+		Target = FindNearestBuildingWithin(TargetSearchRadius);
+		CurrentTarget = Target;
+
+		// La destination de marche suit la nouvelle cible : la marche de repli ne doit jamais
+		// renvoyer vers un bâtiment déjà détruit.
+		if (Target)
+		{
+			MarchTarget = Target->GetActorLocation();
+			bHasMarchTarget = true;
+		}
+	}
+
+	// --- On a une cible : coup au contact + chorégraphie de combat ---
+	if (Target)
+	{
+		// Le coup porte dès qu'on est au contact, quelle que soit la phase (approche/cercle/charge) :
+		// c'est l'impact de la charge comme le grignotage au corps à corps.
+		if (FVector::Dist(OwnerLoc, Target->GetActorLocation()) <= AttackRange && Now - LastAttackTime >= AttackInterval)
+		{
+			LastAttackTime = Now;
+			UHP_BuildingHealthComponent* Health = UHP_BuildingHealthComponent::FindOrAdd(Target);
+			if (Health && Health->ApplyDamage(AttackDamage))
+			{
+				CurrentTarget = nullptr; // détruit -> cible suivante au prochain tour
+				SetPhase(EHPSiegePhase::Approach, Now);
+				return;
+			}
+		}
+
+		// NB : pas de SetAggroForTarget/SetCurrentTarget ici. Testé : l'aggro sur un AFGBuildable
+		// est remise à 0 par le controller (le filtre de perception ne retient que des cibles
+		// "vivantes"), donc la charge native refuse de partir (CanPerformAction=0). En prime,
+		// SetCurrentTarget fixe le FOCUS sur la cible -> la créature regarde le bâtiment en
+		// permanence et se déplace en crabe. On garde donc notre pilotage.
+
+		UpdateCombat(Creature, Controller, Target, OwnerLoc, Now);
+		return;
+	}
+
+	// --- Aucune construction en travers : on marche vers la destination ---
+	ApplyMoveSpeed(Creature, EMoveSpeed::MS_Run);
+
+	if (!bHasMarchTarget || FVector::Dist(OwnerLoc, MarchTarget) <= ReachedRadius)
+	{
+		Controller->StopMovement(); // arrivé (ou pas de destination) -> on attend
+	}
+	else
+	{
+		Controller->MoveToLocation(MarchTarget, AcceptanceRadius, /*bStopOnOverlap=*/true, /*bUsePathfinding=*/true, /*bProjectDestinationToNavigation=*/true);
+	}
+}
+
+AActor* UHP_SiegeComponent::FindNearestBuildingWithin(float MaxRange) const
+{
+	UWorld* World = GetWorld();
+	AActor* Owner = GetOwner();
+	if (!World || !Owner)
+	{
+		return nullptr;
+	}
+
+	AFGBuildableSubsystem* BuildableSub = AFGBuildableSubsystem::Get(World);
+	if (!BuildableSub)
+	{
+		return nullptr;
+	}
+
+	const FVector Origin = Owner->GetActorLocation();
+	AActor* Best = nullptr;
+	// MaxRange <= 0 : recherche illimitée (on repart vers le bâtiment suivant, aussi loin soit-il).
+	float BestDistSq = (MaxRange > 0.f) ? (MaxRange * MaxRange) : TNumericLimits<float>::Max();
+
+	for (AFGBuildable* Buildable : BuildableSub->GetAllBuildablesRef())
+	{
+		if (!IsValidTarget(Buildable))
+		{
+			continue;
+		}
+		const float DistSq = FVector::DistSquared(Origin, Buildable->GetActorLocation());
+		if (DistSq <= BestDistSq)
+		{
+			BestDistSq = DistSq;
+			Best = Buildable;
+		}
+	}
+
+	return Best;
+}
+
+bool UHP_SiegeComponent::IsValidTarget(AActor* Building)
+{
+	// Le dismantle n'est pas instantané : un bâtiment mort peut encore figurer dans la liste du
+	// FGBuildableSubsystem pendant un tick. Sans ce filtre, la créature s'acharne sur un cadavre.
+	if (!IsValid(Building) || Building->IsActorBeingDestroyed())
+	{
+		return false;
+	}
+
+	if (const UHP_BuildingHealthComponent* Health = Building->FindComponentByClass<UHP_BuildingHealthComponent>())
+	{
+		if (Health->GetHealth() <= 0.f)
+		{
+			return false;
+		}
+	}
+
+	return true;
+}
+
+AFGCreatureController* UHP_SiegeComponent::EnsureController()
+{
+	AFGCreature* Creature = Cast<AFGCreature>(GetOwner());
+	if (!Creature || !Creature->IsAliveAndWell())
+	{
+		return nullptr; // jamais de (re)possession sur un cadavre
+	}
+
+	AFGCreatureController* Controller = Creature->GetCreatureController();
+	if (!Controller)
+	{
+		// Possession pas encore faite (les acteurs spawnés au runtime ne sont pas toujours auto-possédés).
+		Creature->SpawnDefaultController();
+		Controller = Creature->GetCreatureController();
+		if (!Controller)
+		{
+			Controller = Cast<AFGCreatureController>(Creature->GetController());
+		}
+	}
+
+	return Controller;
+}
+
+void UHP_SiegeComponent::UpdateCombat(AFGCreature* Creature, AFGCreatureController* Controller, AActor* Target, const FVector& OwnerLoc, float Now)
+{
+	const FVector TargetLoc = Target->GetActorLocation();
+	const float Distance = FVector::Dist(OwnerLoc, TargetLoc);
+
+	// Comportement historique : on fonce droit au but, sans chorégraphie.
+	if (!bUseCirclingBehavior)
+	{
+		ApplyMoveSpeed(Creature, Distance <= ChargeRadius ? EMoveSpeed::MS_Sprint : EMoveSpeed::MS_Run);
+		if (Distance > AttackRange)
+		{
+			Controller->MoveToActor(Target, AcceptanceRadius);
+		}
+		return;
+	}
+
+	switch (Phase)
+	{
+	case EHPSiegePhase::Approach:
+		ApplyMoveSpeed(Creature, EMoveSpeed::MS_Run);
+		Controller->MoveToActor(Target, AcceptanceRadius);
+		if (Distance <= ChargeRadius)
+		{
+			SetPhase(EHPSiegePhase::Circle, Now);
+		}
+		break;
+
+	case EHPSiegePhase::Circle:
+		// La cible s'est éloignée (bâtiment suivant, plus loin) -> on repart en approche.
+		if (Distance > ChargeRadius * 1.5f)
+		{
+			SetPhase(EHPSiegePhase::Approach, Now);
+			break;
+		}
+		ApplyMoveSpeed(Creature, EMoveSpeed::MS_Run);
+		MoveAlongOrbit(Controller, OwnerLoc, TargetLoc);
+		if (Now - PhaseStartTime >= CircleDuration)
+		{
+			SetPhase(EHPSiegePhase::Charge, Now);
+
+			// Point de charge figé MAINTENANT, au-delà de la cible : on traverse en ligne droite
+			// au lieu de re-viser (et donc de courber) à chaque boucle.
+			FVector Direction = TargetLoc - OwnerLoc;
+			Direction.Z = 0.f;
+			if (!Direction.Normalize())
+			{
+				Direction = Creature->GetActorForwardVector();
+			}
+			ChargeDestination = TargetLoc + Direction * ChargeOvershoot;
+		}
+		break;
+
+	case EHPSiegePhase::Charge:
+	{
+		// Charge NATIVE du jeu : elle pilote elle-même déplacement, vitesse et animation.
+		if (UFGCreatureActionCharge* ChargeAction = GetChargeAction(Creature, Controller))
+		{
+			if (ChargeAction->IsActionExecuting())
+			{
+				break; // en cours : on la laisse se dérouler sans interférer
+			}
+			if (bChargeStarted)
+			{
+				SetPhase(EHPSiegePhase::Circle, Now); // charge terminée -> on retourne tourner
+				break;
+			}
+			if (ChargeAction->CanPerformAction() && ChargeAction->ExecuteAction())
+			{
+				bChargeStarted = true;
+				break;
+			}
+			// Indisponible (cooldown, pas de cible valide au sens du jeu...) -> repli ci-dessous.
+		}
+
+		// Repli maison : sprint RECTILIGNE vers le point figé au départ de la charge.
+		// bUsePathfinding=false : avec le navmesh, la trajectoire suivait les coins et courbait.
+		ApplyMoveSpeed(Creature, EMoveSpeed::MS_Sprint);
+		Controller->MoveToLocation(ChargeDestination, AcceptanceRadius,
+			/*bStopOnOverlap=*/true, /*bUsePathfinding=*/false, /*bProjectDestinationToNavigation=*/false);
+
+		// Fin de charge : contact, point atteint, ou sécurité de durée.
+		if (Distance <= AttackRange
+			|| FVector::Dist(OwnerLoc, ChargeDestination) <= AcceptanceRadius
+			|| Now - PhaseStartTime >= ChargeTimeout)
+		{
+			SetPhase(EHPSiegePhase::Circle, Now);
+		}
+		break;
+	}
+	}
+}
+
+FString UHP_SiegeComponent::GetDebugStatus()
+{
+	AFGCreature* Creature = Cast<AFGCreature>(GetOwner());
+	if (!Creature)
+	{
+		return TEXT("owner non-creature");
+	}
+
+	const TCHAR* PhaseName = TEXT("?");
+	switch (Phase)
+	{
+	case EHPSiegePhase::Approach: PhaseName = TEXT("Approche"); break;
+	case EHPSiegePhase::Circle:   PhaseName = TEXT("Cercle");   break;
+	case EHPSiegePhase::Charge:   PhaseName = TEXT("Charge");   break;
+	}
+
+	FString Out = FString::Printf(TEXT("%s | phase=%s | cible=%s"),
+		*Creature->GetName(),
+		PhaseName,
+		CurrentTarget.IsValid() ? *CurrentTarget->GetName() : TEXT("aucune"));
+
+	AFGCreatureController* Controller = Creature->GetCreatureController();
+
+	// Le point clé : l'action Charge native est-elle trouvée, et acceptée ?
+	if (UFGCreatureActionCharge* Charge = GetChargeAction(Creature, Controller))
+	{
+		Out += FString::Printf(TEXT(" | CHARGE trouvee: init=%d cd=%.1fs canPerform=%d executing=%d"),
+			Charge->HasBeenInitialized() ? 1 : 0,
+			Charge->GetRemainingCooldown(),
+			Charge->CanPerformAction() ? 1 : 0,
+			Charge->IsActionExecuting() ? 1 : 0);
+	}
+	else
+	{
+		Out += TEXT(" | CHARGE: aucune action native sur cette creature");
+	}
+
+	if (UCharacterMovementComponent* Movement = Creature->GetCharacterMovement())
+	{
+		const TCHAR* SpeedName = TEXT("?");
+		switch (CurrentMoveSpeed)
+		{
+		case EMoveSpeed::MS_Undefined: SpeedName = TEXT("aucune"); break;
+		case EMoveSpeed::MS_Walk:      SpeedName = TEXT("Walk");   break;
+		case EMoveSpeed::MS_Run:       SpeedName = TEXT("Run");    break;
+		case EMoveSpeed::MS_Sprint:    SpeedName = TEXT("Sprint"); break;
+		}
+		Out += FString::Printf(TEXT(" | allure=%s (%.0f cm/s)"), SpeedName, Movement->MaxWalkSpeed);
+	}
+
+	if (Controller && CurrentTarget.IsValid())
+	{
+		Out += FString::Printf(TEXT(" | aggro=%.0f"), Controller->GetAggroForTarget(CurrentTarget.Get()));
+	}
+
+	return Out;
+}
+
+void UHP_SiegeComponent::SetPhase(EHPSiegePhase NewPhase, float Now)
+{
+	Phase = NewPhase;
+	PhaseStartTime = Now;
+	bChargeStarted = false;
+}
+
+void UHP_SiegeComponent::MoveAlongOrbit(AFGCreatureController* Controller, const FVector& OwnerLoc, const FVector& TargetLoc)
+{
+	// Vecteur cible -> créature projeté au sol : c'est notre position angulaire sur l'orbite.
+	FVector Radial = OwnerLoc - TargetLoc;
+	Radial.Z = 0.f;
+	if (!Radial.Normalize())
+	{
+		Radial = FVector::ForwardVector; // pile au centre : direction arbitraire
+	}
+
+	// On vise le point situé un pas angulaire plus loin sur le cercle -> mouvement tangentiel.
+	const float Step = bOrbitClockwise ? -CircleAngleStep : CircleAngleStep;
+	const FVector NextPoint = TargetLoc + Radial.RotateAngleAxis(Step, FVector::UpVector) * CircleRadius;
+
+	Controller->MoveToLocation(NextPoint, AcceptanceRadius, /*bStopOnOverlap=*/true, /*bUsePathfinding=*/true, /*bProjectDestinationToNavigation=*/true);
+}
+
+UFGCreatureActionCharge* UHP_SiegeComponent::GetChargeAction(AFGCreature* Creature, AFGCreatureController* Controller)
+{
+	// Résolu une seule fois : nullptr est un résultat valide (créature sans charge -> repli).
+	if (bChargeActionResolved)
+	{
+		return CachedChargeAction.Get();
+	}
+	bChargeActionResolved = true;
+
+	if (!Creature)
+	{
+		return nullptr;
+	}
+
+	for (UFGAction* Action : Creature->GetAllCreatureActions())
+	{
+		if (UFGCreatureActionCharge* Charge = Cast<UFGCreatureActionCharge>(Action))
+		{
+			// L'action doit connaître son porteur avant d'être exécutable.
+			if (!Charge->HasBeenInitialized())
+			{
+				Charge->InitializeAction(Controller, Creature);
+			}
+			CachedChargeAction = Charge;
+			return Charge;
+		}
+	}
+
+	return nullptr;
+}
+
+void UHP_SiegeComponent::ApplyMoveSpeed(AFGCreature* Creature, EMoveSpeed DesiredSpeed)
+{
+	if (!Creature || CurrentMoveSpeed == DesiredSpeed)
+	{
+		return; // déjà à cette allure : SetMoveSpeed est une notif serveur, on ne la spamme pas
+	}
+
+	CurrentMoveSpeed = DesiredSpeed;
+
+	// API du jeu : applique la vitesse configurée sur CETTE créature (mMoveSpeedData).
+	Creature->SetMoveSpeed(DesiredSpeed);
+}

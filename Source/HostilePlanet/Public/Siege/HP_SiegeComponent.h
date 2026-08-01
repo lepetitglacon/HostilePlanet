@@ -1,0 +1,215 @@
+#pragma once
+
+#include "CoreMinimal.h"
+#include "Components/ActorComponent.h"
+#include "Creature/FGCreature.h" // EMoveSpeed (vitesses réglées sur la créature)
+#include "HP_SiegeComponent.generated.h"
+
+class AFGCreatureController;
+class UFGCreatureActionCharge;
+
+/** Phase de combat d'une créature de siège face à son bâtiment cible. */
+enum class EHPSiegePhase : uint8
+{
+	/** Trop loin : on marche simplement vers la cible. */
+	Approach,
+	/** Proche : on tourne autour de la cible (feinte) avant de foncer. */
+	Circle,
+	/** On fonce (action Charge native du jeu, ou repli sprint maison). */
+	Charge,
+};
+
+/**
+ * Fait qu'une créature (Hog...) prenne d'assaut les constructions du joueur, l'une après l'autre.
+ *
+ * Modèle (boucle de siège, étapes 2-3-4) :
+ *   - On cible le AFGBuildable le plus proche (TargetSearchRadius, illimité par défaut), on fonce
+ *     dessus (ramming) et on le tape jusqu'à destruction (via son UHP_BuildingHealthComponent).
+ *   - Cible détruite -> on RE-CIBLE le bâtiment suivant, aussi loin soit-il (c'est ce qui évite
+ *     que la créature reste plantée sur les ruines).
+ *   - Plus aucune construction dans le monde -> on se rabat sur la marche vers MarchTarget.
+ *
+ * COMBAT (reprise du feeling vanilla) : Approche -> Cercle -> Charge, en boucle.
+ * La charge réutilise l'action C++ du jeu (UFGCreatureActionCharge, récupérée sur la créature via
+ * GetAllCreatureActions) : on hérite de sa vitesse, ses montages d'anim et son knockback. Le
+ * "tourner autour", lui, n'existe pas en C++ dans le jeu (il vit dans le Behavior Tree/EQS, des
+ * assets binaires) : on le refait ici en orbite calculée.
+ * NB : UFGCreatureActionCharge::ProcessHit ne traite que les AFGCharacterBase -> les dégâts au
+ * bâtiment restent appliqués par nous (UHP_BuildingHealthComponent), pas par la charge.
+ *
+ * Le Behavior Tree FG (qui ciblerait le joueur) est coupé une fois (StopLogic) ; on pilote le
+ * déplacement en code (MoveToActor / MoveToLocation). Autorité serveur uniquement.
+ */
+UCLASS(ClassGroup = (HostilePlanet), meta = (BlueprintSpawnableComponent))
+class HOSTILEPLANET_API UHP_SiegeComponent : public UActorComponent
+{
+	GENERATED_BODY()
+
+public:
+	UHP_SiegeComponent();
+
+	/** Destination de marche (point B). À appeler avant RegisterComponent (voir /siege). */
+	void SetMarchTarget(const FVector& InTarget);
+
+	/** Intervalle (s) de la boucle de décision. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HostilePlanet")
+	float UpdateInterval = 0.5f;
+
+	/** Rayon d'acceptation (cm) des ordres de déplacement. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HostilePlanet")
+	float AcceptanceRadius = 200.f;
+
+	/**
+	 * Rayon (cm) de recherche d'une cible, 0 = illimité (défaut).
+	 * Illimité par défaut : une fois sa cible détruite, la créature doit repartir vers le
+	 * bâtiment suivant même s'il est loin — sinon elle reste plantée sur les ruines.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HostilePlanet")
+	float TargetSearchRadius = 0.f;
+
+	/** Distance (cm) à la destination sous laquelle on considère être arrivé. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HostilePlanet")
+	float ReachedRadius = 600.f;
+
+	/** Distance (cm) au CENTRE du bâtiment sous laquelle le coup porte (impact). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HostilePlanet")
+	float AttackRange = 700.f;
+
+	/** Dégâts par coup. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HostilePlanet")
+	float AttackDamage = 20.f;
+
+	/** Délai (s) entre deux coups (rechargement). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HostilePlanet")
+	float AttackInterval = 1.5f;
+
+	// --- Combat : cercle puis charge (feeling vanilla) ----------------------
+
+	/** Active la boucle Approche -> Cercle -> Charge. Si false : on fonce droit au but (ancien). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HostilePlanet|Combat")
+	bool bUseCirclingBehavior = true;
+
+	/** Distance (cm) à la cible sous laquelle la créature arrête d'approcher et se met à tourner. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HostilePlanet|Combat")
+	float ChargeRadius = 1500.f;
+
+	/** Rayon (cm) de l'orbite décrite autour de la cible pendant la phase Cercle. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HostilePlanet|Combat")
+	float CircleRadius = 900.f;
+
+	/** Durée (s) de la phase Cercle avant de déclencher la charge. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HostilePlanet|Combat")
+	float CircleDuration = 3.f;
+
+	/** Pas angulaire (degrés) parcouru sur l'orbite à chaque boucle de décision. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HostilePlanet|Combat")
+	float CircleAngleStep = 45.f;
+
+	/** Sécurité (s) : durée max d'une charge avant de repasser en Cercle. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HostilePlanet|Combat")
+	float ChargeTimeout = 4.f;
+
+	/** Distance (cm) au-delà de la cible visée par la charge, pour "traverser" au lieu de freiner. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HostilePlanet|Combat")
+	float ChargeOvershoot = 500.f;
+
+	/**
+	 * Oriente le modèle dans sa direction de déplacement (au lieu de garder le regard sur la cible).
+	 * Sans ça la créature se déplace en crabe pendant l'orbite.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HostilePlanet|Combat")
+	bool bOrientToMovement = true;
+
+	/**
+	 * Vitesse de rotation (°/s) pendant le siège. Le hog est à 90°/s hors combat (mDefaultRotationRate),
+	 * ce qui fait des trajectoires molles ; le jeu monte à 360 en combat (mCombatRotationRate).
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HostilePlanet|Combat")
+	float SiegeRotationRate = 360.f;
+
+	/** Résumé lisible de l'état de combat (cheat /siege debug). */
+	FString GetDebugStatus();
+
+protected:
+	virtual void BeginPlay() override;
+	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
+
+private:
+	/** Boucle : cible un bâtiment à portée et le tape, sinon avance vers la destination. */
+	void UpdateSiege();
+
+	/** Branché sur UFGHealthComponent::DeathDelegate : coupe tout dès que la créature meurt. */
+	UFUNCTION()
+	void OnCreatureDied(AActor* DeadActor);
+
+	/** Arrête la boucle et annule la charge en cours (indispensable à la mort : cf. OnCreatureDied). */
+	void StopSiegeLoop();
+
+	/** Bâtiment le plus proche dans MaxRange (0 = illimité), ou nullptr si aucun. */
+	AActor* FindNearestBuildingWithin(float MaxRange) const;
+
+	/** Un bâtiment est-il une cible valable ? (vivant, pas en cours de destruction, HP > 0). */
+	static bool IsValidTarget(AActor* Building);
+
+	/** Récupère le controller IA, en le spawnant si la possession n'a pas encore eu lieu. */
+	AFGCreatureController* EnsureController();
+
+	/**
+	 * Applique une allure via l'API du jeu (AFGCreature::SetMoveSpeed), qui utilise les vitesses
+	 * réglées sur la créature elle-même. Ne JAMAIS forcer MaxWalkSpeed à la main : la valeur lue
+	 * quand le Behavior Tree est coupé est celle de l'état passif (~100 cm/s = un pas de sénateur).
+	 */
+	void ApplyMoveSpeed(AFGCreature* Creature, EMoveSpeed DesiredSpeed);
+
+	// --- Combat ------------------------------------------------------------
+
+	/** Pilote la phase de combat courante (Approche / Cercle / Charge). */
+	void UpdateCombat(AFGCreature* Creature, AFGCreatureController* Controller, AActor* Target, const FVector& OwnerLoc, float Now);
+
+	/** Change de phase et horodate le changement. */
+	void SetPhase(EHPSiegePhase NewPhase, float Now);
+
+	/** Envoie la créature au point suivant de son orbite autour de la cible. */
+	void MoveAlongOrbit(AFGCreatureController* Controller, const FVector& OwnerLoc, const FVector& TargetLoc);
+
+	/** Action Charge native du jeu portée par cette créature, ou nullptr si elle n'en a pas. */
+	UFGCreatureActionCharge* GetChargeAction(AFGCreature* Creature, AFGCreatureController* Controller);
+
+	/** Destination de marche (point B). */
+	FVector MarchTarget = FVector::ZeroVector;
+	bool bHasMarchTarget = false;
+
+	/** Bâtiment actuellement pris pour cible (weak : peut être détruit à tout moment). */
+	TWeakObjectPtr<AActor> CurrentTarget;
+
+	/** Le Behavior Tree a-t-il déjà été coupé ? (une seule fois). */
+	bool bBrainStopped = false;
+
+	/** Temps de jeu (s) du dernier coup, pour le rechargement. */
+	float LastAttackTime = -1000.f;
+
+	/** Dernière allure demandée, pour ne pas re-notifier le serveur à chaque boucle. */
+	EMoveSpeed CurrentMoveSpeed = EMoveSpeed::MS_Undefined;
+
+	/** Phase de combat courante et instant (temps de jeu) de son démarrage. */
+	EHPSiegePhase Phase = EHPSiegePhase::Approach;
+	float PhaseStartTime = 0.f;
+
+	/** La charge a-t-elle déjà été lancée dans la phase Charge courante ? */
+	bool bChargeStarted = false;
+
+	/** Point visé par la charge en cours : figé au départ, pour une trajectoire RECTILIGNE. */
+	FVector ChargeDestination = FVector::ZeroVector;
+
+	/** La configuration de rotation a-t-elle déjà été appliquée ? (une seule fois) */
+	bool bRotationConfigured = false;
+
+	/** Sens de rotation de l'orbite, tiré au hasard par créature (varie le rendu d'une horde). */
+	bool bOrbitClockwise = false;
+
+	/** Action Charge du jeu, résolue une fois (weak : elle appartient à la créature). */
+	TWeakObjectPtr<UFGCreatureActionCharge> CachedChargeAction;
+	bool bChargeActionResolved = false;
+
+	FTimerHandle SiegeTimerHandle;
+};

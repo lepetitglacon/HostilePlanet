@@ -199,12 +199,14 @@ FICSIT War Protocol, Planet Defense Program
 - **Dépendance** : SML `^3.12.0` — **Version du jeu** : `>=491125`
 
 Ce dépôt contient **uniquement le mod**. Il se place dans le starter project SML sous
-`Mods/GameFeatures/HostilePlanet/`.
+`Mods/HostilePlanet/`.
 
 ### Mise en place
 1. Environnement de modding Satisfactory fonctionnel (moteur CSS + SML + Wwise).
-2. Cloner ce dépôt dans `SatisfactoryModLoader/Mods/GameFeatures/HostilePlanet`.
+2. Cloner ce dépôt dans `SatisfactoryModLoader/Mods/HostilePlanet`.
 3. Ouvrir `FactoryGame.uproject` dans l'éditeur Unreal → le module se compile automatiquement.
+   (Sur Linux, pour un simple changement de code : `alpakit.sh`, sans ouvrir l'éditeur — voir
+   [DEV.md](DEV.md).)
 
 ### Packaging
 Via le panneau **Alpakit** de l'éditeur (bouton *Alpakit!*) → produit le `.smod` installable par le
@@ -215,6 +217,15 @@ Satisfactory Mod Manager.
 - `Content/` — assets Blueprint (dont le `GameFeatureData`)
 - `Config/` — configuration du plugin
 - `Resources/Icon128.png` — icône du mod
+- `docs/` — documentation et outils du mod :
+  [`Mob_Hierarchy_Guide.md`](docs/Mob_Hierarchy_Guide.md) (hiérarchie des créatures du jeu),
+  [`blender_satisfactory_mob.py`](docs/blender_satisfactory_mob.py) (générateur de quadrupède riggé
+  pour UE5, à lancer dans Blender)
+- `*.sh` — scripts de build / packaging / éditeur (détaillés dans [DEV.md](DEV.md))
+
+> ℹ️ Tout ce qui concerne le mod (code, docs, scripts, assets) vit **dans ce dossier**. On ne
+> modifie jamais les fichiers du starter project (`Source/FactoryGame/`, `Content/FactoryGame/`) :
+> ce sont des références en lecture seule dont on hérite.
 
 ## Licence
 À définir.

@@ -1,0 +1,178 @@
+#pragma once
+
+#include "CoreMinimal.h"
+#include "Subsystem/ModSubsystem.h"
+#include "FGSaveInterface.h"
+#include "HP_ThreatSubsystem.generated.h"
+
+/** Prévient (UI, bracelet, nids...) quand la valeur globale de Threat change. */
+DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FHPOnThreatChanged, float, NewThreat);
+
+/**
+ * Détail du calcul d'empreinte, terme par terme.
+ * Sert au cheat /threat breakdown pour régler les coefficients en jeu, et au bracelet
+ * s'il veut afficher la répartition.
+ */
+USTRUCT(BlueprintType)
+struct FHPThreatBreakdown
+{
+	GENERATED_BODY()
+
+	// --- Grandeurs brutes lues dans le jeu ---
+	UPROPERTY(BlueprintReadOnly, Category = "HostilePlanet|Threat")
+	int32 NumBuildings = 0;
+
+	UPROPERTY(BlueprintReadOnly, Category = "HostilePlanet|Threat")
+	float PowerConsumedMW = 0.f;
+
+	UPROPERTY(BlueprintReadOnly, Category = "HostilePlanet|Threat")
+	float PlaytimeHours = 0.f;
+
+	// --- Contributions (grandeur × coefficient) ---
+	UPROPERTY(BlueprintReadOnly, Category = "HostilePlanet|Threat")
+	float BuildingsContribution = 0.f;
+
+	UPROPERTY(BlueprintReadOnly, Category = "HostilePlanet|Threat")
+	float PowerContribution = 0.f;
+
+	UPROPERTY(BlueprintReadOnly, Category = "HostilePlanet|Threat")
+	float PlaytimeContribution = 0.f;
+
+	/** Somme des contributions, AVANT clamp à MaxThreat. */
+	UPROPERTY(BlueprintReadOnly, Category = "HostilePlanet|Threat")
+	float Total = 0.f;
+};
+
+/**
+ * Cœur du système de Threat Level (module A du README).
+ *
+ * Détient LA valeur globale de menace (l'empreinte industrielle du joueur), la recalcule
+ * périodiquement, et l'expose. Point d'accès unique lu par tous les autres systèmes.
+ *
+ * Persistance : c'est un AModSubsystem (SML) — donc un Actor spawné/retrouvé par nom via
+ * USubsystemActorManager — qui implémente IFGSaveInterface. La valeur CurrentThreat est
+ * marquée UPROPERTY(SaveGame), donc restaurée depuis la sauvegarde au chargement (un
+ * UWorldSubsystem, lui, repartait toujours de zéro). Enregistré via
+ * UHP_GameWorldModule::ModSubsystems.
+ *
+ * Modèle "Global + pression locale" : CurrentThreat = empreinte globale (nb bâtiments +
+ * conso élec + temps de jeu), recalculée sur timer avec inertie (monte vite, descend lent).
+ * La pression locale des nids s'ajoutera plus tard dans GetThreatAtLocation().
+ */
+UCLASS()
+class HOSTILEPLANET_API AHP_ThreatSubsystem : public AModSubsystem, public IFGSaveInterface
+{
+	GENERATED_BODY()
+
+public:
+	/** Raccourci d'accès depuis n'importe quel UObject ayant un contexte de monde. */
+	static AHP_ThreatSubsystem* Get(const UObject* WorldContext);
+
+	// --- Menace globale -----------------------------------------------------
+
+	UFUNCTION(BlueprintCallable, Category = "HostilePlanet|Threat")
+	float GetThreat() const { return CurrentThreat; }
+
+	/** Force la valeur globale (clampée) ET met le calcul auto en pause. */
+	UFUNCTION(BlueprintCallable, Category = "HostilePlanet|Threat")
+	void SetThreat(float NewThreat);
+
+	/** Ajoute à la valeur globale ET met le calcul auto en pause. */
+	UFUNCTION(BlueprintCallable, Category = "HostilePlanet|Threat")
+	void AddThreat(float Delta);
+
+	// --- Calcul automatique de l'empreinte ----------------------------------
+
+	UFUNCTION(BlueprintCallable, Category = "HostilePlanet|Threat")
+	void SetAutoCompute(bool bEnabled);
+
+	UFUNCTION(BlueprintCallable, Category = "HostilePlanet|Threat")
+	bool IsAutoComputeEnabled() const { return bAutoCompute; }
+
+	/** Calcule l'empreinte MAINTENANT et remplit le détail terme par terme (ne modifie pas l'état). */
+	UFUNCTION(BlueprintCallable, Category = "HostilePlanet|Threat")
+	FHPThreatBreakdown ComputeBreakdown() const;
+
+	// --- Menace ressentie à un endroit --------------------------------------
+
+	/**
+	 * Menace perçue à une position = global (+ pression locale des nids, à venir).
+	 * C'est CETTE méthode que le bracelet doit appeler. Aujourd'hui == GetThreat().
+	 */
+	UFUNCTION(BlueprintCallable, Category = "HostilePlanet|Threat")
+	float GetThreatAtLocation(const FVector& Location) const;
+
+	UPROPERTY(BlueprintAssignable, Category = "HostilePlanet|Threat")
+	FHPOnThreatChanged OnThreatChanged;
+
+	// --- IFGSaveInterface (calqué sur AFGResourceSinkSubsystem) --------------
+
+	virtual bool ShouldSave_Implementation() const override { return true; }
+	virtual void PreSaveGame_Implementation(int32 saveVersion, int32 gameVersion) override {}
+	virtual void PostSaveGame_Implementation(int32 saveVersion, int32 gameVersion) override {}
+	virtual void PreLoadGame_Implementation(int32 saveVersion, int32 gameVersion) override {}
+	virtual void PostLoadGame_Implementation(int32 saveVersion, int32 gameVersion) override {}
+	virtual void GatherDependencies_Implementation(TArray<UObject*>& out_dependentObjects) override {}
+	virtual bool NeedTransform_Implementation() override { return false; }
+
+	// --- Réglages (non sauvegardés : c'est du tuning piloté par le code) -----
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HostilePlanet|Threat")
+	float MaxThreat = 100.f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HostilePlanet|Threat")
+	float RecomputeInterval = 2.f;
+
+	/**
+	 * Inertie : le Threat MONTE vite mais DESCEND lentement.
+	 * Vitesse de montée (points/s). Élevé = quasi instantané.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HostilePlanet|Threat")
+	float ThreatRiseRate = 100.f;
+
+	/** Vitesse de descente (points/s). Faible = la menace persiste. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HostilePlanet|Threat")
+	float ThreatFallRate = 1.f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HostilePlanet|Threat|Coeffs")
+	float WeightBuildings = 0.05f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HostilePlanet|Threat|Coeffs")
+	float WeightPowerMW = 0.05f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HostilePlanet|Threat|Coeffs")
+	float WeightPlaytimeHours = 0.5f;
+
+	/**
+	 * Sonde les IDs de circuit de 0 à cette borne pour agréger la conso élec.
+	 * Contournement : AFGCircuitSubsystem n'expose pas d'énumération publique des circuits.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HostilePlanet|Threat|Coeffs")
+	int32 MaxCircuitProbe = 1024;
+
+protected:
+	// AModSubsystem exige d'appeler Super sur BeginPlay/EndPlay.
+	virtual void BeginPlay() override;
+	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
+
+private:
+	/** Callback du timer : recalcule et applique l'empreinte (avec inertie) si l'auto est actif. */
+	void RecomputeThreat();
+
+	/** Applique une nouvelle valeur globale (clampée) et diffuse le changement. Usage interne. */
+	void ApplyThreat(float NewThreat);
+
+	/** Valeur globale de menace — PERSISTÉE dans la sauvegarde. */
+	UPROPERTY(SaveGame)
+	float CurrentThreat = 0.f;
+
+	/**
+	 * Le calcul auto tourne-t-il ? Persisté (si le joueur l'a figé, ça survit au reload).
+	 * Par défaut OFF : le Threat reste inerte tant qu'on ne l'active pas (`/threat auto on`),
+	 * pour ne pas interférer avec les tests de la boucle de siège / des hordes.
+	 */
+	UPROPERTY(SaveGame)
+	bool bAutoCompute = false;
+
+	FTimerHandle RecomputeTimerHandle;
+};

@@ -1,0 +1,13 @@
+# Game Map Registry
+
+Introduced in SML3.5, the Game Map Registry is a
+[Game Instance](ModModules.md#_game_instance_bound_module_ugameinstancemodule)
+[Subsystem](Subsystems.md)
+that allows mods to add additional game levels without fighting each others' main menu widget blueprint hooks to adjust the level select UI.
+
+SML automatically creates a Game Map Registry entry for the base game’s level and populates it with the original 4 starting locations.
+
+An example custom level and Game Map Registry entry can be found in the Example Mod shipped with the starter project.
+
+Mods can add levels to the registry via SMLGameMapData entries in the
+[Game Instance Module](ModModules.md#_game_instance_bound_module_ugameinstancemodule).

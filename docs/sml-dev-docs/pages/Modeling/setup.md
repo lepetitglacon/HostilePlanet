@@ -1,0 +1,69 @@
+# Setting Up a Workflow
+
+Getting your custom models into the game has a few steps along the way. This process will guide those who already know how to use Blender and already have a modding environment setup. It may help to read about the [different material setups](MainMaterials.md) to get some context.
+
+## Configuring Blender FBX Export
+
+This is focused on setting up export for Blender 2.8 or later, but it may assist the right settings in other programs.
+
+> **💡 TIP**
+>
+> This portion of the documentation was written back when Satisfactory was on UE 4.22.
+> Now that Satisfactory has updated to UE 4.25, we are able to make use of the new
+> Unreal Blender addons, which require UE 4.23 or newer to function.
+> You can find out more about them
+> [here](https://www.unrealengine.com/en-US/blog/download-our-new-blender-addons)
+> if you’re interested, but know that this section of the docs is not yet updated with them in mind.
+
+1. Open up Blender
+2. Open up your `Properties Panel > Scene Properties > Units`
+   1. Ensure the `Unit System` is set to `Metric` (Unreal uses centimeters as its unit)
+   2. Ensure the `Unit Scale` is set to `0.01` (1/100) so that animation data saves correctly.
+   3. If you had to adjust these you will need to scale your mesh and apply it. Your animations will also have to be redone.
+   4. You may also have issues viewing your model, press `n` in a 3D viewport and adjust your `View > View > Clip Start/End` values.
+3. If you have vertex color data to export, be sure the attribute layer is "Face Corner > Byte Color"
+4. Select the objects you wish to export
+5. Open `File > Export > FBX`
+6. On the export options on the right, set the following.
+   1. In the topmost dropdown pick `Restore Operator Defaults` or your UE5 preset if you have one
+   2. Change `Include > Selected Objects` to true
+   3. For Object types only `Armature` and `Mesh` should be on (blue)
+   4. Change `Geometry > Smoothing` to `Face`
+   5. Check `Bake Animation`, and there’s a decision to make
+      1. Only one of `All Actions` or `NLA Strips` should be checked to prevent duplicates.
+      2. Its personal preference but NLA strips are more complex so I recommend unchecking them.
+   6. Back in the topmost dropdown click the plus
+   7. Save this as your default UE5 export and reuse it in the future
+7. Make sure your filename and path are correct
+8. Click `Export FBX` and you’re done
+
+> **⚠️ WARNING**
+>
+> Every time you export you should re-select the preset from the dropdown.
+>
+> Blender will revert to default export options without warning or obvious changes often, it’s safest to develop the habit of re-applying the preset every export.
+
+## Importing meshes and using material instances
+
+The last step of the process is bringing a mesh into unreal and swapping it to correct materials/material instances.
+While you can probably import just fine without any changes there’s several things to look out for: 
+
+* Make sure the `Mesh` section has these settings beyond the obvious like LODs or vertex colours if you have them
+  * Only check `Skeletal Mesh` if you have animation data or need a skeleton
+  * `Remove Degenerates` is checked
+  * `Normal Import Method` is `Import Normals`
+* Ensure that `Miscellaneous > Convert Scene` is checked
+* Make sure `Material` section has these settings
+  * `Search Location` set to `All Assets`
+  * `Material Import Method` set to `Do Not Create Materials`
+* If importing a skeletal mesh there’s a couple more
+  * Make sure `Mesh > Use T0 as Ref Pose` is checked
+  * If your mesh has animations make sure `Import Animations` is checked
+
+Hopefully it will of found the correct materials, but if it hasn’t those should be easy enough to hook up. Track down the [correct materials](MainMaterials.md) and set them on your mesh.
+
+> **⚠️ WARNING**
+>
+> The import menu for a static mesh and a skeletal mesh are different menus with many similar options. E.G. Setting import normals for a static mesh will not be remembered for a skeletal mesh despite being remembered between different static meshes.
+
+Once you have all your new materials made or existing materials assigned you’re good to go. Remember the new meshes and materials have to be in your mod’s folder, but the existing game materials should not be in your mod folder.

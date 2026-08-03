@@ -118,6 +118,31 @@ public:
 	/** Branche les pièces mobiles et active le tick de visée. Appelé par AHP_BuildableTurret::BeginPlay. */
 	void SetAimingParts(USceneComponent* Yaw, USceneComponent* Pitch);
 
+	// --- Chargeur de munitions : translation en boucle ----------------------
+	// Pas de skeletal mesh ni d'Anim Blueprint dans ce mod (règle du skill Blender) : le chargeur est
+	// un Static Mesh Component de plus (tag hp.feed, enfant de la tête), qu'on translate à la main au
+	// tick, exactement comme SlewTowards oriente yaw/pitch à la main. Piloté par la progression de
+	// fabrication native du manufacturer (déjà répliquée pour la barre de rechargement du widget) :
+	// pas de nouveau timer, synchro automatique avec le vrai cycle de tir.
+
+	/** Chargeur (tag hp.feed). Null = tourelle sans pièce de chargement (cheat sur bâtiment quelconque). */
+	UPROPERTY()
+	TObjectPtr<USceneComponent> FeedComponent;
+
+	/** Direction de translation de la bande, dans le repère LOCAL du composant (cf. FEED_AXIS du script
+	 *  Blender -- v3 : verticale, la bande longe le socle jusqu'au canon). Normalisée avant usage. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "HostilePlanet|Turret")
+	FVector FeedLocalAxis = FVector(0.f, 0.f, 1.f);
+
+	/** Débattement de la bande (cm) sur un cycle complet = un maillon (cf. FEED_LINK_GAP du script
+	 *  Blender, en mètres donc FeedTravel = FEED_LINK_GAP * 100). */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "HostilePlanet|Turret")
+	float FeedTravel = 13.f;
+
+	/** Branche le chargeur et capture sa position de repos (modélisée dans Blender). Appelé par
+	 *  AHP_BuildableTurret::BeginPlay ; `Feed` peut être null (mesh sans pièce de chargeur). */
+	void SetFeedPart(USceneComponent* Feed);
+
 	// --- Pilotage du tir : interne (cheat) ou externe (tourelle-machine) -----
 	// Deux modes cohabitent :
 	//  - INTERNE (défaut, cheat /turret sur un bâtiment quelconque) : le composant tire sur son propre
@@ -182,6 +207,13 @@ private:
 
 	/** true si la tourelle possède une tête + un canon à orienter. */
 	bool HasMovingParts() const { return YawComponent && PitchComponent; }
+
+	/** Progression du cycle de fabrication en cours (0..1), lue sur le bâtiment-usine s'il en est un.
+	 *  0 si le propriétaire n'est pas une factory (cheat /turret sur un bâtiment quelconque). */
+	float GetOwnerProductionProgress() const;
+
+	/** Position de repos du chargeur (capturée à SetFeedPart, celle modélisée dans Blender). */
+	FVector FeedRestLocation = FVector::ZeroVector;
 
 	/** Yaw/pitch (deg, repère de l'acteur) pour pointer `WorldTarget`. */
 	void ComputeAimAngles(const FVector& WorldTarget, float& OutYaw, float& OutPitch) const;

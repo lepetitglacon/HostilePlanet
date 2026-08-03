@@ -5,6 +5,7 @@
 #include "HP_BuildableTurret.generated.h"
 
 class UHP_TurretComponent;
+class UHP_TurretLegs;
 class USceneComponent;
 class UFGInventoryComponent;
 class UFGItemDescriptor;
@@ -32,6 +33,13 @@ class UFGRecipe;
  * reprend, termine ses cycles, et tire. L'ARRÊT MANUEL du joueur (bouton standby) prime sur la gate.
  * L'alignement (visée) ne gate PAS la production (sinon les cycles ne finiraient jamais) : il conditionne
  * seulement le DÉGÂT du tir.
+ *
+ * CE QUI EST SPATIAL VIENT DE BLENDER, PAS D'ICI. Les positions des connecteurs (tapis d'entrée, tapis
+ * de sortie, prise électrique) sont lues au BeginPlay sur les SOCKETS du mesh de base — les empties
+ * SOCKET_Input0 / SOCKET_Output0 / SOCKET_Power de docs/blender_satisfactory_turret.py. Pour déplacer
+ * un branchement on bouge l'empty et on réimporte le FBX : aucune ligne à toucher ici. Restent en dur
+ * dans ce fichier les deux choses qu'un mesh ne porte pas : la CLEARANCE (la boîte que l'hologramme
+ * affiche et qui interdit de construire dans un autre bâtiment) et la classe d'hologramme.
  *
  * La VISÉE et les DÉGÂTS restent dans UHP_TurretComponent (le même que le cheat /turret), piloté ici en
  * « external fire control » : il ne tire plus sur son propre timer, c'est le cycle de production qui
@@ -84,9 +92,16 @@ public:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "HostilePlanet|Turret")
 	TObjectPtr<USceneComponent> Root;
 
-	/** Tags que la coquille BP pose sur ses composants mesh mobiles (contrat BP <-> C++). */
+	/** Tags que la coquille BP pose sur ses composants mesh (contrat BP <-> C++). */
 	static const FName TagYaw;   // "hp.yaw"   -> tête pivotante (autour de Z)
 	static const FName TagPitch; // "hp.pitch" -> canon (autour de Y), enfant de la tête
+	static const FName TagBase;  // "hp.base"  -> socle fixe : porte les sockets de connecteurs
+	static const FName TagFeed;  // "hp.feed"  -> chargeur de munitions (translation), enfant de la tête
+
+	/** Sockets attendus sur le mesh de base (créés dans Blender par les empties SOCKET_*). */
+	static const FName SocketInput0;  // "Input0"  -> tapis d'entrée (munitions)
+	static const FName SocketOutput0; // "Output0" -> tapis de sortie (douilles)
+	static const FName SocketPower;   // "Power"   -> prise électrique
 
 	/** Munition consommée (cartouche standard), résolue AU CONSTRUCTEUR. Sert au cheat /turret ammo. */
 	UPROPERTY()
@@ -108,6 +123,10 @@ public:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "HostilePlanet|Turret")
 	TObjectPtr<UFGPowerConnectionComponent> PowerConnection;
 
+	/** Adaptation au terrain irrégulier (sockets foot_01..04 du mesh de base). Voir HP_TurretLegs.h. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "HostilePlanet|Turret")
+	TObjectPtr<UHP_TurretLegs> Legs;
+
 protected:
 	/** Consommation d'un cycle = un coup part. ⚠️ Ce hook tourne sur le THREAD USINE ASYNCHRONE, pas le
 	 *  game thread : on ne fait qu'incrémenter un compteur atomique. Le vrai tir (dégâts/anim, qui DOIT
@@ -117,6 +136,10 @@ protected:
 private:
 	/** Tick serveur (game thread) : draine les tirs en attente (les applique) puis met à jour la gate. */
 	void ServerTurretTick();
+
+	/** Pose Input0 / Output0 / PowerConnection d'après les sockets du mesh de base (Blender fait foi).
+	 *  Retombe sur un placement calculé depuis les bounds pour tout connecteur sans socket. */
+	void PlaceConnectorsFromBaseSockets();
 
 	/** Recalcule la pause effective = arrêt manuel OU pas de cible à portée. N'écrit que sur changement. */
 	void ApplyGate();

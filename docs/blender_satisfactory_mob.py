@@ -224,22 +224,16 @@ def main():
 main()
 
 # ============================================================================
-# EXPORT FBX -> UE5 (reglages recommandes)
+# EXPORT FBX -> UE5
 # ----------------------------------------------------------------------------
-# File > Export > FBX (.fbx). Dans le panneau de droite :
-#   - Selected Objects : COCHE (exporte armature + mesh selectionnes)
+# Skeletal mesh (armature + mesh skinne) : ce mob a une armature, docs/blender_export_fbx.py
+# (generique, meshes seuls) ne convient pas tel quel. Exporte a la main via File > Export > FBX :
+#   - Selected Objects : COCHE (armature + mesh selectionnes)
 #   - Object Types     : Armature + Mesh uniquement
-#   - Transform:
-#       * Scale = 1.00
-#       * Apply Scalings  = "FBX All"
-#       * Forward = "-Z Forward"
-#       * Up      = "Y Up"
-#       * Apply Unit      : COCHE
-#       * Apply Transform : COCHE  (important pour une orientation propre)
-#   - Armature:
-#       * Add Leaf Bones      : DECOCHE  (evite les os "_end" parasites dans UE)
-#       * Primary Bone Axis   = Y
-#       * Secondary Bone Axis = X
+#   - Transform: Scale = 1.00, Apply Scalings = "FBX All", Forward = "-Z Forward", Up = "Y Up",
+#     Apply Unit : COCHE, Apply Transform : COCHE (orientation propre)
+#   - Armature: Add Leaf Bones DECOCHE (evite les os "_end" parasites), Primary Bone Axis = Y,
+#     Secondary Bone Axis = X
 #   - Bake Animation : DECOCHE tant que tu n'as pas d'anim
 #
 # Import dans UE5 :
@@ -247,4 +241,7 @@ main()
 #   - Skeleton : None (cree un nouveau squelette la 1ere fois)
 #   - Import Mesh + Import Normals
 #   - L'os "root" sert de racine pour le root motion.
+#
+# Pour un buildable SANS armature (statique, meme si construit/retouche a la main), c'est
+# docs/blender_export_fbx.py qu'il faut utiliser -- voir sa docstring.
 # ============================================================================

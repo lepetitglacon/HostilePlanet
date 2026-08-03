@@ -44,7 +44,15 @@ void UHP_TurretComponent::SetAimingParts(USceneComponent* Yaw, USceneComponent* 
 	PitchComponent = Pitch;
 	// Le tick sert la visée ET l'acquisition de cible. On l'allume s'il y a des pièces à orienter, ou
 	// en pilotage externe (la machine a besoin d'une cible fraîche pour sa gate, même sans mesh mobile).
-	SetComponentTickEnabled(HasMovingParts() || bExternalFireControl);
+	SetComponentTickEnabled(HasMovingParts() || bExternalFireControl || FeedComponent != nullptr);
+}
+
+void UHP_TurretComponent::SetFeedPart(USceneComponent* Feed)
+{
+	FeedComponent = Feed;
+	// Position modélisée dans Blender = le repos (progression 0). On translate depuis là au tick.
+	FeedRestLocation = Feed ? Feed->GetRelativeLocation() : FVector::ZeroVector;
+	SetComponentTickEnabled(HasMovingParts() || bExternalFireControl || FeedComponent != nullptr);
 }
 
 UHP_TurretComponent* UHP_TurretComponent::FindOrAdd(AActor* Building)
@@ -252,6 +260,14 @@ void UHP_TurretComponent::SlewTowards(const FVector& WorldTarget, float DeltaTim
 	PitchComponent->SetRelativeRotation(FRotator(PitchRot.Pitch, 0.f, 0.f));
 }
 
+float UHP_TurretComponent::GetOwnerProductionProgress() const
+{
+	// AFGBuildableFactory::GetProductionProgress() est déjà répliquée aux clients (elle alimente la
+	// barre de rechargement du widget natif) : dispo serveur ET clients, aucun champ réseau à nous.
+	const AFGBuildableFactory* Factory = Cast<AFGBuildableFactory>(GetOwner());
+	return Factory ? Factory->GetProductionProgress() : 0.f;
+}
+
 bool UHP_TurretComponent::IsAimedAt(const FVector& WorldTarget) const
 {
 	// Sans pièces mobiles (cheat), la tourelle « vise » toujours : tir immédiat, comportement d'origine.
@@ -271,6 +287,14 @@ bool UHP_TurretComponent::IsAimedAt(const FVector& WorldTarget) const
 void UHP_TurretComponent::TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction)
 {
 	Super::TickComponent(DeltaTime, TickType, ThisTickFunction);
+
+	// Chargeur : suit la progression de fabrication, indépendamment de la cible/visée (il continue de
+	// bouger tant qu'un cycle est en cours, même le temps qu'une nouvelle cible soit acquise).
+	if (FeedComponent)
+	{
+		const float Progress = GetOwnerProductionProgress();
+		FeedComponent->SetRelativeLocation(FeedRestLocation + FeedLocalAxis.GetSafeNormal() * FeedTravel * Progress);
+	}
 
 	// Tick = acquisition de cible (+ visée si pièces mobiles). Allumé sur les tourelles à pièces
 	// mobiles OU en pilotage externe (la machine a besoin d'AimTarget frais pour sa gate).

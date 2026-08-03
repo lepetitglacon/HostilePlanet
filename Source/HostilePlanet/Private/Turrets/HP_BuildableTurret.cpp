@@ -3,19 +3,30 @@
 #include "Turrets/HP_TurretComponent.h"
 #include "Turrets/HP_TurretFireRecipe.h"
 #include "Turrets/HP_CasingDescriptor.h"
+#include "Turrets/HP_TurretLegs.h"
 #include "FGInventoryComponent.h"
 #include "FGFactoryConnectionComponent.h"
 #include "FGPowerConnectionComponent.h"
-#include "Hologram/FGBuildableHologram.h"
+#include "Hologram/FGFactoryHologram.h"
+#include "FGClearanceData.h"
 #include "Components/SceneComponent.h"
+#include "Components/StaticMeshComponent.h"
 #include "Resources/FGItemDescriptor.h"
 #include "UObject/ConstructorHelpers.h"
 #include "TimerManager.h"
 #include "Engine/World.h"
 
-// Tags que la coquille BP_Turret doit poser sur ses composants mesh mobiles. Contrat BP <-> C++.
+// Tags que la coquille BP_Turret doit poser sur ses composants mesh. Contrat BP <-> C++.
 const FName AHP_BuildableTurret::TagYaw(TEXT("hp.yaw"));
 const FName AHP_BuildableTurret::TagPitch(TEXT("hp.pitch"));
+const FName AHP_BuildableTurret::TagBase(TEXT("hp.base"));
+const FName AHP_BuildableTurret::TagFeed(TEXT("hp.feed"));
+
+// Sockets du mesh de base : ils viennent des empties SOCKET_Input0 / SOCKET_Output0 / SOCKET_Power
+// de docs/blender_satisfactory_turret.py. C'est le MODÈLE qui décide où sont les branchements.
+const FName AHP_BuildableTurret::SocketInput0(TEXT("Input0"));
+const FName AHP_BuildableTurret::SocketOutput0(TEXT("Output0"));
+const FName AHP_BuildableTurret::SocketPower(TEXT("Power"));
 
 namespace
 {
@@ -46,7 +57,23 @@ AHP_BuildableTurret::AHP_BuildableTurret()
 	Root = CreateDefaultSubobject<USceneComponent>(TEXT("Root"));
 	RootComponent = Root;
 
-	mHologramClass = AFGBuildableHologram::StaticClass();
+	// Hologramme d'usine (et non l'hologramme générique) : c'est celui des machines du jeu. Il pose le
+	// bâtiment à plat sur le sol/les fondations et gère l'orientation comme un Constructor, au lieu de
+	// laisser la tourelle se coller à la normale de n'importe quelle pente.
+	mHologramClass = AFGFactoryHologram::StaticClass();
+
+	// CLEARANCE — la boîte que l'hologramme affiche et qui empêche de construire dans un autre bâtiment.
+	// Sans elle, la tourelle s'encastre dans tout. Valeurs en CENTIMÈTRES, calées sur la géométrie
+	// Blender : empreinte 8 x 9.5 m, + les colliers de tapis qui débordent de 15 cm à l'arrière (-X)
+	// et la prise électrique de 25 cm sur le flanc (+Y) ; hauteur = sommet de la base (3.00 m) + tête
+	// (~2.2 m). NI le canon NI l'antenne n'y sont inclus : ils balaient l'espace et bloqueraient la
+	// construction de tout ce qui passe devant ou au-dessus.
+	{
+		FFGClearanceData Clearance;
+		Clearance.Type = EClearanceType::CT_Default;
+		Clearance.ClearanceBox = FBox(FVector(-430.f, -490.f, 0.f), FVector(400.f, 490.f, 520.f));
+		mClearanceData.Add(Clearance);
+	}
 
 	mDisplayName = FText::FromString(TEXT("Tourelle de defense"));
 	mDescription = FText::FromString(
@@ -59,7 +86,9 @@ AHP_BuildableTurret::AHP_BuildableTurret()
 
 	// Connecteurs de tapis. Le manufacturer les câble tout seul à ses inventaires d'entrée/sortie
 	// (AssignInputAccessIndices / AssignOutputAccessIndices lors du SetRecipe) : on NE fait PAS de
-	// SetInventory à la main ici. Positions calées au BeginPlay d'après les bounds réels.
+	// SetInventory à la main ici. POSITIONS : posées au BeginPlay d'après les sockets du mesh de base
+	// (Blender fait foi, cf. PlaceConnectorsFromBaseSockets) ; les valeurs ci-dessous ne servent que
+	// de repli si le mesh n'a pas (encore) ses sockets.
 	Input0 = CreateDefaultSubobject<UFGFactoryConnectionComponent>(TEXT("Input0"));
 	Input0->SetupAttachment(Root);
 	Input0->SetRelativeRotation(FRotator(0.f, 180.f, 0.f));
@@ -73,6 +102,12 @@ AHP_BuildableTurret::AHP_BuildableTurret()
 
 	PowerConnection = CreateDefaultSubobject<UFGPowerConnectionComponent>(TEXT("PowerConnection"));
 	PowerConnection->SetupAttachment(Root);
+
+	// Pieds : adaptation au terrain irrégulier, comme les autres bâtiments. Les sockets foot_01..04
+	// viennent du mesh de base (Blender fait foi, comme pour Input0/Output0/Power) ; mLegSocketNames
+	// est réglé une fois pour toutes dans le constructeur de UHP_TurretLegs (mLegSocketNames protected).
+	Legs = CreateDefaultSubobject<UHP_TurretLegs>(TEXT("Legs"));
+	Legs->SetupAttachment(Root);
 
 	// La tourelle EXIGE du courant : RunsOnPower() devient vrai, HasPower() gate la production.
 	OverridePowerConsumption(true);
@@ -134,26 +169,14 @@ void AHP_BuildableTurret::BeginPlay()
 		USceneComponent* YawComp = FindTaggedSceneComponent(this, TagYaw);
 		USceneComponent* PitchComp = FindTaggedSceneComponent(this, TagPitch);
 		Turret->SetAimingParts(YawComp, PitchComp);
+
+		// Chargeur de munitions (tag hp.feed, enfant de YawMesh) : translate en boucle tant que la
+		// tourelle produit, cf. UHP_TurretComponent::SetFeedPart / GetOwnerProductionProgress.
+		USceneComponent* FeedComp = FindTaggedSceneComponent(this, TagFeed);
+		Turret->SetFeedPart(FeedComp);
 	}
 
-	// Positionne les connecteurs sur les faces réelles du bâtiment (entrée = -X, sortie = +X, élec = +Y).
-	{
-		FVector WorldOrigin, WorldExtent;
-		GetActorBounds(/*bOnlyCollidingComponents=*/false, WorldOrigin, WorldExtent);
-		const FVector LocalCenter = GetActorTransform().InverseTransformPosition(WorldOrigin);
-		if (Input0)
-		{
-			Input0->SetRelativeLocation(FVector(LocalCenter.X - WorldExtent.X, LocalCenter.Y, LocalCenter.Z));
-		}
-		if (Output0)
-		{
-			Output0->SetRelativeLocation(FVector(LocalCenter.X + WorldExtent.X, LocalCenter.Y, LocalCenter.Z));
-		}
-		if (PowerConnection)
-		{
-			PowerConnection->SetRelativeLocation(FVector(LocalCenter.X, LocalCenter.Y + WorldExtent.Y, LocalCenter.Z));
-		}
-	}
+	PlaceConnectorsFromBaseSockets();
 
 	// La production/visée/tir ne tournent que côté serveur (comme le siège). Le client se contente
 	// d'afficher l'UI native (répliquée).
@@ -200,6 +223,58 @@ void AHP_BuildableTurret::BeginPlay()
 	bLastEffectivePaused = false;
 	ApplyGate();
 	GetWorldTimerManager().SetTimer(TurretTimerHandle, this, &AHP_BuildableTurret::ServerTurretTick, 0.1f, true);
+}
+
+void AHP_BuildableTurret::PlaceConnectorsFromBaseSockets()
+{
+	// LE MODÈLE DÉCIDE. Les empties SOCKET_Input0 / SOCKET_Output0 / SOCKET_Power du .blend deviennent
+	// des sockets du static mesh à l'import FBX ; on y colle simplement les connecteurs. Déplacer une
+	// entrée = bouger l'empty dans Blender et réimporter — ni C++ ni réglage dans le Blueprint.
+	// Le +X du socket est la direction SORTANTE : on reprend donc aussi sa ROTATION, c'est elle qui
+	// dit au tapis de quel côté il part.
+	UStaticMeshComponent* BaseMesh = Cast<UStaticMeshComponent>(FindTaggedSceneComponent(this, TagBase));
+
+	auto PlaceFromSocket = [this, BaseMesh](USceneComponent* Connector, const FName SocketName) -> bool
+	{
+		if (!Connector || !BaseMesh || !BaseMesh->DoesSocketExist(SocketName))
+		{
+			return false;
+		}
+		// Socket -> monde -> repère de l'acteur : passe par le monde pour rester juste même si le
+		// mesh de base est décalé ou tourné dans la coquille BP.
+		const FTransform Relative =
+			BaseMesh->GetSocketTransform(SocketName, RTS_World).GetRelativeTransform(GetActorTransform());
+		Connector->SetRelativeLocationAndRotation(Relative.GetLocation(), Relative.GetRotation());
+		return true;
+	};
+
+	const bool bInputPlaced = PlaceFromSocket(Input0, SocketInput0);
+	const bool bOutputPlaced = PlaceFromSocket(Output0, SocketOutput0);
+	const bool bPowerPlaced = PlaceFromSocket(PowerConnection, SocketPower);
+
+	if (bInputPlaced && bOutputPlaced && bPowerPlaced)
+	{
+		return;
+	}
+
+	// REPLI (mesh sans sockets, ou tag hp.base absent du BP) : l'ancien placement sur les faces du
+	// volume englobant — entrée = -X, sortie = +X, élec = +Y. Moins juste, mais jamais de connecteur
+	// perdu au centre du bâtiment.
+	FVector WorldOrigin, WorldExtent;
+	GetActorBounds(/*bOnlyCollidingComponents=*/false, WorldOrigin, WorldExtent);
+	const FVector LocalCenter = GetActorTransform().InverseTransformPosition(WorldOrigin);
+	if (!bInputPlaced && Input0)
+	{
+		Input0->SetRelativeLocation(FVector(LocalCenter.X - WorldExtent.X, LocalCenter.Y, LocalCenter.Z));
+	}
+	if (!bOutputPlaced && Output0)
+	{
+		Output0->SetRelativeLocation(FVector(LocalCenter.X + WorldExtent.X, LocalCenter.Y, LocalCenter.Z));
+	}
+	if (!bPowerPlaced && PowerConnection)
+	{
+		PowerConnection->SetRelativeLocation(FVector(LocalCenter.X, LocalCenter.Y + WorldExtent.Y, LocalCenter.Z));
+	}
 }
 
 void AHP_BuildableTurret::EndPlay(const EEndPlayReason::Type EndPlayReason)

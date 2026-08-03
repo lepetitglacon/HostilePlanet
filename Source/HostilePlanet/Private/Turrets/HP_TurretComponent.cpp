@@ -1,0 +1,557 @@
+#include "Turrets/HP_TurretComponent.h"
+
+#include "Creature/FGCreature.h"
+#include "FGHealthComponent.h"
+#include "FGProjectile.h"
+#include "UObject/ConstructorHelpers.h"
+#include "FGInventoryComponent.h"
+#include "Buildables/FGBuildableFactory.h"
+#include "Components/SceneComponent.h"
+#include "Components/StaticMeshComponent.h"
+#include "Components/LineBatchComponent.h"
+#include "Engine/World.h"
+#include "Engine/EngineTypes.h" // SDPG_World
+#include "EngineUtils.h" // TActorIterator
+#include "GameFramework/Actor.h"
+#include "GameFramework/DamageType.h"
+#include "TimerManager.h"
+
+TArray<TWeakObjectPtr<UHP_TurretComponent>> UHP_TurretComponent::ActiveTurrets;
+
+UHP_TurretComponent::UHP_TurretComponent()
+{
+	// Projectile réutilisé du jeu : la cartouche INTELLIGENTE du fusil, à tête chercheuse. C'est elle
+	// qui rend l'alignement inutile — la balle se guide vers la cible même si le canon pivote encore.
+	// ⚠️ ConstructorHelpers interdit hors constructeur (crash fatal).
+	static ConstructorHelpers::FClassFinder<AFGProjectile> SmartProjectile(
+		TEXT("/Game/FactoryGame/Equipment/Rifle/Ammo/BP_CartridgeSmartProjectile.BP_CartridgeSmartProjectile_C"));
+	if (SmartProjectile.Succeeded())
+	{
+		ProjectileClass = SmartProjectile.Class;
+	}
+
+	// Le TIR est piloté par timer (comme le siège) : la cadence est le rythme naturel de la décision,
+	// inutile de réévaluer 60 fois par seconde. Le tick, lui, ne sert QU'À la visée (orienter la tête
+	// et le canon en douceur) : on le laisse possible mais éteint par défaut. Seules les tourelles à
+	// pièces mobiles l'allument (SetAimingParts) ; un /turret sur un bâtiment quelconque ne tick jamais.
+	PrimaryComponentTick.bCanEverTick = true;
+	PrimaryComponentTick.bStartWithTickEnabled = false;
+}
+
+void UHP_TurretComponent::SetAimingParts(USceneComponent* Yaw, USceneComponent* Pitch)
+{
+	YawComponent = Yaw;
+	PitchComponent = Pitch;
+	// Le tick sert la visée ET l'acquisition de cible. On l'allume s'il y a des pièces à orienter, ou
+	// en pilotage externe (la machine a besoin d'une cible fraîche pour sa gate, même sans mesh mobile).
+	SetComponentTickEnabled(HasMovingParts() || bExternalFireControl);
+}
+
+UHP_TurretComponent* UHP_TurretComponent::FindOrAdd(AActor* Building)
+{
+	if (!Building)
+	{
+		return nullptr;
+	}
+
+	if (UHP_TurretComponent* Existing = Building->FindComponentByClass<UHP_TurretComponent>())
+	{
+		return Existing;
+	}
+
+	UHP_TurretComponent* Comp = NewObject<UHP_TurretComponent>(Building);
+	Comp->RegisterComponent();
+	// RegisterComponent déclenche BeginPlay si le propriétaire a déjà commencé le sien ; sinon
+	// BeginPlay viendra plus tard. StartFiring est idempotent, on couvre les deux cas.
+	Comp->StartFiring();
+	return Comp;
+}
+
+bool UHP_TurretComponent::RemoveFrom(AActor* Building)
+{
+	if (!Building)
+	{
+		return false;
+	}
+
+	UHP_TurretComponent* Existing = Building->FindComponentByClass<UHP_TurretComponent>();
+	if (!Existing)
+	{
+		return false;
+	}
+
+	Existing->DestroyComponent();
+	return true;
+}
+
+TArray<UHP_TurretComponent*> UHP_TurretComponent::GetAllTurrets()
+{
+	TArray<UHP_TurretComponent*> Out;
+
+	// On purge les entrées mortes au passage (bâtiment détruit / démonté).
+	for (int32 i = ActiveTurrets.Num() - 1; i >= 0; --i)
+	{
+		if (UHP_TurretComponent* Turret = ActiveTurrets[i].Get())
+		{
+			Out.Add(Turret);
+		}
+		else
+		{
+			ActiveTurrets.RemoveAt(i);
+		}
+	}
+
+	return Out;
+}
+
+void UHP_TurretComponent::BeginPlay()
+{
+	Super::BeginPlay();
+	StartFiring();
+}
+
+void UHP_TurretComponent::EndPlay(const EEndPlayReason::Type EndPlayReason)
+{
+	if (UWorld* World = GetWorld())
+	{
+		World->GetTimerManager().ClearTimer(FireTimerHandle);
+	}
+
+	ActiveTurrets.Remove(TWeakObjectPtr<UHP_TurretComponent>(this));
+	Super::EndPlay(EndPlayReason);
+}
+
+void UHP_TurretComponent::StartFiring()
+{
+	// En pilotage externe (tourelle-machine), le tir n'est PAS timer-based : c'est le cycle de
+	// production qui le déclenche. On ne lance donc jamais le timer.
+	if (bExternalFireControl)
+	{
+		return;
+	}
+
+	const AActor* Owner = GetOwner();
+	UWorld* World = GetWorld();
+	if (!Owner || !World)
+	{
+		return;
+	}
+
+	// Spawn et dégâts ne tournent que côté serveur/solo, comme la boucle de siège.
+	if (!Owner->HasAuthority())
+	{
+		return;
+	}
+
+	if (World->GetTimerManager().IsTimerActive(FireTimerHandle))
+	{
+		return;
+	}
+
+	ActiveTurrets.AddUnique(this);
+	World->GetTimerManager().SetTimer(
+		FireTimerHandle, this, &UHP_TurretComponent::FireTick, FMath::Max(FireInterval, 0.05f), true);
+}
+
+void UHP_TurretComponent::SetFireInterval(float NewInterval)
+{
+	FireInterval = FMath::Max(NewInterval, 0.05f);
+
+	if (UWorld* World = GetWorld())
+	{
+		World->GetTimerManager().ClearTimer(FireTimerHandle);
+		World->GetTimerManager().SetTimer(
+			FireTimerHandle, this, &UHP_TurretComponent::FireTick, FireInterval, true);
+	}
+}
+
+float UHP_TurretComponent::GetReloadFraction() const
+{
+	// 0 = vient de tirer, 1 = prêt (ou aucune cadence). Sert la barre de recharge du widget.
+	const UWorld* World = GetWorld();
+	if (!World || FireInterval <= 0.f)
+	{
+		return 1.f;
+	}
+	const float Since = World->GetTimeSeconds() - LastFireTime;
+	return FMath::Clamp(Since / FireInterval, 0.f, 1.f);
+}
+
+FVector UHP_TurretComponent::GetMuzzleLocation() const
+{
+	const AActor* Owner = GetOwner();
+	if (!Owner)
+	{
+		return FVector::ZeroVector;
+	}
+
+	// Tourelle à canon : on tire depuis le BOUT du canon, qui suit la visée.
+	if (const USceneComponent* Barrel = PitchComponent)
+	{
+		// Socket "Muzzle" (créé à l'import FBX depuis l'empty SOCKET_Muzzle) si présent : point exact.
+		if (const UStaticMeshComponent* BarrelMesh = Cast<UStaticMeshComponent>(Barrel))
+		{
+			if (BarrelMesh->DoesSocketExist(TEXT("Muzzle")))
+			{
+				return BarrelMesh->GetSocketLocation(TEXT("Muzzle"));
+			}
+		}
+		// Sinon : extrémité estimée depuis la longueur du canon (bounds locales projetées vers l'avant).
+		const float BarrelLength = Barrel->Bounds.BoxExtent.X * 2.f;
+		return Barrel->GetComponentLocation() + Barrel->GetForwardVector() * BarrelLength;
+	}
+
+	// Bâtiment quelconque (cheat) : haut des bounds. Marche sans mesh ni socket à nous.
+	// bOnlyCollidingComponents=false pour inclure les meshes non collidants.
+	FVector Origin;
+	FVector BoxExtent;
+	Owner->GetActorBounds(false, Origin, BoxExtent);
+
+	return Origin + FVector(0.f, 0.f, BoxExtent.Z);
+}
+
+void UHP_TurretComponent::ComputeAimAngles(const FVector& WorldTarget, float& OutYaw, float& OutPitch) const
+{
+	const AActor* Owner = GetOwner();
+	if (!Owner)
+	{
+		OutYaw = 0.f;
+		OutPitch = 0.f;
+		return;
+	}
+
+	// Cible ramenée dans le repère de la BASE (l'acteur) : le yaw devient un simple atan2 horizontal,
+	// le pitch l'élévation. Le canon est modélisé pointant +X, la tête tourne autour de Z.
+	const FVector Local = Owner->GetActorTransform().InverseTransformPosition(WorldTarget);
+	OutYaw = FMath::RadiansToDegrees(FMath::Atan2(Local.Y, Local.X));
+
+	const float HorizDist = FMath::Sqrt(Local.X * Local.X + Local.Y * Local.Y);
+	OutPitch = FMath::RadiansToDegrees(FMath::Atan2(Local.Z, HorizDist));
+	OutPitch = FMath::Clamp(OutPitch, MinPitch, MaxPitch);
+}
+
+void UHP_TurretComponent::SlewTowards(const FVector& WorldTarget, float DeltaTime)
+{
+	if (!HasMovingParts())
+	{
+		return;
+	}
+
+	float DesiredYaw, DesiredPitch;
+	ComputeAimAngles(WorldTarget, DesiredYaw, DesiredPitch);
+
+	const float Step = TraverseSpeed * DeltaTime;
+
+	// FixedTurn gère le plus court chemin et le passage par ±180°.
+	FRotator YawRot = YawComponent->GetRelativeRotation();
+	YawRot.Yaw = FMath::FixedTurn(YawRot.Yaw, DesiredYaw, Step);
+	YawComponent->SetRelativeRotation(FRotator(0.f, YawRot.Yaw, 0.f));
+
+	FRotator PitchRot = PitchComponent->GetRelativeRotation();
+	PitchRot.Pitch = FMath::FixedTurn(PitchRot.Pitch, DesiredPitch, Step);
+	PitchComponent->SetRelativeRotation(FRotator(PitchRot.Pitch, 0.f, 0.f));
+}
+
+bool UHP_TurretComponent::IsAimedAt(const FVector& WorldTarget) const
+{
+	// Sans pièces mobiles (cheat), la tourelle « vise » toujours : tir immédiat, comportement d'origine.
+	if (!HasMovingParts())
+	{
+		return true;
+	}
+
+	float DesiredYaw, DesiredPitch;
+	ComputeAimAngles(WorldTarget, DesiredYaw, DesiredPitch);
+
+	const float YawErr = FMath::Abs(FMath::FindDeltaAngleDegrees(YawComponent->GetRelativeRotation().Yaw, DesiredYaw));
+	const float PitchErr = FMath::Abs(FMath::FindDeltaAngleDegrees(PitchComponent->GetRelativeRotation().Pitch, DesiredPitch));
+	return YawErr <= AimTolerance && PitchErr <= AimTolerance;
+}
+
+void UHP_TurretComponent::TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction)
+{
+	Super::TickComponent(DeltaTime, TickType, ThisTickFunction);
+
+	// Tick = acquisition de cible (+ visée si pièces mobiles). Allumé sur les tourelles à pièces
+	// mobiles OU en pilotage externe (la machine a besoin d'AimTarget frais pour sa gate).
+	if (!HasMovingParts() && !bExternalFireControl)
+	{
+		return;
+	}
+
+	// Ré-acquisition throttlée (l'itération sur les créatures + line trace est chère). Entre deux,
+	// on continue de suivre la dernière cible tant qu'elle est vivante.
+	ReacquireCooldown -= DeltaTime;
+	if (ReacquireCooldown <= 0.f || !AimTarget.IsValid())
+	{
+		AimTarget = AcquireTarget();
+		ReacquireCooldown = 0.15f;
+	}
+
+	AFGCreature* Target = AimTarget.Get();
+	if (!Target)
+	{
+		return; // rien en vue : la tourelle garde sa dernière orientation.
+	}
+
+	// La visée physique n'a lieu que s'il y a une tête + un canon à bouger.
+	if (HasMovingParts())
+	{
+		SlewTowards(Target->GetActorLocation(), DeltaTime);
+	}
+}
+
+bool UHP_TurretComponent::HasLineOfSight(const FVector& From, const AFGCreature* Target) const
+{
+	const UWorld* World = GetWorld();
+	if (!World || !Target)
+	{
+		return false;
+	}
+
+	FCollisionQueryParams QueryParams;
+	QueryParams.AddIgnoredActor(GetOwner());
+
+	FHitResult Hit;
+	const bool bBlocked = World->LineTraceSingleByChannel(
+		Hit, From, Target->GetActorLocation(), ECC_Visibility, QueryParams);
+
+	// Rien touché = vue dégagée ; sinon il faut que le premier bloqueur soit la créature elle-même.
+	return !bBlocked || Hit.GetActor() == Target;
+}
+
+AFGCreature* UHP_TurretComponent::AcquireTarget() const
+{
+	UWorld* World = GetWorld();
+	if (!World)
+	{
+		return nullptr;
+	}
+
+	const FVector Muzzle = GetMuzzleLocation();
+	const float RangeSq = Range * Range;
+
+	AFGCreature* Best = nullptr;
+	float BestDistSq = TNumericLimits<float>::Max();
+
+	for (TActorIterator<AFGCreature> It(World); It; ++It)
+	{
+		AFGCreature* Creature = *It;
+		if (!IsValid(Creature))
+		{
+			continue;
+		}
+
+		// Les cadavres restent des acteurs un moment : sans ce filtre la tourelle tire sur les morts.
+		const UFGHealthComponent* Health = Creature->GetHealthComponent();
+		if (!Health || Health->IsDead())
+		{
+			continue;
+		}
+
+		const float DistSq = FVector::DistSquared(Muzzle, Creature->GetActorLocation());
+		if (DistSq > RangeSq || DistSq >= BestDistSq)
+		{
+			continue;
+		}
+
+		// Ligne de vue testée en dernier : c'est le filtre le plus cher.
+		if (!HasLineOfSight(Muzzle, Creature))
+		{
+			continue;
+		}
+
+		Best = Creature;
+		BestDistSq = DistSq;
+	}
+
+	return Best;
+}
+
+void UHP_TurretComponent::FireTick()
+{
+	// Mode INTERNE uniquement (cheat /turret). Munitions infinies : pas d'inventaire à vérifier.
+	const AActor* Owner = GetOwner();
+	if (!Owner)
+	{
+		return;
+	}
+
+	// Pas de courant / production en pause, pas de tir. Ne concerne que les bâtiments-factory.
+	if (const AFGBuildableFactory* Factory = Cast<AFGBuildableFactory>(Owner))
+	{
+		if (Factory->RunsOnPower() && !Factory->HasPower())
+		{
+			return;
+		}
+		if (Factory->IsProductionPaused())
+		{
+			return;
+		}
+	}
+
+	AFGCreature* Target = AcquireTarget();
+	if (!Target)
+	{
+		return;
+	}
+
+	// Pas d'attente d'alignement (même règle que le mode machine) : le projectile est à tête chercheuse,
+	// il rejoint la cible pendant que le canon pivote. IsAimedAt reste dispo si on veut un jour un mode
+	// « tir précis » qui exige d'être en joue.
+	DoFireAt(Target);
+}
+
+bool UHP_TurretComponent::HasTargetInRange() const
+{
+	// La cible suivie par le tick (fraîche à ~0.15s près) est-elle vivante, à portée, avec ligne de vue ?
+	// PAS d'exigence d'alignement : la gate reste stable pendant que la tourelle pivote, donc un cycle
+	// de production démarré va au bout (sinon la cartouche serait consommée sans jamais rendre de douille).
+	AFGCreature* Target = AimTarget.Get();
+	if (!Target)
+	{
+		return false;
+	}
+
+	const UFGHealthComponent* Health = Target->GetHealthComponent();
+	if (!Health || Health->IsDead())
+	{
+		return false;
+	}
+
+	const FVector Muzzle = GetMuzzleLocation();
+	if (FVector::DistSquared(Muzzle, Target->GetActorLocation()) > Range * Range)
+	{
+		return false;
+	}
+
+	return HasLineOfSight(Muzzle, Target);
+}
+
+void UHP_TurretComponent::FireAtCurrentTarget()
+{
+	// Appelé par la machine à chaque cycle produit. On revalide (la cible a pu bouger/mourir entre la
+	// gate et la fin du cycle) puis on tire. PAS d'exigence d'alignement : le projectile est à tête
+	// chercheuse, il rattrape la cible pendant que le canon finit de pivoter.
+	AFGCreature* Target = AimTarget.Get();
+	if (Target && HasTargetInRange())
+	{
+		DoFireAt(Target);
+	}
+}
+
+void UHP_TurretComponent::DoFireAt(AFGCreature* Target)
+{
+	AActor* Owner = GetOwner();
+	UWorld* World = GetWorld();
+	if (!Owner || !World || !Target)
+	{
+		return;
+	}
+
+	UFGHealthComponent* Health = Target->GetHealthComponent();
+	if (!Health)
+	{
+		return;
+	}
+
+	const FVector Muzzle = GetMuzzleLocation();
+
+	// Le projectile est le RENDU du tir (balle visible qui vole, réutilisée du jeu). Les DÉGÂTS, eux,
+	// restent appliqués ici : ça garde le tuning (/turret set dmg) et le comptage des kills, et évite
+	// un double dégât (on ne configure donc PAS de damage types sur le projectile).
+	SpawnProjectileAt(Muzzle, Target);
+
+	// TakeDamage directement sur le composant du jeu : même point d'entrée que le jeu (modificateurs,
+	// réplication et mort inclus), sans dépendre du branchement d'OnTakeAnyDamage.
+	Health->TakeDamage(Target, Damage, GetDefault<UDamageType>(), nullptr, Owner);
+
+	// Instant du tir : base de GetReloadFraction (mode interne).
+	LastFireTime = World->GetTimeSeconds();
+
+	const bool bKilled = Health->IsDead();
+	if (bKilled)
+	{
+		++Kills;
+	}
+
+	OnTurretFired.Broadcast(Owner, Target);
+
+	if (bDrawDebug)
+	{
+		DrawTracer(Muzzle, Target->GetActorLocation(),
+			bKilled ? FLinearColor::Red : FLinearColor::Yellow);
+	}
+}
+
+void UHP_TurretComponent::SpawnProjectileAt(const FVector& From, AFGCreature* Target)
+{
+	UWorld* World = GetWorld();
+	AActor* Owner = GetOwner();
+	if (!World || !Owner || !Target || !ProjectileClass)
+	{
+		return;
+	}
+
+	// Direction : vers la cible (pas l'axe du canon). Le canon peut être en retard, la balle part juste.
+	const FVector ToTarget = Target->GetActorLocation() - From;
+	if (ToTarget.IsNearlyZero())
+	{
+		return;
+	}
+	const FVector Dir = ToTarget.GetSafeNormal();
+
+	FActorSpawnParameters Params;
+	Params.Owner = Owner;
+	Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+
+	AFGProjectile* Projectile = World->SpawnActor<AFGProjectile>(
+		ProjectileClass, From, Dir.Rotation(), Params);
+	if (!Projectile)
+	{
+		return;
+	}
+
+	// Vitesse initiale (répliquée aux clients par le projectile lui-même), puis tête chercheuse sur la
+	// créature : la balle corrige sa trajectoire, donc tirer sans être aligné reste efficace.
+	Projectile->SetInitialVelocity(Dir * ProjectileSpeed);
+	Projectile->SetTargetActor(Target);
+	Projectile->SetTargetLocation(Target->GetActorLocation());
+	Projectile->SetIsHomingProjectile(true);
+}
+
+void UHP_TurretComponent::DrawTracer(const FVector& From, const FVector& To, const FLinearColor& Color) const
+{
+	UWorld* World = GetWorld();
+	if (!World)
+	{
+		return;
+	}
+
+	// On NE PEUT PAS utiliser DrawDebugLine ici : tout DrawDebugHelpers.h est derrière
+	// `#if ENABLE_DRAW_DEBUG`, or ENABLE_DRAW_DEBUG = (!(UE_BUILD_SHIPPING || UE_BUILD_TEST) ||
+	// WITH_EDITOR) — et alpakit packages en Shipping. Le tracé serait compilé en néant dans le
+	// jeu, visible uniquement dans l'éditeur.
+	//
+	// Le line batcher, lui, est le canal que DrawDebugLine utilise en interne et n'est pas
+	// conditionné : il fonctionne dans le build livré.
+	ULineBatchComponent* Batcher = World->GetLineBatcher(UWorld::ELineBatcherType::World);
+	if (!Batcher)
+	{
+		return;
+	}
+
+	Batcher->DrawLine(From, To, Color, SDPG_World, TracerThickness, TracerDuration);
+}
+
+FString UHP_TurretComponent::GetDebugLine() const
+{
+	const AActor* Owner = GetOwner();
+
+	// Les munitions/douilles vivent désormais dans le manufacturer (mode externe) ou sont infinies
+	// (mode interne / cheat). On indique juste le mode ; le stock exact se lit dans l'UI de la machine.
+	const TCHAR* Mode = bExternalFireControl ? TEXT("machine") : TEXT("munitions inf");
+
+	return FString::Printf(TEXT("%s : portee %.0fm, %.0f dmg / %.2fs, %d kill(s), %s"),
+		Owner ? *Owner->GetName() : TEXT("?"), Range / 100.f, Damage, FireInterval, Kills, Mode);
+}

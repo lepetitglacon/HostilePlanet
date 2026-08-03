@@ -137,6 +137,49 @@ Puis montée en gamme des munitions :
 - Plasma
 - …
 
+### La tourelle est un bâtiment de production, pas une déco
+
+C'est le point de bascule du design : une tourelle n'est **pas** un mur qui tire gratuitement, c'est
+une **machine d'usine** (au sens Satisfactory) — dérivée de la même base que le Constructor. Elle a
+donc, nativement :
+
+- une **entrée** : un tapis lui amène des **munitions** (son stock interne se vide à chaque tir) ;
+- une **sortie** : elle recrache les **douilles vides** sur un autre tapis ;
+- une **consommation d'énergie** : plus de munition ou plus de courant ⇒ plus de tir.
+
+Une tourelle sans alimentation n'est donc pas un bâtiment « posé une fois pour toutes » mais un poste
+qu'il faut **brancher à la chaîne logistique** — exactement la tension qu'on veut : défendre coûte de
+la production, et sous pression (Threat élevé) la conso de munitions explose.
+
+### La boucle des douilles : rien ne se perd
+
+Les douilles éjectées ne sont pas un déchet, ce sont **80 % d'une munition neuve**. On les renvoie
+dans un Constructor (ou une machine dédiée) pour les **recycler** :
+
+```
+Douille vide + Poudre  →  Munition        (recyclage : récupère la douille, recoûte juste la charge)
+```
+
+Conséquence voulue :
+
+- **Boucle quasi fermée** en régime calme : on ne rachète que la poudre, pas l'enveloppe métallique.
+- **Fuite sous le feu** : une partie des douilles tombe *hors du tapis* / part avec les cadavres (ou
+  le recyclage a un rendement < 100 %), donc une défense intense **consomme du métal net** et force à
+  garder une production de munitions vive. C'est le robinet économique de la difficulté.
+- Montée en gamme naturelle : chaque type de munition (Explosive, Incendiary, AP…) a **sa** douille et
+  **son** recyclage, donc sa propre sous-chaîne logistique.
+
+```
+                 ┌───────────────── tapis munitions ─────────────────┐
+   Poudre ─▶ [ Constructor: recyclage ] ─▶ Munition ─▶ [ TOURELLE ] ─▶ tir
+                 ▲                                          │
+                 └────────────── tapis douilles ◀───────────┘  (avec pertes)
+```
+
+> **État d'implémentation.** La tourelle est déjà un bâtiment de production (entrée munitions / sortie
+> douilles, consommation à chaque tir). Restent à finaliser : le branchement des connecteurs de tapis
+> (position à ajuster en jeu), la conso d'énergie, et l'équilibrage du rendement de recyclage.
+
 ---
 
 ## Les bâtiments

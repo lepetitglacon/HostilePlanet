@@ -8,6 +8,8 @@
 #include "Siege/HP_SiegeCommand.h"
 #include "Siege/HP_SiegeSubsystem.h"
 #include "Chat/HP_HistoryCommand.h"
+#include "Nests/HP_NestCommand.h"
+#include "Nests/HP_NestSchematic.h"
 
 UHP_GameWorldModule::UHP_GameWorldModule()
 {
@@ -21,6 +23,11 @@ UHP_GameWorldModule::UHP_GameWorldModule()
 	mChatCommands.Add(AHP_DamageCommand::StaticClass()); // /dmg -> boucle de siège étape 1 : HP + destruction bâtiment
 	mChatCommands.Add(AHP_SiegeCommand::StaticClass()); // /siege -> boucle de siège étape 2 : mobs qui pathent vers un bâtiment
 	mChatCommands.Add(AHP_HistoryCommand::StaticClass()); // /hist -> outil de dev : inspecte l'historique du chat (UHP_ChatDevSubsystem)
+	mChatCommands.Add(AHP_NestCommand::StaticClass()); // /nest -> nids : spawner de créatures runtime (docs/nid-buildable-spawner.md)
+
+	// Chaîne buildable du nid : SML remonte tout seul recette + descripteur depuis le schematic
+	// (AutoRegisterSchematicReferences) -> une ligne pour Schematic -> Recipe -> Descriptor -> Buildable.
+	mSchematics.Add(UHP_NestSchematic::StaticClass()); // Nid alien posable (docs/nid-buildable-spawner.md, livraison B)
 
 	// Subsystem persistant (AModSubsystem + IFGSaveInterface) : SML le spawn/restaure par nom.
 	// C'est ce qui fait survivre la valeur de Threat à un save/load.

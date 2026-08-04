@@ -1,0 +1,56 @@
+#pragma once
+
+#include "CoreMinimal.h"
+#include "Command/ChatCommandInstance.h"
+#include "HP_NestCommand.generated.h"
+
+class AFGCreature;
+class UCommandSender;
+
+/**
+ * Commande de cheat des nids (Livraison A de docs/nid-buildable-spawner.md).
+ *
+ * Pose et pilote des AHP_CreatureSpawner au runtime — la mécanique que le futur
+ * buildable nid réutilisera telle quelle. Usage en jeu :
+ *
+ *   /nest spawn [type]   pose un nid ~20 m devant le joueur (type par défaut : hog)
+ *   /nest list           liste les nids HP : distance, actif, créatures vivantes,
+ *                        et s'ils sont bien enregistrés au FGCreatureSubsystem
+ *   /nest force          force les spawners à portée à spawner (debug, évite d'attendre)
+ *   /nest clear          détruit tous les nids HP et leurs créatures
+ */
+UCLASS()
+class HOSTILEPLANET_API AHP_NestCommand : public AChatCommandInstance
+{
+	GENERATED_BODY()
+
+public:
+	AHP_NestCommand();
+
+	/** Table type -> classe de créature (mêmes clés que /spawn : "hog"...). */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "HostilePlanet")
+	TMap<FString, TSubclassOf<AFGCreature>> CreatureClasses;
+
+	/** Distance (cm) devant le joueur où poser le nid. */
+	UPROPERTY(EditDefaultsOnly, Category = "HostilePlanet")
+	float NestDistance = 2000.f;
+
+	/** Rayon (cm) dans lequel le nid fait apparaître ses créatures. */
+	UPROPERTY(EditDefaultsOnly, Category = "HostilePlanet")
+	float NestSpawnRadius = 3000.f;
+
+	/** Nombre de créatures par nid (min/max, tiré au sort par le spawner). */
+	UPROPERTY(EditDefaultsOnly, Category = "HostilePlanet")
+	int32 MinCreatures = 3;
+
+	UPROPERTY(EditDefaultsOnly, Category = "HostilePlanet")
+	int32 MaxCreatures = 5;
+
+	virtual EExecutionStatus ExecuteCommand_Implementation(UCommandSender* Sender, const TArray<FString>& Arguments, const FString& Label) override;
+
+private:
+	EExecutionStatus HandleSpawn(UCommandSender* Sender, const TArray<FString>& Arguments);
+	EExecutionStatus HandleList(UCommandSender* Sender);
+	EExecutionStatus HandleForce(UCommandSender* Sender);
+	EExecutionStatus HandleClear(UCommandSender* Sender);
+};

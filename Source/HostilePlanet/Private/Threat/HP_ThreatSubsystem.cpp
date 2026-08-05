@@ -9,6 +9,8 @@
 #include "FGCircuitSubsystem.h"
 #include "FGPowerCircuit.h"
 #include "FGGameState.h"
+#include "Buildables/FGBuildable.h"
+#include "Buildables/FGBuildableFactory.h"
 
 AHP_ThreatSubsystem* AHP_ThreatSubsystem::Get(const UObject* WorldContext)
 {
@@ -114,14 +116,78 @@ FHPThreatBreakdown AHP_ThreatSubsystem::ComputeBreakdown() const
 	return Out;
 }
 
+void AHP_ThreatSubsystem::RebuildGrid()
+{
+	UWorld* World = GetWorld();
+	if (!World)
+	{
+		return;
+	}
+
+	AFGBuildableSubsystem* BuildableSub = AFGBuildableSubsystem::Get(World);
+	if (!BuildableSub)
+	{
+		return;
+	}
+
+	// Rescan complet : on repart d'une grille vide plutôt que de tenter une réconciliation. Tant
+	// que la grille est reconstruite du monde (avant #17), c'est plus simple ET plus sûr — aucune
+	// cellule fantôme ne peut survivre à un démantèlement.
+	Grid.Reset();
+
+	for (AFGBuildable* Buildable : BuildableSub->GetAllBuildablesRef())
+	{
+		if (!IsValid(Buildable))
+		{
+			continue;
+		}
+
+		// L'ORIGINE de l'acteur décide de la cellule, pas ses bounds. Un convoyeur de 200 m
+		// traverserait deux cellules et compterait double si on le répartissait ; un bâtiment
+		// = une cellule est la règle la plus simple qui reste stable au démontage.
+		const FVector Location = Buildable->GetActorLocation();
+		FHP_ThreatCell& Cell = Grid.FindOrAdd(FHP_ThreatGrid::LocationToCell(Location));
+
+		Cell.NumBuildables += 1;
+		Cell.NoteZ(Location.Z);
+
+		// Conso NOMINALE (ce que la machine tire quand elle produit), pas la conso instantanée :
+		// une usine à l'arrêt faute de minerai pèse toujours sur le paysage. L'état réel arrive
+		// avec le rafraîchissement roulant (#18).
+		if (const AFGBuildableFactory* Factory = Cast<AFGBuildableFactory>(Buildable))
+		{
+			if (Factory->RunsOnPower())
+			{
+				Cell.PowerNominalMW += Factory->GetProducingPowerConsumption();
+			}
+		}
+	}
+
+	// Empreinte par cellule : mêmes coefficients que le global, pour que #20 puisse faire du
+	// global la SOMME de la grille sans qu'aucun des deux ne dérive. Le temps de jeu reste
+	// volontairement hors cellule : il n'appartient à aucun endroit de la carte.
+	for (TPair<FIntPoint, FHP_ThreatCell>& Pair : Grid.GetCellsMutable())
+	{
+		FHP_ThreatCell& Cell = Pair.Value;
+		Cell.Footprint = Cell.NumBuildables * WeightBuildings + Cell.PowerNominalMW * WeightPowerMW;
+		Cell.bDirty = false;
+	}
+}
+
 float AHP_ThreatSubsystem::GetThreatAtLocation(const FVector& Location) const
 {
-	// Modèle "Global + pression locale" : pas encore de pression locale (module Nids absent).
+	// Modèle "Global + pression locale" : la grille existe (#15/#16) mais n'est pas encore lue
+	// ici — la menace locale (valeur de cellule + flou 3×3) est la carte #19.
 	return CurrentThreat;
 }
 
 void AHP_ThreatSubsystem::RecomputeThreat()
 {
+	// La grille se maintient MÊME quand le calcul auto est coupé. `/threat set 50` fige la valeur
+	// globale, pas l'observation du monde : `/threat grid` (#21) et le HUD (#22) doivent rester
+	// lisibles pendant qu'on teste avec une menace forcée — c'est précisément là qu'on debugge.
+	RebuildGrid();
+
 	if (!bAutoCompute)
 	{
 		return;
@@ -142,6 +208,10 @@ void AHP_ThreatSubsystem::RecomputeThreat()
 void AHP_ThreatSubsystem::BeginPlay()
 {
 	Super::BeginPlay();
+
+	// Première grille tout de suite : sans ça, `/threat grid` renvoie « aucune cellule » pendant
+	// les deux premières secondes de partie, ce qui ressemble à un bug.
+	RebuildGrid();
 
 	// Lance le recalcul périodique de l'empreinte.
 	if (RecomputeInterval > 0.f)

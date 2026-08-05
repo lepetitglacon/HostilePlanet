@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 #include "Subsystem/ModSubsystem.h"
 #include "FGSaveInterface.h"
+#include "Threat/HP_ThreatGrid.h"
 #include "HP_ThreatSubsystem.generated.h"
 
 /** Prévient (UI, bracelet, nids...) quand la valeur globale de Threat change. */
@@ -93,6 +94,23 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "HostilePlanet|Threat")
 	FHPThreatBreakdown ComputeBreakdown() const;
 
+	// --- Grille de menace ---------------------------------------------------
+
+	/** La grille, en lecture. Sauvegardée avec ce subsystem (elle est un membre `SaveGame`). */
+	const FHP_ThreatGrid& GetGrid() const { return Grid; }
+
+	/**
+	 * Rescan complet du monde : reconstruit toutes les cellules depuis les buildables placés.
+	 *
+	 * ⚠️ PROVISOIRE. C'est un `GetAllBuildablesRef()` complet — le même coût que le
+	 * `ComputeBreakdown()` actuel, donc acceptable au début de partie et intenable à 20 000
+	 * bâtiments. Les hooks `AddBuildable`/`RemoveBuildable` (#17) et le tourniquet (#18) le
+	 * remplaceront par de l'incrémental ; cette méthode restera comme filet (chargement d'une
+	 * partie sauvegardée avant la grille, `/threat grid rebuild`).
+	 */
+	UFUNCTION(BlueprintCallable, Category = "HostilePlanet|Threat")
+	void RebuildGrid();
+
 	// --- Menace ressentie à un endroit --------------------------------------
 
 	/**
@@ -165,6 +183,18 @@ private:
 	/** Valeur globale de menace — PERSISTÉE dans la sauvegarde. */
 	UPROPERTY(SaveGame)
 	float CurrentThreat = 0.f;
+
+	/**
+	 * La grille (cellules de 100 m). Persistée avec le subsystem.
+	 *
+	 * Elle est aujourd'hui reconstruite du monde à chaque recalcul, donc la sauvegarder ne change
+	 * encore rien au comportement. C'est volontaire : dès #17/#18, la grille devient incrémentale
+	 * et le monde ne suffira plus à la reconstituer (les cellules porteront de l'historique que
+	 * les buildables ne portent pas). Poser la persistance maintenant évite d'avoir à casser un
+	 * format de sauvegarde plus tard.
+	 */
+	UPROPERTY(SaveGame)
+	FHP_ThreatGrid Grid;
 
 	/**
 	 * Le calcul auto tourne-t-il ? Persisté (si le joueur l'a figé, ça survit au reload).

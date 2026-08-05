@@ -111,6 +111,41 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "HostilePlanet|Threat")
 	void RebuildGrid();
 
+	// --- Calque de debug : voir les cellules dans le monde -------------------
+
+	/**
+	 * Dessine les limites des cellules autour du joueur (`/threat grid show on|off`).
+	 *
+	 * Une grille est une abstraction invisible : tant qu'on ne voit pas OÙ une cellule commence
+	 * et où elle s'arrête, « 14 bâtiments en (2,-4) » n'est pas vérifiable — on ne peut pas savoir
+	 * si une machine est du bon côté de la frontière. C'est l'outil qui rend #17 (hooks) et #19
+	 * (flou 3×3) debuggables autrement qu'en lisant des chiffres.
+	 */
+	UFUNCTION(BlueprintCallable, Category = "HostilePlanet|Threat")
+	void SetGridDebugDraw(bool bEnabled);
+
+	UFUNCTION(BlueprintCallable, Category = "HostilePlanet|Threat")
+	bool IsGridDebugDrawEnabled() const { return bGridDebugDraw; }
+
+	/** Rayon d'affichage, en cellules autour de celle du joueur (2 => carré de 5×5). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HostilePlanet|Threat|Debug")
+	int32 GridDebugRadiusCells = 2;
+
+	/** Période de redessin (s). Les traits ont une durée de vie un peu plus longue : pas de clignotement. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HostilePlanet|Threat|Debug")
+	float GridDebugInterval = 0.5f;
+
+	/** Décalage vertical du quadrillage par rapport au joueur (négatif = à ses pieds). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HostilePlanet|Threat|Debug")
+	float GridDebugZOffset = -90.f;
+
+	/** Hauteur (cm) des piquets verticaux aux coins : ce qui rend une frontière lisible de loin. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HostilePlanet|Threat|Debug")
+	float GridDebugPostHeight = 800.f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HostilePlanet|Threat|Debug")
+	float GridDebugThickness = 6.f;
+
 	// --- Menace ressentie à un endroit --------------------------------------
 
 	/**
@@ -205,4 +240,15 @@ private:
 	bool bAutoCompute = false;
 
 	FTimerHandle RecomputeTimerHandle;
+
+	/** Callback du timer de debug : redessine le quadrillage autour du joueur. */
+	void DrawGridDebug();
+
+	/**
+	 * Calque de debug actif ? NON persisté et hors `UPROPERTY(SaveGame)` : recharger une partie
+	 * ne doit pas ressusciter un quadrillage qu'on avait allumé trois heures plus tôt.
+	 */
+	bool bGridDebugDraw = false;
+
+	FTimerHandle GridDebugTimerHandle;
 };

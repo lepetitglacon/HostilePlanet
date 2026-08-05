@@ -11,6 +11,9 @@
 #include "FGGameState.h"
 #include "Buildables/FGBuildable.h"
 #include "Buildables/FGBuildableFactory.h"
+#include "Components/LineBatchComponent.h"
+#include "GameFramework/Pawn.h"
+#include "Kismet/GameplayStatics.h"
 
 AHP_ThreatSubsystem* AHP_ThreatSubsystem::Get(const UObject* WorldContext)
 {
@@ -174,6 +177,109 @@ void AHP_ThreatSubsystem::RebuildGrid()
 	}
 }
 
+void AHP_ThreatSubsystem::SetGridDebugDraw(bool bEnabled)
+{
+	bGridDebugDraw = bEnabled;
+
+	UWorld* World = GetWorld();
+	if (!World)
+	{
+		return;
+	}
+
+	if (!bGridDebugDraw)
+	{
+		World->GetTimerManager().ClearTimer(GridDebugTimerHandle);
+		// Les traits déjà posés s'éteignent d'eux-mêmes : leur durée de vie est bornée. Pas de
+		// « flush » à faire, et surtout pas un flush global qui effacerait aussi les tracers de
+		// tir des tourelles, qui partagent le même batcher.
+		return;
+	}
+
+	DrawGridDebug(); // tout de suite, pour ne pas attendre le premier tick du timer
+	World->GetTimerManager().SetTimer(
+		GridDebugTimerHandle, this, &AHP_ThreatSubsystem::DrawGridDebug,
+		FMath::Max(GridDebugInterval, 0.05f), /*bLoop=*/true);
+}
+
+void AHP_ThreatSubsystem::DrawGridDebug()
+{
+	UWorld* World = GetWorld();
+	if (!World || !bGridDebugDraw)
+	{
+		return;
+	}
+
+	// On NE PEUT PAS utiliser DrawDebugLine : DrawDebugHelpers.h est derrière
+	// `#if ENABLE_DRAW_DEBUG`, faux en Shipping — or alpakit package en Shipping. Le quadrillage
+	// serait compilé en néant dans le jeu et ne s'afficherait que dans l'éditeur. Le line batcher
+	// est le canal que DrawDebugLine utilise en interne, et lui n'est pas conditionné.
+	// (Même contrainte, même solution que UHP_TurretComponent::DrawTracer.)
+	ULineBatchComponent* Batcher = World->GetLineBatcher(UWorld::ELineBatcherType::World);
+	if (!Batcher)
+	{
+		return;
+	}
+
+	const APawn* Pawn = UGameplayStatics::GetPlayerPawn(World, 0);
+	if (!Pawn)
+	{
+		return;
+	}
+
+	const FVector PlayerLocation = Pawn->GetActorLocation();
+	const FIntPoint PlayerCell = FHP_ThreatGrid::LocationToCell(PlayerLocation);
+	const float Z = PlayerLocation.Z + GridDebugZOffset;
+
+	// Durée de vie > période de redessin : sans ce recouvrement, le quadrillage clignote entre
+	// l'extinction des traits et leur repose.
+	const float Life = FMath::Max(GridDebugInterval, 0.05f) * 1.6f;
+	const int32 Radius = FMath::Clamp(GridDebugRadiusCells, 0, 8);
+
+	for (int32 DX = -Radius; DX <= Radius; ++DX)
+	{
+		for (int32 DY = -Radius; DY <= Radius; ++DY)
+		{
+			const FIntPoint Cell(PlayerCell.X + DX, PlayerCell.Y + DY);
+
+			const float MinX = Cell.X * FHP_ThreatGrid::CellSizeCm;
+			const float MinY = Cell.Y * FHP_ThreatGrid::CellSizeCm;
+			const float MaxX = MinX + FHP_ThreatGrid::CellSizeCm;
+			const float MaxY = MinY + FHP_ThreatGrid::CellSizeCm;
+
+			// Trois états lisibles d'un coup d'œil : où je suis, où je pèse, où il n'y a rien.
+			const FHP_ThreatCell* Data = Grid.Find(Cell);
+			FLinearColor Color = FLinearColor(0.25f, 0.25f, 0.25f); // cellule vide
+			if (Cell == PlayerCell)
+			{
+				Color = FLinearColor::Green;
+			}
+			else if (Data && !Data->IsEmpty())
+			{
+				Color = FLinearColor::Yellow;
+			}
+
+			const FVector C00(MinX, MinY, Z);
+			const FVector C10(MaxX, MinY, Z);
+			const FVector C11(MaxX, MaxY, Z);
+			const FVector C01(MinX, MaxY, Z);
+
+			Batcher->DrawLine(C00, C10, Color, SDPG_World, GridDebugThickness, Life);
+			Batcher->DrawLine(C10, C11, Color, SDPG_World, GridDebugThickness, Life);
+			Batcher->DrawLine(C11, C01, Color, SDPG_World, GridDebugThickness, Life);
+			Batcher->DrawLine(C01, C00, Color, SDPG_World, GridDebugThickness, Life);
+
+			// Piquet vertical au coin : au sol, deux traits parallèles à 100 m se confondent dès
+			// qu'on est un peu loin. Le piquet donne la frontière même vue de biais ou d'en haut.
+			if (GridDebugPostHeight > 0.f)
+			{
+				Batcher->DrawLine(C00, C00 + FVector(0.f, 0.f, GridDebugPostHeight),
+					Color, SDPG_World, GridDebugThickness, Life);
+			}
+		}
+	}
+}
+
 float AHP_ThreatSubsystem::GetThreatAtLocation(const FVector& Location) const
 {
 	// Modèle "Global + pression locale" : la grille existe (#15/#16) mais n'est pas encore lue
@@ -227,6 +333,7 @@ void AHP_ThreatSubsystem::EndPlay(const EEndPlayReason::Type EndPlayReason)
 	if (UWorld* World = GetWorld())
 	{
 		World->GetTimerManager().ClearTimer(RecomputeTimerHandle);
+		World->GetTimerManager().ClearTimer(GridDebugTimerHandle);
 	}
 	Super::EndPlay(EndPlayReason);
 }

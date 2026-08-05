@@ -104,6 +104,24 @@ EExecutionStatus AHP_ThreatCommand::ExecuteCommand_Implementation(UCommandSender
 	{
 		const FString Mode = (Arguments.Num() >= 2) ? Arguments[1].ToLower() : FString();
 
+		if (Mode == TEXT("show"))
+		{
+			// Sans argument : bascule. Taper deux fois la même commande pour allumer puis
+			// éteindre est plus rapide que de se souvenir de l'état courant.
+			const bool bEnable = (Arguments.Num() >= 3)
+				? (Arguments[2].ToLower() == TEXT("on") || Arguments[2] == TEXT("1"))
+				: !Threat->IsGridDebugDrawEnabled();
+
+			Threat->SetGridDebugDraw(bEnable);
+			Sender->SendChatMessage(
+				bEnable
+					? FString::Printf(TEXT("Calque grille ON (%d cellules autour de toi) : vert = ta cellule, jaune = occupee, gris = vide."),
+						(2 * Threat->GridDebugRadiusCells + 1) * (2 * Threat->GridDebugRadiusCells + 1))
+					: FString(TEXT("Calque grille OFF.")),
+				FLinearColor::Green);
+			return EExecutionStatus::COMPLETED;
+		}
+
 		if (Mode == TEXT("rebuild"))
 		{
 			Threat->RebuildGrid();
@@ -229,7 +247,7 @@ EExecutionStatus AHP_ThreatCommand::ExecuteCommand_Implementation(UCommandSender
 	}
 
 	Sender->SendChatMessage(
-		FString::Printf(TEXT("Sous-commande inconnue '%s'. Attendu : get | set <n> | add <n> | here | auto on|off | breakdown | grid [all|here|rebuild]"), *SubCommand),
+		FString::Printf(TEXT("Sous-commande inconnue '%s'. Attendu : get | set <n> | add <n> | here | auto on|off | breakdown | grid [all|here|show|rebuild]"), *SubCommand),
 		FLinearColor::Red);
 	return EExecutionStatus::BAD_ARGUMENTS;
 }

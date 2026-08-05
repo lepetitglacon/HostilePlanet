@@ -111,6 +111,16 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "HostilePlanet|Threat")
 	void RebuildGrid();
 
+	/**
+	 * Un buildable vient d'être posé / retiré : applique le DELTA à sa cellule, en O(1).
+	 *
+	 * Appelés par les hooks SML sur AFGBuildableSubsystem::AddBuildable / RemoveBuildable
+	 * (voir HP_ThreatGridHooks.cpp). C'est ce qui remplace le rescan complet : on ne recompte
+	 * pas 20 000 bâtiments pour apprendre qu'il y en a un de plus.
+	 */
+	void OnBuildableAdded(class AFGBuildable* Buildable);
+	void OnBuildableRemoved(class AFGBuildable* Buildable);
+
 	// --- Calque de debug : voir les cellules dans le monde -------------------
 
 	/**
@@ -219,6 +229,12 @@ protected:
 private:
 	/** Callback du timer : recalcule et applique l'empreinte (avec inertie) si l'auto est actif. */
 	void RecomputeThreat();
+
+	/** Recalcule l'empreinte des seules cellules marquées *dirty*, puis rend les vides au vide. */
+	void RefreshDirtyCells();
+
+	/** Conso nominale (MW) d'un buildable — 0 s'il ne consomme pas. Partagé rescan / incrémental. */
+	static float GetBuildableNominalPowerMW(const class AFGBuildable* Buildable);
 
 	/** Applique une nouvelle valeur globale (clampée) et diffuse le changement. Usage interne. */
 	void ApplyThreat(float NewThreat);

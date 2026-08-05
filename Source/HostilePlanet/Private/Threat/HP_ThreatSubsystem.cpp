@@ -153,17 +153,7 @@ void AHP_ThreatSubsystem::RebuildGrid()
 
 		Cell.NumBuildables += 1;
 		Cell.NoteZ(Location.Z);
-
-		// Conso NOMINALE (ce que la machine tire quand elle produit), pas la conso instantanée :
-		// une usine à l'arrêt faute de minerai pèse toujours sur le paysage. L'état réel arrive
-		// avec le rafraîchissement roulant (#18).
-		if (const AFGBuildableFactory* Factory = Cast<AFGBuildableFactory>(Buildable))
-		{
-			if (Factory->RunsOnPower())
-			{
-				Cell.PowerNominalMW += Factory->GetProducingPowerConsumption();
-			}
-		}
+		Cell.PowerNominalMW += GetBuildableNominalPowerMW(Buildable);
 	}
 
 	// Empreinte par cellule : mêmes coefficients que le global, pour que #20 puisse faire du
@@ -174,6 +164,89 @@ void AHP_ThreatSubsystem::RebuildGrid()
 		FHP_ThreatCell& Cell = Pair.Value;
 		Cell.Footprint = Cell.NumBuildables * WeightBuildings + Cell.PowerNominalMW * WeightPowerMW;
 		Cell.bDirty = false;
+	}
+}
+
+float AHP_ThreatSubsystem::GetBuildableNominalPowerMW(const AFGBuildable* Buildable)
+{
+	// Conso NOMINALE (ce que la machine tire quand elle produit), pas la conso instantanée : une
+	// usine à l'arrêt faute de minerai pèse toujours sur le paysage. L'état réel est le sujet de
+	// #18. Un buildable non-factory (mur, fondation, convoyeur) ne consomme rien.
+	const AFGBuildableFactory* Factory = Cast<AFGBuildableFactory>(Buildable);
+	if (!Factory || !Factory->RunsOnPower())
+	{
+		return 0.f;
+	}
+	return Factory->GetProducingPowerConsumption();
+}
+
+void AHP_ThreatSubsystem::OnBuildableAdded(AFGBuildable* Buildable)
+{
+	if (!IsValid(Buildable))
+	{
+		return;
+	}
+
+	const FVector Location = Buildable->GetActorLocation();
+	FHP_ThreatCell& Cell = Grid.FindOrAdd(FHP_ThreatGrid::LocationToCell(Location));
+
+	Cell.NumBuildables += 1;
+	Cell.PowerNominalMW += GetBuildableNominalPowerMW(Buildable);
+	Cell.NoteZ(Location.Z);
+	Cell.bDirty = true; // l'empreinte se recalcule au prochain passage, pas ici
+}
+
+void AHP_ThreatSubsystem::OnBuildableRemoved(AFGBuildable* Buildable)
+{
+	if (!IsValid(Buildable))
+	{
+		return;
+	}
+
+	const FVector Location = Buildable->GetActorLocation();
+	FHP_ThreatCell* Cell = Grid.Find(FHP_ThreatGrid::LocationToCell(Location));
+	if (!Cell)
+	{
+		// Bâtiment retiré d'une cellule qu'on ne connaît pas : possible si le mod a été ajouté à
+		// une partie en cours et que ce bâtiment est antérieur à la grille. On ignore — le
+		// RebuildGrid() du BeginPlay a normalement déjà tout remis d'aplomb.
+		return;
+	}
+
+	Cell->NumBuildables = FMath::Max(0, Cell->NumBuildables - 1);
+	Cell->PowerNominalMW = FMath::Max(0.f, Cell->PowerNominalMW - GetBuildableNominalPowerMW(Buildable));
+	Cell->bDirty = true;
+
+	// ⚠️ MinZ/MaxZ ne RÉTRÉCIT PAS : sans la liste des bâtiments de la cellule, on ne peut pas
+	// savoir quelle était la deuxième altitude la plus haute. L'étendue reste donc majorante
+	// après un démantèlement, jusqu'au prochain `/threat grid rebuild`. C'est un attribut
+	// indicatif (il ne pèse sur aucun calcul), pas une donnée dont dépend la menace — le coût
+	// d'un index par cellule ne se justifie pas avant #18.
+}
+
+void AHP_ThreatSubsystem::RefreshDirtyCells()
+{
+	// On ne touche QUE les cellules salies par un ajout/retrait. C'est tout l'intérêt de #17 :
+	// le coût suit le nombre de CHANGEMENTS, plus le nombre de bâtiments existants.
+	int32 NumRefreshed = 0;
+	for (TPair<FIntPoint, FHP_ThreatCell>& Pair : Grid.GetCellsMutable())
+	{
+		FHP_ThreatCell& Cell = Pair.Value;
+		if (!Cell.bDirty)
+		{
+			continue;
+		}
+
+		Cell.Footprint = Cell.NumBuildables * WeightBuildings + Cell.PowerNominalMW * WeightPowerMW;
+		Cell.bDirty = false;
+		++NumRefreshed;
+	}
+
+	// Les colonnes vidées de tout bâtiment sortent de la map : le stockage reste creux même
+	// après qu'un joueur a démonté une base entière.
+	if (NumRefreshed > 0)
+	{
+		Grid.PruneEmptyCells();
 	}
 }
 
@@ -345,7 +418,11 @@ void AHP_ThreatSubsystem::RecomputeThreat()
 	// La grille se maintient MÊME quand le calcul auto est coupé. `/threat set 50` fige la valeur
 	// globale, pas l'observation du monde : `/threat grid` (#21) et le HUD (#22) doivent rester
 	// lisibles pendant qu'on teste avec une menace forcée — c'est précisément là qu'on debugge.
-	RebuildGrid();
+	//
+	// Ce n'est PLUS un rescan : les hooks AddBuildable/RemoveBuildable (#17) ont déjà appliqué
+	// les deltas, il ne reste qu'à recalculer l'empreinte des cellules touchées. Une partie où
+	// rien n'a été construit depuis 2 s ne coûte donc rien du tout.
+	RefreshDirtyCells();
 
 	if (!bAutoCompute)
 	{

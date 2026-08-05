@@ -7,7 +7,7 @@
 AHP_ThreatCommand::AHP_ThreatCommand()
 {
 	CommandName = TEXT("threat");
-	Usage = FText::FromString(TEXT("/threat get|set <n>|add <n>|here - lit ou force le Threat Level"));
+	Usage = FText::FromString(TEXT("/threat get|set <n>|add <n>|here|grid - lit ou force le Threat Level"));
 	MinNumberOfArguments = 1;
 	bOnlyUsableByPlayer = false;
 }
@@ -100,6 +100,118 @@ EExecutionStatus AHP_ThreatCommand::ExecuteCommand_Implementation(UCommandSender
 		return EExecutionStatus::COMPLETED;
 	}
 
+	if (SubCommand == TEXT("grid"))
+	{
+		const FString Mode = (Arguments.Num() >= 2) ? Arguments[1].ToLower() : FString();
+
+		if (Mode == TEXT("rebuild"))
+		{
+			Threat->RebuildGrid();
+			Sender->SendChatMessage(
+				FString::Printf(TEXT("Grille reconstruite : %d cellules."), Threat->GetGrid().NumCells()),
+				FLinearColor::Green);
+			return EExecutionStatus::COMPLETED;
+		}
+
+		const FHP_ThreatGrid& Grid = Threat->GetGrid();
+
+		// Cellule du joueur : sert de repère (« la ligne marquée <- toi, c'est là où je suis »).
+		// Facultative — la commande reste utilisable depuis la console d'un serveur.
+		bool bHasPlayerCell = false;
+		FIntPoint PlayerCell(0, 0);
+		if (AFGPlayerController* GridPlayerController = Sender->GetPlayer())
+		{
+			PlayerCell = FHP_ThreatGrid::LocationToCell(GridPlayerController->GetPawnLocation());
+			bHasPlayerCell = true;
+		}
+
+		if (Mode == TEXT("here"))
+		{
+			if (!bHasPlayerCell)
+			{
+				Sender->SendChatMessage(TEXT("'/threat grid here' doit etre lance par un joueur."), FLinearColor::Red);
+				return EExecutionStatus::UNCOMPLETED;
+			}
+
+			const FHP_ThreatCell* Cell = Grid.Find(PlayerCell);
+			if (!Cell)
+			{
+				// Cellule absente = jamais rien construit ici. Ce n'est pas une erreur : c'est
+				// exactement ce que le stockage creux doit donner en pleine nature.
+				Sender->SendChatMessage(
+					FString::Printf(TEXT("Cellule (%d,%d) : vide (rien construit ici)."), PlayerCell.X, PlayerCell.Y),
+					FLinearColor::Yellow);
+				return EExecutionStatus::COMPLETED;
+			}
+
+			Sender->SendChatMessage(
+				FString::Printf(TEXT("Cellule (%d,%d) : %d bat | %.0f MW nom. | empreinte %.2f | z %.0f..%.0f"),
+					PlayerCell.X, PlayerCell.Y,
+					Cell->NumBuildables, Cell->PowerNominalMW, Cell->Footprint,
+					Cell->bHasExtent ? Cell->MinZ : 0.f,
+					Cell->bHasExtent ? Cell->MaxZ : 0.f),
+				FLinearColor::Green);
+			return EExecutionStatus::COMPLETED;
+		}
+
+		if (Grid.NumCells() <= 0)
+		{
+			Sender->SendChatMessage(
+				TEXT("Grille vide : aucun batiment place (ou grille pas encore calculee)."),
+				FLinearColor::Yellow);
+			return EExecutionStatus::COMPLETED;
+		}
+
+		// Tri par empreinte décroissante : la question posée à cette commande est « où est-ce que
+		// je pèse le plus ? », pas « qu'y a-t-il en (3,-7) ». L'ordre d'itération d'une TMap n'a
+		// de toute façon aucun sens pour un humain.
+		TArray<TPair<FIntPoint, FHP_ThreatCell>> Sorted;
+		Sorted.Reserve(Grid.NumCells());
+		for (const TPair<FIntPoint, FHP_ThreatCell>& Pair : Grid.GetCells())
+		{
+			Sorted.Add(Pair);
+		}
+		Sorted.Sort([](const TPair<FIntPoint, FHP_ThreatCell>& A, const TPair<FIntPoint, FHP_ThreatCell>& B)
+		{
+			return A.Value.Footprint > B.Value.Footprint;
+		});
+
+		// Plafond de lignes : le chat n'est pas un fichier de log. `all` en montre plus, mais
+		// borne quand même — une grosse base fait des centaines de cellules.
+		const int32 MaxLines = (Mode == TEXT("all")) ? 20 : 8;
+
+		Sender->SendChatMessage(
+			FString::Printf(TEXT("Grille : %d cellules | empreinte totale %.2f | cellule joueur %s"),
+				Grid.NumCells(), Grid.SumFootprint(),
+				bHasPlayerCell ? *FString::Printf(TEXT("(%d,%d)"), PlayerCell.X, PlayerCell.Y) : TEXT("-")),
+			FLinearColor::Green);
+
+		const int32 Shown = FMath::Min(MaxLines, Sorted.Num());
+		for (int32 Index = 0; Index < Shown; ++Index)
+		{
+			const FIntPoint& Key = Sorted[Index].Key;
+			const FHP_ThreatCell& Cell = Sorted[Index].Value;
+			const bool bIsPlayerCell = bHasPlayerCell && Key == PlayerCell;
+
+			Sender->SendChatMessage(
+				FString::Printf(TEXT("(%d,%d) %d bat | %.0f MW | emp %.2f%s"),
+					Key.X, Key.Y, Cell.NumBuildables, Cell.PowerNominalMW, Cell.Footprint,
+					bIsPlayerCell ? TEXT("   <- toi") : TEXT("")),
+				bIsPlayerCell ? FLinearColor::Green : FLinearColor::Yellow);
+		}
+
+		if (Sorted.Num() > Shown)
+		{
+			Sender->SendChatMessage(
+				FString::Printf(TEXT("... %d cellules de plus (%s)."),
+					Sorted.Num() - Shown,
+					(Mode == TEXT("all")) ? TEXT("plafond d'affichage") : TEXT("/threat grid all")),
+				FLinearColor::Gray);
+		}
+
+		return EExecutionStatus::COMPLETED;
+	}
+
 	if (SubCommand == TEXT("here"))
 	{
 		AFGPlayerController* PlayerController = Sender->GetPlayer();
@@ -117,7 +229,7 @@ EExecutionStatus AHP_ThreatCommand::ExecuteCommand_Implementation(UCommandSender
 	}
 
 	Sender->SendChatMessage(
-		FString::Printf(TEXT("Sous-commande inconnue '%s'. Attendu : get | set <n> | add <n> | here | auto on|off | breakdown"), *SubCommand),
+		FString::Printf(TEXT("Sous-commande inconnue '%s'. Attendu : get | set <n> | add <n> | here | auto on|off | breakdown | grid [all|here|rebuild]"), *SubCommand),
 		FLinearColor::Red);
 	return EExecutionStatus::BAD_ARGUMENTS;
 }

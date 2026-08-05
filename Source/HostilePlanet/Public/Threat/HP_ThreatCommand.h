@@ -14,8 +14,13 @@
  *   /threat here        -> menace ressentie à ta position (global + pression locale à venir)
  *   /threat auto on|off -> (ré)active ou fige le calcul auto de l'empreinte
  *   /threat breakdown   -> détaille l'empreinte terme par terme (pour régler les coefficients)
+ *   /threat grid        -> les 8 cellules qui pèsent le plus (coords, bâtiments, MW, empreinte)
+ *   /threat grid all    -> idem, plafonné à 20 lignes
+ *   /threat grid here   -> détail de la cellule où tu te trouves, étendue verticale comprise
+ *   /threat grid rebuild -> force un rescan complet du monde (filet de secours)
  *
  * Permet de piloter/observer le Threat à la main. Lit/écrit AHP_ThreatSubsystem.
+ * `grid` rend la grille de menace OBSERVABLE : sans lui, #17 et #19 se debuggent à l'aveugle.
  */
 UCLASS()
 class HOSTILEPLANET_API AHP_ThreatCommand : public AChatCommandInstance

@@ -64,6 +64,105 @@ Ce modèle rend les attaques moins mécaniques et donne un **vrai choix stratég
 
 Il s'intègre aussi bien mieux à l'exploration propre à Satisfactory qu'un simple minuteur de vagues.
 
+### Pourquoi pas du spawn aléatoire ?
+
+Le spawn aléatoire transforme les ennemis en simple **taxe** : le joueur ne comprend pas pourquoi
+il est attaqué, ne peut pas agir sur la cause et ne peut pas planifier. Ça marche pour un survival,
+pas pour un jeu d'automatisation où le plaisir vient de **comprendre les systèmes**. On finit par
+« toutes les X minutes, une vague arrive » et le joueur construit juste plus de tourelles.
+
+Les nids physiques inversent ça : l'industrie devient un moyen de produire des armes pour
+**conquérir le monde**, pas seulement défendre son usine.
+
+### Les nids évoluent
+
+Les nids ne sont pas figés :
+
+```
+Petit nid  →  Moyen nid  →  Grand nid  →  Ruche
+```
+
+Chaque évolution :
+
+- augmente le **rayon d'influence** ;
+- génère **plus de mobs** ;
+- **essaime** de nouveaux petits nids ;
+- débloque de **nouveaux types d'ennemis**.
+
+Un nid proche ne peut donc pas être ignoré éternellement.
+
+### Les attaques ont une origine visible
+
+Au lieu d'une « vague qui apparaît », le nid **détecte** (pollution, bâtiments proches) puis
+**envoie un groupe** — que le joueur peut **voir sortir physiquement du nid** et suivre jusqu'à son
+origine. Ça change tout dans la perception : l'attaque a une cause, et une adresse.
+
+### La menace par nid
+
+En plus du Threat global, chaque nid a son **niveau de menace local** :
+
+| Niveau | Ce que le nid envoie |
+|---|---|
+| 1 | Scouts |
+| 2 | Petites vagues |
+| 3 | Créatures spécialisées |
+| 4 | Créatures volantes |
+| 5 | Raid massif |
+
+Cette montée est **visible dans le monde** : végétation alien, spores, matière organique,
+tentacules, bâtiments infectés. Le joueur *voit* qu'il faut agir avant que ça n'arrive.
+
+---
+
+## Exploration & structures aliens
+
+Le monde contient plusieurs catégories de structures, du camp facile au donjon de fin de partie :
+
+| Catégorie | Contenu | Récompense |
+|---|---|---|
+| **Petits nids** | Faciles, produisent les créatures de base | Sécuriser la zone |
+| **Ruches** | Plusieurs entrées, défenses naturelles, mini-boss | Ressources aliens |
+| **Structures alien** | Très rares, ne produisent pas forcément de mobs : laboratoire, usine biologique, tour de communication, portail — chacune avec sa mécanique propre | Technologies |
+| **Forteresses** | Immenses donjons multi-salles, boss final | Loot majeur |
+
+### Les boss vivent dans des structures
+
+Pas de boss posé « au milieu de la map » : ils sont au fond d'une structure à traverser —
+une vraie **expédition**.
+
+```
+Entrée → Salle 1 → Salle 2 → Générateur → Boss
+```
+
+### La boucle de progression
+
+Les deux piliers (factory et exploration) se nourrissent mutuellement :
+
+```
+Construire l'usine → produire de meilleures armes → détruire des nids
+      ↑                                                    │
+      └── usine plus grande ← nouvelles technos ← ressources rares
+                    (et les nouveaux nids deviennent plus dangereux)
+```
+
+### Le spawn : approche hybride
+
+- **~95 % des ennemis** proviennent de nids, ruches ou structures aliens ; les raids **sortent
+  réellement** de ces nids et se déplacent jusqu'à la base.
+- Les **boss** vivent dans des structures uniques à explorer.
+- Quelques **créatures errantes** (faune, prédateurs, patrouilles) existent sans nid, pour que
+  l'exploration reste vivante même dans une zone nettoyée.
+- Des **événements exceptionnels** (migration, météorite alien, éruption biologique…) peuvent
+  ponctuellement faire apparaître des ennemis hors nid, pour renouveler le gameplay sans casser
+  la cohérence.
+
+### Ce qu'on évite
+
+- Des ennemis qui apparaissent **derrière le joueur**.
+- Des vagues « magiques » **sans origine**.
+- Des nids qui **réapparaissent au même endroit** juste après leur destruction.
+- Une difficulté qui se résume à des **sacs à PV**.
+
 ---
 
 ## Les phases de la partie
@@ -178,6 +277,10 @@ FICSIT War Protocol, Planet Defense Program
 ### Roadmap indicative
 - [ ] Système de **Threat Level** (calcul + persistance)
 - [ ] Système de **nids** (accumulation, décision d'attaque, destruction)
+  - [ ] Brique technique : **nid buildable** réutilisant `AFGCreatureSpawner` — plan dans
+        [docs/nid-buildable-spawner.md](docs/nid-buildable-spawner.md)
+  - [ ] Évolution des nids (petit → moyen → grand → ruche) + menace locale par nid
+- [ ] **Exploration** : ruches, structures alien, forteresses, boss dans des structures
 - [ ] Ciblage IA (priorité générateurs / structures)
 - [ ] Première tourelle + première munition (chaîne `Iron → … → Turret`)
 - [ ] 2-3 rôles d'ennemis (Scout, Tank, Flying)

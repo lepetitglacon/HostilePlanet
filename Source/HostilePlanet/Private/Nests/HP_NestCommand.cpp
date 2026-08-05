@@ -1,0 +1,206 @@
+#include "Nests/HP_NestCommand.h"
+
+#include "Nests/HP_CreatureSpawner.h"
+#include "Command/CommandSender.h"
+#include "FGPlayerController.h"
+#include "FGCreatureSubsystem.h"
+#include "Creature/FGCreature.h"
+#include "Engine/World.h"
+#include "EngineUtils.h"
+#include "Kismet/GameplayStatics.h"
+#include "UObject/ConstructorHelpers.h"
+
+AHP_NestCommand::AHP_NestCommand()
+{
+	CommandName = TEXT("nest");
+	Usage = FText::FromString(TEXT("/nest spawn [type] | list | force | clear - pose et pilote des nids de creatures"));
+	MinNumberOfArguments = 1;
+	bOnlyUsableByPlayer = true;
+
+	// Mêmes références de créatures que /spawn (ConstructorHelpers : constructeur UNIQUEMENT).
+	static ConstructorHelpers::FClassFinder<AFGCreature> HogClass(
+		TEXT("/Game/FactoryGame/Character/Creature/Enemy/Hog/Char_Hog.Char_Hog_C"));
+	if (HogClass.Succeeded())
+	{
+		CreatureClasses.Add(TEXT("hog"), HogClass.Class);
+	}
+}
+
+EExecutionStatus AHP_NestCommand::ExecuteCommand_Implementation(UCommandSender* Sender, const TArray<FString>& Arguments, const FString& Label)
+{
+	const FString SubCommand = Arguments[0].ToLower();
+
+	if (SubCommand == TEXT("spawn")) return HandleSpawn(Sender, Arguments);
+	if (SubCommand == TEXT("list"))  return HandleList(Sender);
+	if (SubCommand == TEXT("force")) return HandleForce(Sender);
+	if (SubCommand == TEXT("clear")) return HandleClear(Sender);
+
+	Sender->SendChatMessage(FString::Printf(TEXT("Sous-commande inconnue '%s'. Usage : %s"),
+		*SubCommand, *Usage.ToString()), FLinearColor::Red);
+	return EExecutionStatus::BAD_ARGUMENTS;
+}
+
+EExecutionStatus AHP_NestCommand::HandleSpawn(UCommandSender* Sender, const TArray<FString>& Arguments)
+{
+	AFGPlayerController* PlayerController = Sender->GetPlayer();
+	UWorld* World = GetWorld();
+	if (!PlayerController || !World)
+	{
+		Sender->SendChatMessage(TEXT("Cette commande doit etre lancee par un joueur."), FLinearColor::Red);
+		return EExecutionStatus::UNCOMPLETED;
+	}
+
+	// 1) Résoudre le type demandé (défaut : hog)
+	const FString RequestedType = Arguments.Num() >= 2 ? Arguments[1].ToLower() : TEXT("hog");
+	TSubclassOf<AFGCreature>* FoundClass = CreatureClasses.Find(RequestedType);
+	if (!FoundClass || !FoundClass->Get())
+	{
+		FString Available;
+		for (const TPair<FString, TSubclassOf<AFGCreature>>& Pair : CreatureClasses)
+		{
+			Available += Pair.Key + TEXT(" ");
+		}
+		Sender->SendChatMessage(FString::Printf(TEXT("Type inconnu '%s'. Disponibles : %s"),
+			*RequestedType, *Available), FLinearColor::Red);
+		return EExecutionStatus::BAD_ARGUMENTS;
+	}
+
+	// 2) Position : NestDistance devant le joueur, recalée au sol par un trace vertical
+	APawn* Pawn = PlayerController->GetPawn();
+	const FVector Forward = Pawn ? Pawn->GetActorForwardVector() : FVector::ForwardVector;
+	FVector NestLocation = PlayerController->GetPawnLocation() + Forward * NestDistance;
+
+	FHitResult GroundHit;
+	const FVector TraceStart = NestLocation + FVector(0.f, 0.f, 500.f);
+	const FVector TraceEnd = NestLocation - FVector(0.f, 0.f, 5000.f);
+	if (World->LineTraceSingleByChannel(GroundHit, TraceStart, TraceEnd, ECC_WorldStatic))
+	{
+		NestLocation = GroundHit.ImpactPoint;
+	}
+
+	// 3) Spawn différé : ConfigureNest DOIT passer avant BeginPlay (voir doc, étape 1)
+	const FTransform SpawnTransform(FRotator::ZeroRotator, NestLocation);
+	AHP_CreatureSpawner* Spawner = World->SpawnActorDeferred<AHP_CreatureSpawner>(
+		AHP_CreatureSpawner::StaticClass(), SpawnTransform, nullptr, nullptr,
+		ESpawnActorCollisionHandlingMethod::AlwaysSpawn);
+	if (!Spawner)
+	{
+		Sender->SendChatMessage(TEXT("Echec du spawn du nid."), FLinearColor::Red);
+		return EExecutionStatus::UNCOMPLETED;
+	}
+	Spawner->ConfigureNest(FoundClass->Get(), MinCreatures, MaxCreatures, NestSpawnRadius);
+	UGameplayStatics::FinishSpawningActor(Spawner, SpawnTransform);
+
+	// Navmesh autour du nid, sinon les créatures n'ont nulle part où apparaître.
+	Spawner->RegisterAsNavigationInvoker(true);
+
+	// 4) Vérifier l'enregistrement au subsystem (le ❓ n°1 du doc, tranché en jeu) :
+	// si BeginPlay ne l'a pas fait tout seul, on force et on le dit dans le chat.
+	bool bAutoRegistered = false;
+	AFGCreatureSubsystem* CreatureSubsystem = AFGCreatureSubsystem::Get(World);
+	if (CreatureSubsystem)
+	{
+		for (const FSpawnerInfo& Info : CreatureSubsystem->GetAllSpawners())
+		{
+			if (Info.Spawner == Spawner) { bAutoRegistered = true; break; }
+		}
+		if (!bAutoRegistered)
+		{
+			CreatureSubsystem->RegisterSpawner(Spawner);
+		}
+	}
+
+	Sender->SendChatMessage(FString::Printf(
+		TEXT("Nid '%s' pose a %.0f m (%d-%d creatures, rayon %.0f m). Subsystem : %s."),
+		*RequestedType, NestDistance / 100.f, MinCreatures, MaxCreatures, NestSpawnRadius / 100.f,
+		bAutoRegistered ? TEXT("auto-enregistre") : TEXT("enregistrement force")),
+		FLinearColor::Green);
+	return EExecutionStatus::COMPLETED;
+}
+
+EExecutionStatus AHP_NestCommand::HandleList(UCommandSender* Sender)
+{
+	UWorld* World = GetWorld();
+	AFGPlayerController* PlayerController = Sender->GetPlayer();
+	if (!World || !PlayerController)
+	{
+		return EExecutionStatus::UNCOMPLETED;
+	}
+	AFGCreatureSubsystem* CreatureSubsystem = AFGCreatureSubsystem::Get(World);
+	const FVector PlayerLocation = PlayerController->GetPawnLocation();
+
+	int32 Index = 0;
+	for (TActorIterator<AHP_CreatureSpawner> It(World); It; ++It)
+	{
+		AHP_CreatureSpawner* Spawner = *It;
+
+		int32 AliveCount = 0;
+		for (AFGCreature* Creature : Spawner->GetCreatures())
+		{
+			if (IsValid(Creature)) { ++AliveCount; }
+		}
+
+		bool bRegistered = false;
+		if (CreatureSubsystem)
+		{
+			for (const FSpawnerInfo& Info : CreatureSubsystem->GetAllSpawners())
+			{
+				if (Info.Spawner == Spawner) { bRegistered = true; break; }
+			}
+		}
+
+		Sender->SendChatMessage(FString::Printf(
+			TEXT("Nid %d : %.0f m, %s, %d creature(s) vivante(s), %d a spawner, subsystem: %s"),
+			Index, FVector::Dist(PlayerLocation, Spawner->GetActorLocation()) / 100.f,
+			Spawner->IsSpawnerActive() ? TEXT("ACTIF") : TEXT("inactif"),
+			AliveCount, Spawner->GetNumUnspawnedCreatures(),
+			bRegistered ? TEXT("oui") : TEXT("NON")),
+			FLinearColor::White);
+		++Index;
+	}
+
+	Sender->SendChatMessage(FString::Printf(TEXT("%d nid(s) HP dans le monde."), Index),
+		Index > 0 ? FLinearColor::Green : FLinearColor::Yellow);
+	return EExecutionStatus::COMPLETED;
+}
+
+EExecutionStatus AHP_NestCommand::HandleForce(UCommandSender* Sender)
+{
+	AFGCreatureSubsystem* CreatureSubsystem = AFGCreatureSubsystem::Get(GetWorld());
+	if (!CreatureSubsystem)
+	{
+		Sender->SendChatMessage(TEXT("FGCreatureSubsystem introuvable."), FLinearColor::Red);
+		return EExecutionStatus::UNCOMPLETED;
+	}
+	CreatureSubsystem->ForceTriggerSpawnersInRange();
+	Sender->SendChatMessage(TEXT("Spawn force des spawners a portee (nids inclus)."), FLinearColor::Green);
+	return EExecutionStatus::COMPLETED;
+}
+
+EExecutionStatus AHP_NestCommand::HandleClear(UCommandSender* Sender)
+{
+	UWorld* World = GetWorld();
+	if (!World)
+	{
+		return EExecutionStatus::UNCOMPLETED;
+	}
+	AFGCreatureSubsystem* CreatureSubsystem = AFGCreatureSubsystem::Get(World);
+
+	int32 Removed = 0;
+	for (TActorIterator<AHP_CreatureSpawner> It(World); It; ++It)
+	{
+		AHP_CreatureSpawner* Spawner = *It;
+		Spawner->DestroyCreatures();
+		if (CreatureSubsystem)
+		{
+			// Défensif : si EndPlay ne désenregistre pas, on évite une entrée fantôme.
+			CreatureSubsystem->UnregisterSpawner(Spawner);
+		}
+		Spawner->Destroy();
+		++Removed;
+	}
+
+	Sender->SendChatMessage(FString::Printf(TEXT("%d nid(s) detruit(s), creatures comprises."), Removed),
+		FLinearColor::Green);
+	return EExecutionStatus::COMPLETED;
+}

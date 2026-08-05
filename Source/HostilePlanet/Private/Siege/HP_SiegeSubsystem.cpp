@@ -129,6 +129,60 @@ TArray<FString> AHP_SiegeSubsystem::GetDebugReport(int32 MaxLines)
 	return Lines;
 }
 
+void AHP_SiegeSubsystem::PreSaveGame_Implementation(int32 saveVersion, int32 gameVersion)
+{
+	// Photo des créatures de siège vivantes : le composant (créé au runtime) n'est pas
+	// sérialisé par le jeu, on sauvegarde donc de quoi le recréer au chargement.
+	SavedCreatures.Reset();
+
+	for (const TWeakObjectPtr<AFGCreature>& Weak : Spawned)
+	{
+		AFGCreature* Creature = Weak.Get();
+		if (!Creature)
+		{
+			continue;
+		}
+		UHP_SiegeComponent* Siege = Creature->FindComponentByClass<UHP_SiegeComponent>();
+		if (!Siege)
+		{
+			continue;
+		}
+
+		FHPSiegeCreatureSaveData& Data = SavedCreatures.AddDefaulted_GetRef();
+		Data.Creature = Creature;
+		Data.MarchTarget = Siege->GetMarchTarget();
+		Data.bUseCirclingBehavior = Siege->bUseCirclingBehavior;
+	}
+}
+
+void AHP_SiegeSubsystem::PostLoadGame_Implementation(int32 saveVersion, int32 gameVersion)
+{
+	// Reload : les hogs sont restaurés par le jeu, mais nus (ni composant de siège, ni
+	// controller). On leur re-attache leur cerveau ; EnsureController() refera le reste
+	// dès la première boucle de décision.
+	for (const FHPSiegeCreatureSaveData& Data : SavedCreatures)
+	{
+		AFGCreature* Creature = Data.Creature;
+		if (!IsValid(Creature))
+		{
+			continue;
+		}
+		if (Creature->FindComponentByClass<UHP_SiegeComponent>())
+		{
+			continue; // déjà équipée (prudence : double PostLoadGame improbable mais gratuit)
+		}
+
+		UHP_SiegeComponent* Siege = NewObject<UHP_SiegeComponent>(Creature);
+		Siege->SetMarchTarget(Data.MarchTarget);
+		Siege->bUseCirclingBehavior = Data.bUseCirclingBehavior;
+		Siege->RegisterComponent();
+
+		Spawned.Add(Creature);
+	}
+
+	SavedCreatures.Reset(); // tampon consommé ; il sera refait au prochain PreSaveGame
+}
+
 void AHP_SiegeSubsystem::SpawnWave()
 {
 	UWorld* World = GetWorld();

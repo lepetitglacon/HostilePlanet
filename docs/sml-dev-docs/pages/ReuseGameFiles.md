@@ -1,0 +1,147 @@
+# Reusing Base Game Files
+
+Sometimes you may want want to directly reuse the game’s
+icons, meshes, gui, etc. for content in your own mod.
+Doing this is a fairly straightforward process,
+and you do not need to extract any files from the game to do so.
+
+As an example, you could reuse the base game’s
+[HUB Parts](https://satisfactory.wiki.gg/HUB_Parts) icon and mesh
+for your custom items as a placeholder until you have created assets of your own.
+
+When you use the method described on this page to re-use base game content,
+you do not need to be concerned about shipping copyrighted files with your mod,
+since this process does not actually include the game’s files in your own.
+
+> **💡 TIP**
+>
+> If you’re looking to make variations of base game’s models and textures,
+> you may have to extract and edit them externally, making this approach irrelevant.
+> Check out the
+> [Extracting Game Files page](ExtractGameFiles.md) instead for more information.
+
+## Understanding Placeholders
+
+As described on the [Starter Project Structure](BeginnersGuide/StarterProjectStructure.md) page,
+all of the supposed base-game assets in the Starter Project are actually placeholders.
+If the starter project doesn’t already have a placeholder for the base-game asset you wish to reference,
+you’ll have to create it yourself.
+
+## Example Static Mesh and Icon Reuse
+
+As an example, let’s say you wanted to reuse the static mesh and icon from the
+[HUB Parts](https://satisfactory.wiki.gg/HUB_Parts)
+component mentioned earlier.
+
+### Finding the Assets
+
+The first step is to track down the location - the Blueprint Path - of those asset in the base game’s files.
+The game’s assets are not named or organized predictably,
+so it’s often easier to start with another (easier to locate) asset that references the content you want,
+then look at its properties.
+For example, we don’t know what the blueprint path of HUB Parts' icon or mesh is,
+but we do know that the HUB Parts item must be referencing them somehow to use them.
+
+There are multiple ways to track down content, including:
+
+* For items, recipes, and some actors, use [TFIT’s debugging features](https://ficsit.app/mod/TFIT), which can display recipe and item paths.
+* For schematics, use [MAM Enhancer’s debug mode](https://ficsit.app/mod/MAMTips), which displays schematic paths
+* For arbitrary content (images used in machine UIs, particle systems, sounds), browse with [FModel](ExtractGameFiles.md#FModel)
+or [Content Inspector](https://ficsit.app/mod/ContentInspector).
+* The [Satisfactory Wiki](https://satisfactory.wiki.gg/) has manually entered blueprint paths for some items.
+
+**HUB Parts on the Satisfactory Wiki**
+
+![HUB Parts on the Satisfactory Wiki](https://docs.ficsit.app/satisfactory-modding/latest/_images/WikiHubPartsBox.png)
+
+Next, you can go to that blueprint path in FModel to find out
+what the paths of the relevant static mesh and icon objects are.
+
+For the HUB Parts, this path is
+`/Game/FactoryGame/Resource/Parts/HUBParts/Desc_HUBParts.Desc_HUBParts_C`,
+so we should go to
+`\FactoryGame\Resource\Parts\HUBParts`
+in FModel to find the relevant files.
+
+**HUB Parts inside of the FModel "Folders" browser**
+
+![HUB Parts inside of FModel](https://docs.ficsit.app/satisfactory-modding/latest/_images/FModelFoundPath.png)
+
+Upon switching to the Packages tab we can see
+the `FGItemDescriptor` (`Desc_HUBParts.uasset`)
+and its static mesh (`SM_HUBparts_01.uasset`).
+Back in the Folders tab, we can see sub-folders that contain its Material Instance, textures, and icons.
+
+If you want, you can open up the asset to view and make sure you’ve found the right thing.
+For this example, make sure you have `HUBParts` selected in the Folders tab,
+then open `SM_HUBparts_01` from the Packages tab to bring up the 3D viewer.
+Use the Commands button in the top left of the viewer to see navigation keybinds.
+
+**HUB Parts in the FModel 3D Viewer**
+
+![HUB Parts in the FModel 3D Viewer](https://docs.ficsit.app/satisfactory-modding/latest/_images/FModelHubParts.png)
+
+### Creating the Placeholders
+
+Now that you’ve found the location of the asset in the base game,
+you’re ready to set up the placeholder for it. Within your editor,
+you should go to the same path that you followed in FModel, creating
+folders with the exact same name if needed to reach your destination.
+
+Since we are looking to reuse the static mesh and icons of the HUB parts
+for our example, we’ll need to put a Static Mesh called `SM_HubParts_01` at the path
+`/Game/FactoryGame/Resource/Parts/HUBParts/`
+and a Texture called `IconDesc_HubParts_256` at the path 
+`/Game/FactoryGame/Resource/Parts/HUBParts/UI/`.
+
+> **💡 TIP**
+>
+> Notice that the content of the asset you are
+> creating a placeholder for _does not matter at all_ - just that it
+> has the same name, path, and asset type as the content you want to reference.
+
+> **💡 TIP**
+>
+> If you aren’t sure what asset type the placeholder should be,
+> look at the `Type`, `Class`, and `SuperStruct` properties in FModel.
+> Note that some classes do not have valid C++ stub implementations and can crash the editor.
+> In that case, try using a parent class of the crashing class as the placeholder instead.
+
+For the mesh, we can reuse the
+[Plantpot of Knowledge](https://docs.ficsit.app/satisfactory-modding/latest/_attachments/BeginnersGuide/simpleMod/Mesh_DocBuild.fbx)
+from the
+[Buildable tutorial](BeginnersGuide/SimpleMod/buildable.md),
+which you can copy in from the ExampleMod in your project, or download it again from the above link.
+
+For the icon texture, we can reuse the 
+[Soon™ Icon](https://raw.githubusercontent.com/satisfactorymodding/Documentation/master/modules/ROOT/attachments/BeginnersGuide/simpleMod/Icon_SchemDoc.png)
+from the
+[Recipe/Schematic tutorial](BeginnersGuide/SimpleMod/recipe.md),
+which you can copy in from the ExampleMod in your project or download it again from the above link.
+
+![Final Placeholder Mesh](https://docs.ficsit.app/satisfactory-modding/latest/_images/PlaceholderMesh.png)
+![Final Placeholder Icon](https://docs.ficsit.app/satisfactory-modding/latest/_images/PlaceholderIcon.png)
+
+> **📌 NOTE**
+>
+> These screenshots also contain placeholders
+> of some other files related to the HUB Parts.
+> You do not need to have placeholders for everything,
+> just the content you want to reference.
+
+Once these placeholder assets are created,
+you can refer to them from elsewhere in your mod project.
+When you pack your mod, these placeholders will not be packed,
+and at runtime they will point to the assets from the base game
+and contain the correct textures, meshes, descriptors, etc.
+in place of whatever you used for the placeholder.
+
+## Generating a Complete Starter Project
+
+It is possible to create a personal version of the Starter Project
+that includes most of these base game files accessible from within the editor.
+This version of the project would include models, textures, and other resources
+instead of their placeholder versions, allowing you to view them in-editor.
+
+You can read more about this in its section on the 
+[Extracting Game Files page](ExtractGameFiles.md#_generating_a_complete_starter_project).

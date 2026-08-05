@@ -3,36 +3,50 @@
 Environnement, boucles de test et méthode de dev du mod.
 Pour la **vision gameplay**, voir le [README](README.md).
 
+> 📚 **Doc SML en local** : la doc officielle « Development » de Satisfactory Modding est copiée
+> hors-ligne en Markdown dans [`docs/sml-dev-docs/`](docs/sml-dev-docs/INDEX.md) (115 pages : setup
+> Linux, APIs ModLoader, sous-systèmes du jeu, C++, Blueprints). **Point d'entrée :**
+> [`docs/sml-dev-docs/INDEX.md`](docs/sml-dev-docs/INDEX.md). Y aller directement pour toute question
+> d'API SML ou de moteur au lieu de deviner. Re-sync amont : `docs/sml-dev-docs/_regen/sync.sh`.
+
 ---
 
-## 🥇 Règle d'or : le MAXIMUM en code, le MINIMUM en Blueprint
+## 🥇 Règle d'or : suivre la doc officielle — C++ pour la LOGIQUE, Blueprint là où la doc le fait
 
-Tout ce qui peut être fait en **C++** doit l'être. On ne touche au Blueprint / à l'éditeur que
-lorsque c'est **strictement inévitable** (créer un asset : mesh, matériau, un Blueprint de créature
-qui hérite d'un asset du jeu).
+La boussole, c'est la **doc officielle SML**. On ne cherche **pas** à tout faire en C++ « par
+principe ». Là où la doc passe par un **Blueprint / l'éditeur** (coquille de buildable, mesh assigné
+via `FGColoredInstancedMeshProxy`, matériau, Blueprint de créature héritant d'un `Char_*`…), **on le
+fait en Blueprint** — se contorsionner en C++ pour éviter un Blueprint que la doc recommande, c'est
+justement ce qui a rendu la tourelle invisible.
 
-**Pourquoi :**
+**Le C++ reste privilégié pour la LOGIQUE et le gameplay** (systèmes, commandes, composants, visée,
+économie…). Pour ça, les trois raisons tiennent toujours :
 
-1. **Pas de rebuild de l'éditeur.** Sur Linux il n'y a **pas de Live Coding** (techno Windows-only).
-   Une nouvelle classe qu'on doit manipuler *dans l'éditeur* (ex : attacher un composant à un BP à la
-   souris) oblige à : fermer l'éditeur → rebuild → rouvrir. Lent. En attachant tout **en code**
-   (`NewObject` + `RegisterComponent`, `CreateDefaultSubobject`…), on saute complètement cette étape.
+1. **Pas de rebuild de l'éditeur pour la logique.** Sur Linux il n'y a **pas de Live Coding**
+   (techno Windows-only). Un changement de logique en `.cpp` = `alpakit.sh` + relancer le jeu, sans
+   ouvrir l'éditeur. Un changement *dans* l'éditeur, lui, coûte fermer → rebuild → rouvrir.
 2. **Compréhensible sans apprendre UE5.** La logique est lisible dans les `.cpp`, pas éparpillée dans
-   des graphes Blueprint opaques. On suit le flux en lisant le code.
-3. **Lisible par un LLM.** Un assistant peut lire/écrire les `.cpp` et savoir exactement ce qui se
-   passe. Il ne peut pas « voir » ce qui est câblé dans un Blueprint (données binaires) → tout ce qui
-   est en BP est invisible pour lui.
+   des graphes Blueprint opaques.
+3. **Lisible par un LLM.** Un assistant lit/écrit les `.cpp` ; il ne « voit » pas ce qui est câblé
+   dans un Blueprint (binaire).
 
-**En pratique :**
-- Un Blueprint de créature ne sert que de **coquille** (mesh + anims + IA hérités d'un `Char_*` du jeu).
-  Toute sa logique vit dans un **composant C++** attaché **en code** au spawn (voir `HP_SpawnCommand`
-  qui attache `UHP_CreatureComponent` au runner).
-- On évite les nouveaux assets Blueprint tant qu'un `Char_*` du jeu peut servir de parent.
-- Les valeurs réglables → `UPROPERTY(EditAnywhere)` en C++ (modifiables sans recompiler si besoin),
-  pas des variables Blueprint.
+**⚠️ Toute manip Blueprint / éditeur = une RECETTE pas-à-pas.** Le dev débute en UE5 et n'est pas à
+l'aise avec les Blueprints. Donc dès qu'une étape se fait dans l'éditeur, elle doit être écrite **clic
+par clic** : nom exact du panneau/menu/onglet, **chemin complet** des assets (`/HostilePlanet/…`), ce
+qu'on doit **voir** pour confirmer, quoi faire si l'écran diffère, et comment **vérifier en jeu** à la
+fin. Jamais de raccourci du type « configure le Behavior Tree » : inexploitable.
 
-> Corollaire boucle de dev : tant qu'on reste en code, **on ne touche jamais l'éditeur** —
-> juste `alpakit.sh` puis relancer le jeu.
+**En pratique — le partage typique C++ / Blueprint :**
+- **Assets visuels en Blueprint/éditeur** : coquille de buildable, meshes et leur placement, matériaux,
+  coquille de créature (mesh + anims + IA hérités d'un `Char_*` du jeu). C'est ce que la doc fait.
+- **Logique en C++** : la coquille BP hérite d'une **classe C++** qui porte tout le comportement ; le
+  C++ retrouve les composants placés dans le BP (par nom/tag) et les pilote. Cf. `HP_SpawnCommand` qui
+  attache `UHP_CreatureComponent` au runner ; cf. la tourelle (visée yaw/pitch dans `UHP_TurretComponent`).
+- **Valeurs réglables** → `UPROPERTY(EditAnywhere)` en C++, modifiables aussi bien en BP qu'à chaud.
+
+> Corollaire boucle de dev : un changement de **logique** ne touche jamais l'éditeur (`alpakit.sh` +
+> relancer). Un changement d'**asset** (mesh, matériau, câblage BP) passe par l'éditeur (`build.sh`
+> éditeur fermé → `run-editor.sh`), et se documente en recette.
 
 ---
 

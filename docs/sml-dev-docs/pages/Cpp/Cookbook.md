@@ -1,0 +1,128 @@
+# Cookbook
+
+> **📌 NOTE**
+>
+> You have found a hidden docs page!
+>
+> This page is still a work in progress.
+>
+> If you have any feedback, please let us know in the Discord.
+
+Collection of assorted code snippets and useful approaches.
+
+## TActorIterator
+
+Faster than GetAllActorsOfClass and GetTypedBuildable
+
+```cpp
+for (TActorIterator<YourBuildableClass> It(GetWorld()); It; ++It)
+{
+  YourBuildableClass* Buildable = *It;
+   ....
+}
+```
+
+https://discord.com/channels/555424930502541343/862002356626128907/1365513493456883713
+
+## SetTimerForNextTick
+
+```cpp
+FName Tag;
+if (ResourceRouletteCompatibilityManager::IsCompatibilityClass(SpawnedActor, Tag))
+{
+    World->GetTimerManager().SetTimerForNextTick([World, SpawnedActor, Tag]()
+    {
+        ResourceRouletteCompatibilityManager::TagActorAndMesh(SpawnedActor, Tag);
+    });
+}
+```
+
+https://discord.com/channels/555424930502541343/862002356626128907/1365406523227902043
+
+## Custom Attachment Points
+
+https://discord.com/channels/555424930502541343/601030071221878784/1358241612546834607
+
+```cpp
+ const TSubclassOf<UFGAttachmentPointType> Type = point.Type;
+    const TSubclassOf<UFGAttachmentPointType> SnappedType = targetPoint.Type;
+    UFGAttachmentPointType* LocalObject = Type.GetDefaultObject();
+    const UFGAttachmentPointType* RemoteObject = SnappedType.GetDefaultObject();
+    for (auto SnapType : LocalObject->mAllowedAttachmentPointSnapTypes) {
+        if(RemoteObject->IsA(SnapType)) {
+            return true;
+        }
+    }
+    return false;
+```
+
+## Collision Filtering
+
+https://www.unrealengine.com/en-US/blog/collision-filtering
+
+## Timers
+
+https://dev.epicgames.com/documentation/unreal-engine/gameplay-timers-in-unreal-engine
+
+https://dev.epicgames.com/documentation/unreal-engine/using-timers-in-unreal-engine
+
+## Scripted Actions
+
+https://dev.epicgames.com/documentation/unreal-engine/scripted-actions-in-unreal-engine?application_version=5.6
+
+## Check if Main Menu
+
+Keep in mind that 99.99% of the time your logic should not require you to do this,
+use something like a game world mod module instead.
+
+```cpp
+if (AFGGameMode* GameMode = World->GetAuthGameMode<AFGGameMode>()) {
+    return GameMode->IsMainMenuGameMode();
+}
+return false;
+```
+
+## Lightweight Buildable Ref Struct Data Access
+
+https://discord.com/channels/555424930502541343/862002356626128907/1377079724484067469
+
+```cpp
+const FRuntimeBuildableInstanceData* RuntimeData = Ref.ResolveBuildableInstanceData();
+const FBuildableBeamLightweightData* beamData = RuntimeData->TypeSpecificData.GetValuePtr<FBuildableBeamLightweightData>();
+float length = beamData->BeamLength;
+return length;
+```
+
+## Latent Functions
+
+https://web.archive.org/web/20260202052337/https://mikelis.net/easy-c-latent-functions-in-unreal-engine-blueprints/
+
+## Creating K2 Nodes
+
+https://www.gamedev.net/tutorials/programming/engines-and-middleware/improving-ue4-blueprint-usability-with-custom-nodes-r5694/
+
+https://forums.unrealengine.com/t/how-do-i-create-my-own-blueprint-node-with-c/294883/2
+
+https://dev.epicgames.com/documentation/unreal-engine/API/Editor/Kismet
+
+https://dev.epicgames.com/community/learning/tutorials/2lZj/unreal-engine-creating-a-uk2node-returning-a-reference
+
+https://forums.unrealengine.com/t/how-to-create-k2node-that-appears-as-multiple-node-entries-per-every-component-property-within-blueprint/770002
+
+## Custom Cpp Struct Equality Operator
+
+https://forums.unrealengine.com/t/creating-a-custom-equality-operator-between-structures/151127
+
+## Finding and Modifying a Config Property via C++
+
+Possibly move this to the [Configuration](../ModLoader/Configuration.md) docs page?
+Is it possible to do this via the generated config structs instead?
+
+Example from InfiniteNudge.
+
+```cpp
+UConfigManager* ConfigManager = GetWorld()->GetGameInstance()->GetSubsystem<UConfigManager>();
+auto root = ConfigManager->GetConfigurationRootSection({ "InfiniteNudge", "" });
+CastChecked<UConfigPropertyBool>(root->SectionProperties.FindChecked("ShowScrollModeGizmo"))->Value = UInfiniteGizmo::Toggle();
+root->MarkDirty();
+```

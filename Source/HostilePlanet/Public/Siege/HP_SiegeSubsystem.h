@@ -2,9 +2,37 @@
 
 #include "CoreMinimal.h"
 #include "Subsystem/ModSubsystem.h"
+#include "FGSaveInterface.h"
 #include "HP_SiegeSubsystem.generated.h"
 
 class AFGCreature;
+
+/**
+ * Photo d'une créature de siège au moment de la sauvegarde.
+ *
+ * La créature elle-même (Char_Hog = AFGCreature) est déjà sérialisée par le jeu ; ce qu'on
+ * perd au reload, c'est son UHP_SiegeComponent (créé au runtime, jamais sauvegardé) et son
+ * controller (les AController ne sont pas sauvegardés, et sans spawner personne ne les
+ * re-possède). On sauvegarde donc ICI, côté subsystem, de quoi re-attacher le composant au
+ * chargement — lequel refera spawner le controller via EnsureController().
+ */
+USTRUCT()
+struct FHPSiegeCreatureSaveData
+{
+	GENERATED_BODY()
+
+	/** Référence restaurable : la créature est elle-même dans la sauvegarde. */
+	UPROPERTY(SaveGame)
+	TObjectPtr<AFGCreature> Creature = nullptr;
+
+	/** Destination de marche (point B) du composant au moment de la sauvegarde. */
+	UPROPERTY(SaveGame)
+	FVector MarchTarget = FVector::ZeroVector;
+
+	/** Chorégraphie cercle+charge active sur cette créature. */
+	UPROPERTY(SaveGame)
+	bool bUseCirclingBehavior = true;
+};
 
 /**
  * Chef d'orchestre du siège (boucle de siège, vagues).
@@ -16,9 +44,14 @@ class AFGCreature;
  * Piloté par le cheat /siege (start/stop). AModSubsystem : acteur singleton retrouvé par nom via
  * USubsystemActorManager, enregistré dans UHP_GameWorldModule::ModSubsystems. Autorité uniquement
  * (le spawn et l'IA ne tournent que côté serveur/solo).
+ *
+ * Persistance (même pattern que AHP_ThreatSubsystem) : les créatures déjà posées reprennent leur
+ * assaut après un reload — PreSaveGame photographie les créatures vivantes dans SavedCreatures,
+ * PostLoadGame leur re-attache un UHP_SiegeComponent. Les VAGUES, elles, ne reprennent pas :
+ * /siege est un cheat, en attendant un vrai spawner physique posé dans le monde.
  */
 UCLASS()
-class HOSTILEPLANET_API AHP_SiegeSubsystem : public AModSubsystem
+class HOSTILEPLANET_API AHP_SiegeSubsystem : public AModSubsystem, public IFGSaveInterface
 {
 	GENERATED_BODY()
 
@@ -49,6 +82,16 @@ public:
 
 	/** État de combat des N premières créatures vivantes (cheat /siege debug). */
 	TArray<FString> GetDebugReport(int32 MaxLines = 3);
+
+	// --- IFGSaveInterface (calqué sur AHP_ThreatSubsystem) -------------------
+
+	virtual bool ShouldSave_Implementation() const override { return true; }
+	virtual void PreSaveGame_Implementation(int32 saveVersion, int32 gameVersion) override;
+	virtual void PostSaveGame_Implementation(int32 saveVersion, int32 gameVersion) override {}
+	virtual void PreLoadGame_Implementation(int32 saveVersion, int32 gameVersion) override {}
+	virtual void PostLoadGame_Implementation(int32 saveVersion, int32 gameVersion) override;
+	virtual void GatherDependencies_Implementation(TArray<UObject*>& out_dependentObjects) override {}
+	virtual bool NeedTransform_Implementation() override { return false; }
 
 	// --- Réglages (tuning code, non sauvegardés) ----------------------------
 
@@ -94,6 +137,14 @@ private:
 
 	/** Créatures de siège spawnées (weak : servent au comptage pour MaxAlive). */
 	TArray<TWeakObjectPtr<AFGCreature>> Spawned;
+
+	/**
+	 * Photo des créatures vivantes, remplie dans PreSaveGame et relue dans PostLoadGame.
+	 * Ce n'est PAS la source de vérité au runtime (c'est Spawned) : juste le tampon de
+	 * sérialisation qui permet de re-attacher les UHP_SiegeComponent après un reload.
+	 */
+	UPROPERTY(SaveGame)
+	TArray<FHPSiegeCreatureSaveData> SavedCreatures;
 
 	FTimerHandle WaveTimerHandle;
 };

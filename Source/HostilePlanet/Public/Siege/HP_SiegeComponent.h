@@ -51,6 +51,9 @@ public:
 	/** Destination de marche (point B). À appeler avant RegisterComponent (voir /siege). */
 	void SetMarchTarget(const FVector& InTarget);
 
+	/** Destination de marche courante (photographiée par le subsystem à la sauvegarde). */
+	FVector GetMarchTarget() const { return MarchTarget; }
+
 	/** Intervalle (s) de la boucle de décision. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HostilePlanet")
 	float UpdateInterval = 0.5f;

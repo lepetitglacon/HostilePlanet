@@ -1,0 +1,146 @@
+# Upgrading from SML 3.9.x to 3.10.x
+
+SML3.10 expands modding capabilities, adds developer utilities, and fixes some bugs.
+Mods compiled for SML3.9 will work with SML3.10 in most cases,
+but C++ mods using specific features may need to be tweaked and recompiled to avoid crashes.
+
+Please _read this entire page before you begin updating your mod_.
+It will save you time later to have an idea going in of what to expect while updating.
+After you have finished reading this page,
+follow the directions on the
+[Updating your Mod](UpdatingToNewVersions.md)
+guide to install the updated engine, starter project, and update your mod.
+
+## New Features
+
+This section talks about the new features that SML 3.10 brings to the table.
+
+### Wwise Integration
+
+Although technically introduced in SML 3.9.1,
+the first round of documentation for using the Wwise audio system has been written since its release.
+Check out the [Audio](Satisfactory/Audio.md) page for more information.
+
+### String Session Settings
+
+SML now provides base classes for Session Settings that store arbitrary strings.
+SML’s systems offer an input widget for the end user and handle the replication of the string for you.
+
+Check out ExampleMod’s `SessionSetting_ExampleString` asset for an example of a custom string Session Setting.
+
+### Recipe Linter
+
+A new editor utility included with SMLEditor helps you check your recipes for potential problems or oversights.
+It’s relatively easy to expand the system to write your own checks as well.
+
+To use the utility, select one or more assets descending from FGRecipe,
+then right click on one and run
+`Scripted Asset Actions` > `SMLEditor: Lint Recipes for Common Mistakes`.
+Output will be displayed in the editor Output Log tab.
+
+Read more on the [SML Editor Utilities](EditorTools/SMLEditor/SMLEditor.md#RecipeLinter) page.
+
+### BlueprintType Access Transformer
+
+The `BlueprintType` access transformer has been added,
+allowing targeted structs to be made or split using blueprint nodes.
+
+### EditAnywhere Access Transformer
+
+The `EditAnywhere` access transformer has been added,
+allowing targeted properties to be modified in the Details panel of blueprint assets and instances.
+
+### Custom Icon Libraries
+
+The addition of the EditAnywhere Access Transformer makes implementing custom Icon Libraries very straightforward.
+Icon Libraries provide images for usage on signs, map stamps, and map icons.
+
+Check out the [Icon Libraries](Satisfactory/IconLibrary.md) page for more information,
+and Example Mod’s `ExampleModIcons` asset for an example of a custom Icon Library.
+
+> **📌 NOTE**
+>
+> A base-game bug prevents custom icon libraries from working on modded dedicated servers.
+> This bug is expected to be resolved in the Satisfactory 1.1 update.
+
+### Example Mod Improvements
+
+ExampleMod has been enhanced with additional examples:
+
+* Custom resource, with custom resource node spawned via Sublevel Spawning in the Example Level
+* Custom icon library
+* Improved CDO example (now using Game Instance Module instead of Game World)
+
+### Widget Blueprint Hooking Enhancement
+
+[Widget Blueprint Hooks](ModLoader/WidgetBlueprintHooks.md)
+can now use `Direct (Any)` to target any widget element in the hierarchy.
+This mode allows implemented hooks that could previously only be done with Bind on BP Function,
+but comes with an increased risk of the hook breaking across game/mod updates.
+
+Check out [SML Feature Tests](EditorTools/SMLFeatureTests/SMLFeatureTests.md)
+for an example using this feature to modify the game’s world map UI.
+
+## Notable Fixes
+
+* Fix RequireSessionRestart session settings not being saved
+* Fixed that mods whose Mod Reference starts with `Game` would have their blueprint log messages treated as base-game calls to the modded logging functions
+
+## Not Done Yet
+
+The following features are not quite ready to use yet.
+
+### Advanced Game Settings values not saved
+
+The [Session Settings](ModLoader/SessionSettings.md) page
+explains how you can create your own Advanced Game Settings.
+However, their values are not currently saved with the save file.
+Session Settings still function correctly - their values are saved.
+
+### Content Bundle Cooking
+
+The optimal way to add modded content to the game world (like ore nodes, deposits, etc.)
+is to use the Content Bundle system,
+but Unreal currently refuses to cook content bundles unless the world is also cooked.
+This is a [known bug](https://github.com/satisfactorymodding/SatisfactoryModLoader/issues/155)
+and will be fixed in a future SML release.
+
+The next best way is to use sublevel spawning.
+ExampleMod uses sublevel spawning to spawn its example resource nodes - check the game world submodule.
+Here is an example from Kyrium of how to do that in C++:
+
+* [KBFLSubLevelSpawning](https://github.com/Satisfactory-KMods/KBFL/blob/d21381de3621d25f063ecfbf24b5d35533da4357/Source/KBFL/Private/Subsystems/ResourceNodes/KBFLSubLevelSpawning.cpp#L41)
+* [KBFLResourceNodeSubsystem](https://github.com/Satisfactory-KMods/KBFL/blob/d21381de3621d25f063ecfbf24b5d35533da4357/Source/KBFL/Private/Subsystems/KBFLResourceNodeSubsystem.cpp#L67)
+
+## Required Changes
+
+In addition to any specific-to-your-mod issues you may encounter,
+the changes described below _must_ be made in order for your mod to be updated.
+
+### Generate Wwise Sound Banks
+
+Changes made to enable Wwise integration in SML 3.9.1
+caused the editor to crash when opening level assets due to an edge case in the Wwise plugin code.
+
+To avoid these editor crashes, use the Wwise editor to 
+[manually generate sound banks once](BeginnersGuide/project_setup.md#Wwise_GenerateBanks),
+which will also silence the pop-up about missing a generated sound bank folder you may have been getting.
+You should not need to do this again unless you create a new Wwise project or use Wwise systems in your mod.
+
+## Additional Changes
+
+You might not be affected by these changes,
+but we’d like to draw extra attention to them.
+
+### Chat Command and Mod Config using FText
+
+Chat Command usage and Mod Configuration descriptions have been switched to using FText instead of FString to allow for localization.
+Blueprint assets will automatically upgrade to the new format when loaded in the editor,
+but C++ assets will need to switch to the new format manually.
+
+See the [C++ Localization](Localization.md) section for information on how to correctly specify literals for these fields in C++.
+
+## Complete Changelog
+
+The full list containing every changed file and asset can be viewed using GitHub’s Compare Changes feature:
+https://github.com/satisfactorymodding/SatisfactoryModLoader/compare/v3.9.1...v3.10.0

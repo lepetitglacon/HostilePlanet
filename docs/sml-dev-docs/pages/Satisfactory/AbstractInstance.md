@@ -1,0 +1,110 @@
+# Abstract Instance
+
+Coffee Stain created the Abstract Instance system
+as a way to reduce the amount of UObjects that static buildings take up and improve performance.
+The base game uses this system for walls, foundations, and more,
+with plans to expand it according to Ben.
+
+The abstract instance system can be used for any building component that doesn’t require gameplay interaction,
+and Ben states that almost everything that is static can utilize the system, in theory.
+
+## Working with Abstract Instances
+
+Since Abstract Instances work differently from other actors,
+you may need to adapt your code to respond to and interact with them.
+For example, if you perform a Line Trace for Actors and hit an abstract instance,
+the hit actor will be the Abstract Instance Manager,
+which is a singleton that manages all abstract instances,
+instead of the building itself.
+
+In order to get the actual building from the hit result,
+you must call the Abstract Instance Manager’s "Resolve Hit" method,
+supplying the hit structure from the trace (or whatever else you’re using).
+
+## Creating Your Own Abstract Instances
+
+You can make use of the abstract instance system for your own modded buildings to improve performance.
+
+In order to set up your buildable for abstract instances,
+edit the following properties on your buildable:
+
+1. Enable `mCanContainLightweightInstances`
+2. Add an Abstact Instance Data Object to `mInstanceData`
+3. Create a new array element in the data object
+4. Set the Static Mesh accordingly
+5. Set `Num Custom Data Floats` to 20.
+   This is the number of fields Coffee Stain’s implementation uses and should not be changed unless you are doing something advanced.
+
+A building can have multiple abstract instance meshes via multiple array elements.
+You may also find the following properties useful:
+
+* Use Relative Transform to apply a transform this specific mesh relative to the overall building.
+* If the building has no components set `mContainsComponents` on the buildable to false
+* The "apply random offset" properties can be used to mitigate z-fighting issues when multiple copies of the building overlap.
+
+## Examples for Custom Implementations
+
+You may find the below examples useful
+if you’re planning to implement Abstract Instances on things that don’t inherit from `AFGBuildable`.
+
+### Storing Instance Handles
+
+Custom implementations should define a field to hold instance handles.
+Consider `TArray< struct FInstanceHandle* > mInstanceHandles` used by `AFGBuildable`.
+
+### Resolve Hits on Abstract Instances
+
+> **📌 NOTE**
+>
+> Hits in Holograms are already resolved and don’t need this implementation.
+
+To resolve the hit, we have two options:
+
+* Hit result `bool ResolveHit( const FHitResult& Result, FInstanceHandle& OutHandle )`
+* Overlap Result `bool ResolveOverlap( const FOverlapResult& Result, FInstanceHandle& OutHandle )`
+
+```cpp
+AMyModActor::ResolveHitResult(const FHitResult& Hit) {
+    AAbstractInstanceManager* Manager = AAbstractInstanceManager::Get(GetWorld());
+    fgcheck(Manager);
+
+    FInstanceHandle OutHandle;
+    if(Manager->ResolveHit(Hit, OutHandle)) {
+        // We hit a abstract instance, so we can get information, like the owner, from that handle
+        OutHandle.GetOwner() // AActor* who owns the Instance
+    }
+    // We don't hit a abstract instance so we can continue with the Hit
+}
+```
+
+### Create Abstract Instances at Runtime
+
+```cpp
+static void SetInstanceFromDataStatic( AActor* OwnerActor, const FTransform& ActorTransform, const FInstanceData& InstanceData, FInstanceHandle* &OutHandle, bool bInitializeHidden = false );
+
+AMyModActor::CreateInstanceFromMesh(UStaticMesh* Mesh) {
+    // Prepare the InstanceData with a given Mesh at the relative Transform 0.
+    FInstanceData InstanceData;
+    InstanceData.StaticMesh = Mesh;
+    InstanceData.Mobility = EComponentMobility::Static;
+    InstanceData.RelativeTransform = FTransform();
+    InstanceData.NumCustomDataFloats= 20;
+
+    FInstanceHandle* Handle;
+    AAbstractInstanceManager::SetInstanceFromDataStatic(this, GetActorTransform(), InstanceData, Handle);
+
+    // You should add this Handle to the array so we can destroy them if the actor is destroyed (for example, dismantled).
+    mInstanceHandles.Add(Handle);
+}
+```
+
+### Destroy Abstract Instances at Runtime
+
+```cpp
+static void RemoveInstances( UObject* WorldContext, TArray<FInstanceHandle*>& Handles, bool bEmptyHandleArray = true );
+
+AMyModActor::ClearInstances(UStaticMesh* Mesh) {
+    // Will remove/destroy all instances and empty mInstanceHandles.
+    AAbstractInstanceManager::RemoveInstances( GetWorld( ), mInstanceHandles );
+}
+```

@@ -1,0 +1,328 @@
+# Open Source Examples
+
+It’s impossible for this documentation to cover every aspect of making Satisfactory mods.
+However, there are quite a few open-source mods you can download and check out the code of
+to learn how they accomplish certain behaviors or features.
+
+This page contains a community-maintained list of open-source mods,
+as well as what Satisfactory and SML features they make use of,
+to help guide your learning.
+
+Open source mods typically provide their source code in the "Source" section of the infobox on the mod repository.
+
+You can set up these mods in your editor by following the
+[Importing Other Mods to your Project](BeginnersGuide/ImportingAnotherMod.md) guide.
+
+Would you like to make your mod open source so others can learn from it as well?
+Get started by following the [Creating a Mod Git Repo](BeginnersGuide/CreateGitRepo.md) guide.
+
+> **💡 TIP**
+>
+> This page is a continual work in progress.
+> Are you aware of an open-source mod to list here?
+> Add it via the "Edit This Page" button in the top right corner and open a Pull Request to bring in your changes.
+
+> **📌 NOTE**
+>
+> This page was created before the new Actor Mixin and Blueprint Hook systems.
+> Entries may still refer to the old SCS Hook system until they are updated
+
+## MAM Enhancer
+
+Modifies the base game MAM, HUB, and AWESOME Shop UI to provide additional information to the player and improve the user experience.
+
+_Source Code_: Linked on the [Mod Page](https://ficsit.app/mod/MAMTips)
+
+_Mod Type_: Hybrid Blueprint/C++
+
+_Notable Techniques Used:_
+
+* Widget Injection
+  * Modify the base game’s interface to hide, change, and add new elements
+* In-game tutorial
+  * An icon with a tooltip that encourages the player to see how to use the mod after installing it,
+     then dismisses itself for later
+
+_Notable Satisfactory Features Used:_
+
+* [To-Do/Shopping List](Satisfactory/ShoppingList.md)
+  * Adds schematics to the player’s Shopping List list
+
+_Notable Mod Loader Features Used:_
+
+* Mod Configuration
+  * Live preview of user’s selected config options
+  * Binding events to the change of config options
+  * Programatically modifying config values and saving the changes
+* Bind on BP Function
+* Widget Blueprint Hooks
+* Session Settings
+
+## Free Samples
+
+Whenever you unlock a technology that grants you a recipe, receive a configurable amount of 'free samples' of that recipe. For equipment and component crafting recipes, this is the output product. For buildings, this is the ingredients for the building. Every player in multiplayer gets a copy of the free sample items.
+
+_Source Code_: Linked on the [Mod Page](https://ficsit.app/mod/FreeSamples)
+
+_Mod Type_: Hybrid Blueprint/C++
+
+_Notable Techniques Used:_
+
+* Programatically giving items to players
+* Compatibility with runtime-generated assets
+  * Works properly with Recipes and Schematics that might not yet exist when the player loads the world
+* Per-player data storage (multiplayer compatibility)
+* Save/loading of soft class and soft object fields
+* Hybrid Blueprint/C++ subsystems
+  * Subsystems' final implementations are in Blueprint,
+     but they are backed by custom C++ parent classes to allow C++ mods to reference the data fields.
+* Zero-dependency cross mod interaction
+  * Mod is coded to inspect other mod’s assets for fields with a certain name,
+     and then change behavior based on those fields values.
+     Enables cross-mod interaction without either mod needing the other’s source code.
+
+_Notable Satisfactory Features Used:_
+
+* None
+
+_Notable Mod Loader Features Used:_
+
+* Mod Subsystems
+  * Server-side only subsystems since adding inventory items requires authority
+* Simple Construction Script (SCS) Hooks
+  * Used to implement per-player data storage
+* Chat Commands
+* Mod Configuration
+  * Custom config widget to make entering data easier
+  * Tracking if the user has modified the config from the defaults
+     to know if future mod updates should automatically overwrite them with updated default data
+  * Programatically modifying config values and saving the changes
+* [Content Tags](ModLoader/ContentTagRegistry.md)
+  * Tags can be used to specify items/recipes/schematics to skip from sample consideration without mod source dependencies.
+
+## Screw It
+
+Meme mod, changes most things to be named and/or look like Screws.
+
+_Source Code_: Linked on the [Mod Page](https://ficsit.app/mod/ScrewIt)
+
+_Mod Type_: Hybrid Blueprint/C++
+
+_Notable Techniques Used:_
+
+* Using the Asset Registry to quickly discover subclasses (both vanilla and modded)
+* Asynchronous asset loading to avoid stalling the game while waiting for disk I/O
+* Class Default Object (CDO) modification
+  * CDO edits in bulk (on the aforementioned loaded classes), implemented in C++
+* Hybrid Blueprint/C++ game instance module
+  * Root instance’s final implementations is in Blueprint,
+     but it is backed by a custom C++ parent class to be
+     able to easily reference Blueprint-only assets
+
+_Notable Satisfactory Features Used:_
+
+* None
+
+_Notable Mod Loader Features Used:_
+
+* Access Transformers, to be able to change otherwise inaccessible member variables.
+
+## Cable Choices +
+
+Adds a number of new variants of existing buildings (power cables and poles) as well as some buildings with custom functionality.
+
+_Source Code_: Linked on the [Mod Page](https://ficsit.app/mod/AB_CableMod)
+
+_Mod Type_: Hybrid Blueprint/C++
+
+_Notable Techniques Used:_
+
+* Custom models that follow the Satisfactory style
+* Building icons generated with [Beaver’s Icon Generator](https://docs.ficsit.app/satisfactory-modding/latest/CommunityResources/IconGenerator.html#_beavers_icon_generator)
+* GitHub repository that contains additional files (the source models) in a clean structure
+* Custom UI/UX
+  * Settings panel to reorganize build menu
+* Base game content modifications
+  * Adds an additional recipe for the existing FICSMAS powerline lights
+  * Injects some unlocks into existing milestones
+
+_Notable Satisfactory Features Used:_
+
+* Customizer
+  * Skins (Power Cables)
+  * Building Materials (Power Cables)
+* [Buildable Holograms](Satisfactory/BuildableHolograms.md) with custom logic
+  * Snapping a power connector to spline based rail tracks
+  * Snapping power towers to each other with simple rules
+  * Behaviors for well aligned wall/foundation snapping (Delay Switch)
+* Building interaction UIs
+  * Completely new UIs with source (Delay Switch)
+  * Retrofitted vanilla UIs to function elsewhere (Rail Power Box)
+
+_Notable Mod Loader Features Used:_
+
+* Mod Configuration
+  * Settings panel to reorganize build menu
+
+## Fluid Extras
+
+Adds a number of new variants of existing fluid junctions as well as several buildings with custom functionality.
+
+_Source Code_: Linked on the [Mod Page](https://ficsit.app/mod/AB_FluidExtras)
+
+_Mod Type_: Hybrid Blueprint/C++
+
+_Notable Techniques Used:_
+
+* Custom models that follow the Satisfactory style
+* Building icons generated with [Beaver’s Icon Generator](https://docs.ficsit.app/satisfactory-modding/latest/CommunityResources/IconGenerator.html#_beavers_icon_generator)
+* GitHub repository that contains additional files (the source models) in a clean structure
+* Custom Building Logic
+  * Custom fluid building that deletes input and animates based upon it (Exhaust)
+  * Custom building that detects input and selects recipes based on it (AI Packager)
+* Custom UI/UX
+  * Settings panel to reorganize build menu
+
+_Notable Satisfactory Features Used:_
+
+* [Buildable Holograms](Satisfactory/BuildableHolograms.md) with custom logic
+  * New and expanded behaviors for Junctions (in development)
+  * Modified Water Extractor that can snap to foundations (in development)
+  * Building that can snap to pipes and walls (Exhaust: Unreleased but pushed)
+  * Complex placement tolerance rules (Exhaust: in development)
+* Building interaction UIs
+  * Completely new UIs with source (Exhaust)
+
+_Notable Mod Loader Features Used:_
+
+* Mod Configuration
+  * Settings panel to reorganize build menu
+
+## Beaver’s Ficsmas Booster
+
+Adds a number of new customizer building material and complex decorative parts. Uses seasonal toggles and several new from scratch materials.
+
+_Source Code_: Linked on the [Mod Page](https://ficsit.app/mod/AB_XMASBooster)
+
+_Mod Type_: Hybrid Blueprint/C++
+
+_Notable Techniques Used:_
+
+* Seasonal development each year
+* Custom models that follow the Satisfactory style
+* Building icons generated with [Beaver’s Icon Generator](https://docs.ficsit.app/satisfactory-modding/latest/CommunityResources/IconGenerator.html#_beavers_icon_generator)
+* GitHub repository that contains additional files (the source models) in a clean structure
+* New Content
+  * Complex shader/mesh combo to create seamless gingerbread pieces when built
+  * Freeform spline buildings unlike other decorative parts (Icing)
+
+_Notable Satisfactory Features Used:_
+
+* Seasonal Events
+  * Many schematics and recipes are hidden behind the event check
+* Customizer
+  * Building Materials (Gingerbread)
+  * Custom render material that still respects foundation decals (Gingerbread)
+* [Buildable Holograms](Satisfactory/BuildableHolograms.md) with custom logic
+  * Multi stage, Multi mode; Spline drawing hologram (Icing)
+
+_Notable Mod Loader Features Used:_
+
+* None
+
+## Better Train Collision
+
+Replaces base game locomotive collision mesh.
+
+_Source Code_: Linked on the [Mod Page](https://ficsit.app/mod/BetterTrainCollision)
+
+_Mod Type_: Pure Blueprint
+
+_Notable Techniques Used:_
+
+* Runtime actor modification
+  * Replaces locomotive collisions with custom collision mesh
+  * Makes sure only the base game train’s mesh collisions are replaced,
+     avoiding accidentally modifying other mods' trains
+
+_Notable Satisfactory Features Used:_
+
+* None
+
+_Notable Mod Loader Features Used:_
+
+* Simple Construction Script (SCS) Hooks
+  * Used to detect instances of locomotives and trigger the code to replace their collision mesh
+
+## Early Free Blueprint Designer
+
+Unlocks the Blueprint Designer Mk1-3 and Blueprint usage from the start of the game,
+and makes designers cost no resources to build.
+
+_Source Code_: Linked on the [Mod Page](https://ficsit.app/mod/EarlyAndFreeBlueprintDesigner)
+
+_Mod Type_: Pure Blueprint
+
+_Notable Techniques Used:_
+
+* Class Default Object (CDO) modification
+  * Class default object of recipes to make them free to build
+
+_Notable Satisfactory Features Used:_
+
+* None
+
+_Notable Mod Loader Features Used:_
+
+* [Content Tags](ModLoader/ContentTagRegistry.md)
+  * Scans all recipes and all schematics for a specific tag and modifies them when present
+  * Enables easy extending the mod to affect other mods' blueprint designers.
+     Any recipe with the relevant tag is made free and any schematic with the relevant tag is given for free.
+
+## This Sign Up
+
+Adds arrows to indicate which way is up when building a sign.
+
+_Source Code_: Linked on the [Mod Page](https://ficsit.app/mod/ThisSignUp)
+
+_Mod Type_: Pure Blueprint
+
+_Notable Techniques Used:_
+
+* None
+
+_Notable Satisfactory Features Used:_
+
+* None
+
+_Notable Mod Loader Features Used:_
+
+* Actor Mixins
+  * Used to spawn an additional actor component on sign placement holograms (the upwards facing arrow)
+
+## Ficsit Remote Monitoring
+
+Adds remote monitoring capabilities to the game.
+
+_Source Code_: Linked on the [Mod Page](https://ficsit.app/mod/FicsitRemoteMonitoring)
+
+_Mod Type_: Hybrid Blueprint/C++
+
+_Notable Techniques Used:_
+
+* Use of a third-party library (uWebSockets) in a mod
+* HTTP Server and Serial/RS232 Communications
+* Webhook Communications
+* Icon Generator
+* Modules for Client and Server logic separation
+
+_Notable Satisfactory Features Used:_
+
+* Responds to API calls to the native game’s HTTPS server to interact with the mod’s features from outside the game.
+* Use of the native game’s configuration method, i.e. FGGameUserSettings
+* Methods to access various in-game subsystems to retrieve information about the game state
+
+_Notable Mod Loader Features Used:_
+
+* Mod Subsystems
+* Access Transformers, to be able to read otherwise inaccessible member variables.

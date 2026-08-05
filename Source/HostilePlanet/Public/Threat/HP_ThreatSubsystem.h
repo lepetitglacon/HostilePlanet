@@ -149,15 +149,37 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HostilePlanet|Threat|Debug")
 	float GridDebugCheckInterval = 0.25f;
 
-	/** Écart vertical (cm) au-delà duquel on repose le quadrillage (ascenseur, hypertube, chute). */
+	/**
+	 * Écart vertical (cm) au-delà duquel on repose le calque : on est sorti de la tranche
+	 * dessinée. Volontairement grand — la paroi fait plusieurs dizaines de mètres, il faut un
+	 * ascenseur ou un hypertube pour en sortir, pas un escalier.
+	 */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HostilePlanet|Threat|Debug")
-	float GridDebugRedrawZDelta = 400.f;
+	float GridDebugRedrawZDelta = 2000.f;
 
-	/** Décalage vertical du quadrillage par rapport au joueur (négatif = à ses pieds). */
+	/** Décalage vertical du repère par rapport au joueur (négatif = à ses pieds). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HostilePlanet|Threat|Debug")
 	float GridDebugZOffset = -90.f;
 
-	/** Hauteur (cm) des piquets verticaux aux coins : ce qui rend une frontière lisible de loin. */
+	/**
+	 * Hauteur (cm) des PAROIS de la cellule courante, au-dessus et au-dessous du joueur.
+	 *
+	 * La cellule est une colonne de hauteur infinie : on ne peut évidemment pas la dessiner en
+	 * entier, donc on en montre une tranche généreuse autour du joueur. Elle est assez haute pour
+	 * qu'on n'en sorte pas en construisant normalement — donc pour que le calque n'ait pas à se
+	 * redessiner quand on monte un étage.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HostilePlanet|Threat|Debug")
+	float GridDebugWallAbove = 5000.f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HostilePlanet|Threat|Debug")
+	float GridDebugWallBelow = 2500.f;
+
+	/** Espacement (cm) des anneaux horizontaux d'une paroi : ce qui la fait lire comme un mur. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HostilePlanet|Threat|Debug")
+	float GridDebugRingSpacing = 500.f;
+
+	/** Hauteur (cm) des piquets aux coins des cellules VOISINES (elles restent au sol). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HostilePlanet|Threat|Debug")
 	float GridDebugPostHeight = 800.f;
 

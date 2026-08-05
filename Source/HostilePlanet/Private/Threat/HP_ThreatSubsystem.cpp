@@ -380,22 +380,63 @@ void AHP_ThreatSubsystem::DrawGridDebug(const FIntPoint& Center, float Z)
 				Color = FLinearColor::Yellow;
 			}
 
-			const FVector C00(MinX, MinY, Z);
-			const FVector C10(MaxX, MinY, Z);
-			const FVector C11(MaxX, MaxY, Z);
-			const FVector C01(MinX, MaxY, Z);
-
-			Batcher->DrawLine(C00, C10, Color, SDPG_World, GridDebugThickness, Life, GridDebugBatchId);
-			Batcher->DrawLine(C10, C11, Color, SDPG_World, GridDebugThickness, Life, GridDebugBatchId);
-			Batcher->DrawLine(C11, C01, Color, SDPG_World, GridDebugThickness, Life, GridDebugBatchId);
-			Batcher->DrawLine(C01, C00, Color, SDPG_World, GridDebugThickness, Life, GridDebugBatchId);
-
-			// Piquet vertical au coin : au sol, deux traits parallèles à 100 m se confondent dès
-			// qu'on est un peu loin. Le piquet donne la frontière même vue de biais ou d'en haut.
-			if (GridDebugPostHeight > 0.f)
+			// Anneau horizontal de la cellule, à une altitude donnée.
+			auto DrawRing = [&](float RingZ)
 			{
-				Batcher->DrawLine(C00, C00 + FVector(0.f, 0.f, GridDebugPostHeight),
-					Color, SDPG_World, GridDebugThickness, Life, GridDebugBatchId);
+				const FVector C00(MinX, MinY, RingZ);
+				const FVector C10(MaxX, MinY, RingZ);
+				const FVector C11(MaxX, MaxY, RingZ);
+				const FVector C01(MinX, MaxY, RingZ);
+
+				Batcher->DrawLine(C00, C10, Color, SDPG_World, GridDebugThickness, Life, GridDebugBatchId);
+				Batcher->DrawLine(C10, C11, Color, SDPG_World, GridDebugThickness, Life, GridDebugBatchId);
+				Batcher->DrawLine(C11, C01, Color, SDPG_World, GridDebugThickness, Life, GridDebugBatchId);
+				Batcher->DrawLine(C01, C00, Color, SDPG_World, GridDebugThickness, Life, GridDebugBatchId);
+			};
+
+			if (Cell == PlayerCell)
+			{
+				// LA cellule courante : de vraies PAROIS, comme les bords de chunk de Minecraft.
+				// Quatre montants pleine hauteur plus des anneaux réguliers — c'est l'empilement
+				// des anneaux qui fait lire un mur plutôt que quatre traits isolés.
+				//
+				// Une colonne est de hauteur infinie : on en dessine une tranche autour du joueur,
+				// assez haute pour qu'on n'en sorte pas en construisant normalement. C'est ce qui
+				// remplace l'ancien carré plat posé aux pieds, qui se reposait dès qu'on montait.
+				const float BottomZ = Z - FMath::Max(GridDebugWallBelow, 0.f);
+				const float TopZ    = Z + FMath::Max(GridDebugWallAbove, 0.f);
+
+				const FVector Corners[4] = {
+					FVector(MinX, MinY, 0.f), FVector(MaxX, MinY, 0.f),
+					FVector(MaxX, MaxY, 0.f), FVector(MinX, MaxY, 0.f)
+				};
+				for (const FVector& Corner : Corners)
+				{
+					Batcher->DrawLine(
+						FVector(Corner.X, Corner.Y, BottomZ),
+						FVector(Corner.X, Corner.Y, TopZ),
+						Color, SDPG_World, GridDebugThickness, Life, GridDebugBatchId);
+				}
+
+				const float Spacing = FMath::Max(GridDebugRingSpacing, 100.f);
+				for (float RingZ = BottomZ; RingZ <= TopZ + KINDA_SMALL_NUMBER; RingZ += Spacing)
+				{
+					DrawRing(RingZ);
+				}
+			}
+			else
+			{
+				// Cellules voisines : au sol seulement. Les entourer toutes de parois pleine
+				// hauteur rendrait la scène illisible — c'est aussi ce que fait Minecraft, qui
+				// n'habille que le chunk courant.
+				DrawRing(Z);
+
+				if (GridDebugPostHeight > 0.f)
+				{
+					const FVector Base(MinX, MinY, Z);
+					Batcher->DrawLine(Base, Base + FVector(0.f, 0.f, GridDebugPostHeight),
+						Color, SDPG_World, GridDebugThickness, Life, GridDebugBatchId);
+				}
 			}
 		}
 	}

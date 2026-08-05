@@ -190,33 +190,40 @@ void AHP_ThreatSubsystem::SetGridDebugDraw(bool bEnabled)
 	if (!bGridDebugDraw)
 	{
 		World->GetTimerManager().ClearTimer(GridDebugTimerHandle);
-		// Les traits déjà posés s'éteignent d'eux-mêmes : leur durée de vie est bornée. Pas de
-		// « flush » à faire, et surtout pas un flush global qui effacerait aussi les tracers de
-		// tir des tourelles, qui partagent le même batcher.
+		ClearGridDebugLines();
+		bGridDebugHasDrawn = false;
 		return;
 	}
 
-	DrawGridDebug(); // tout de suite, pour ne pas attendre le premier tick du timer
+	bGridDebugHasDrawn = false; // force le premier tracé
+	GridDebugTick();            // tout de suite, sans attendre le timer
+
+	// Ce timer ne DESSINE pas : il compare une cellule et sort. Le tracé, lui, n'a lieu qu'au
+	// franchissement d'une frontière.
 	World->GetTimerManager().SetTimer(
-		GridDebugTimerHandle, this, &AHP_ThreatSubsystem::DrawGridDebug,
-		FMath::Max(GridDebugInterval, 0.05f), /*bLoop=*/true);
+		GridDebugTimerHandle, this, &AHP_ThreatSubsystem::GridDebugTick,
+		FMath::Max(GridDebugCheckInterval, 0.05f), /*bLoop=*/true);
 }
 
-void AHP_ThreatSubsystem::DrawGridDebug()
+void AHP_ThreatSubsystem::ClearGridDebugLines()
 {
 	UWorld* World = GetWorld();
-	if (!World || !bGridDebugDraw)
+	if (!World)
 	{
 		return;
 	}
 
-	// On NE PEUT PAS utiliser DrawDebugLine : DrawDebugHelpers.h est derrière
-	// `#if ENABLE_DRAW_DEBUG`, faux en Shipping — or alpakit package en Shipping. Le quadrillage
-	// serait compilé en néant dans le jeu et ne s'afficherait que dans l'éditeur. Le line batcher
-	// est le canal que DrawDebugLine utilise en interne, et lui n'est pas conditionné.
-	// (Même contrainte, même solution que UHP_TurretComponent::DrawTracer.)
-	ULineBatchComponent* Batcher = World->GetLineBatcher(UWorld::ELineBatcherType::World);
-	if (!Batcher)
+	if (ULineBatchComponent* Batcher = World->GetLineBatcher(UWorld::ELineBatcherType::WorldPersistent))
+	{
+		// ClearBatch et PAS Flush : le batcher est partagé avec les tracers de tir des tourelles.
+		Batcher->ClearBatch(GridDebugBatchId);
+	}
+}
+
+void AHP_ThreatSubsystem::GridDebugTick()
+{
+	UWorld* World = GetWorld();
+	if (!World || !bGridDebugDraw)
 	{
 		return;
 	}
@@ -229,11 +236,52 @@ void AHP_ThreatSubsystem::DrawGridDebug()
 
 	const FVector PlayerLocation = Pawn->GetActorLocation();
 	const FIntPoint PlayerCell = FHP_ThreatGrid::LocationToCell(PlayerLocation);
-	const float Z = PlayerLocation.Z + GridDebugZOffset;
+	const float WantedZ = PlayerLocation.Z + GridDebugZOffset;
 
-	// Durée de vie > période de redessin : sans ce recouvrement, le quadrillage clignote entre
-	// l'extinction des traits et leur repose.
-	const float Life = FMath::Max(GridDebugInterval, 0.05f) * 1.6f;
+	// LE POINT DE LA CHOSE : les traits sont persistants et le quadrillage est ancré dans le
+	// MONDE, pas sur le joueur. Marcher à l'intérieur d'une cellule ne change donc rien à ce
+	// qu'il faut afficher — on ne repose des traits qu'en changeant de cellule (ou en changeant
+	// franchement d'altitude, sinon le quadrillage resterait au niveau du sol quitté).
+	if (bGridDebugHasDrawn
+		&& PlayerCell == GridDebugCenter
+		&& FMath::Abs(WantedZ - GridDebugLastZ) < GridDebugRedrawZDelta
+		&& Grid.NumCells() == GridDebugLastCellCount)
+	{
+		return;
+	}
+
+	DrawGridDebug(PlayerCell, WantedZ);
+}
+
+void AHP_ThreatSubsystem::DrawGridDebug(const FIntPoint& Center, float Z)
+{
+	UWorld* World = GetWorld();
+	if (!World)
+	{
+		return;
+	}
+
+	// On NE PEUT PAS utiliser DrawDebugLine : DrawDebugHelpers.h est derrière
+	// `#if ENABLE_DRAW_DEBUG`, faux en Shipping — or alpakit package en Shipping. Le quadrillage
+	// serait compilé en néant dans le jeu et ne s'afficherait que dans l'éditeur. Le line batcher
+	// est le canal que DrawDebugLine utilise en interne, et lui n'est pas conditionné.
+	// (Même contrainte, même solution que UHP_TurretComponent::DrawTracer.)
+	//
+	// Batcher PERSISTANT et non `World` : un trait de durée de vie nulle n'expire jamais
+	// (ULineBatchComponent::TickComponent ne décrémente que `RemainingLifeTime > 0`). On pose
+	// donc le quadrillage UNE fois et il reste à l'écran — pas de réémission par seconde, pas de
+	// clignotement à compenser par un recouvrement de durées de vie.
+	ULineBatchComponent* Batcher = World->GetLineBatcher(UWorld::ELineBatcherType::WorldPersistent);
+	if (!Batcher)
+	{
+		return;
+	}
+
+	// Ancien quadrillage retiré par son BatchID (et lui seul) avant de poser le nouveau.
+	Batcher->ClearBatch(GridDebugBatchId);
+
+	const FIntPoint PlayerCell = Center;
+	constexpr float Life = 0.f; // 0 = persistant
 	const int32 Radius = FMath::Clamp(GridDebugRadiusCells, 0, 8);
 
 	for (int32 DX = -Radius; DX <= Radius; ++DX)
@@ -264,20 +312,25 @@ void AHP_ThreatSubsystem::DrawGridDebug()
 			const FVector C11(MaxX, MaxY, Z);
 			const FVector C01(MinX, MaxY, Z);
 
-			Batcher->DrawLine(C00, C10, Color, SDPG_World, GridDebugThickness, Life);
-			Batcher->DrawLine(C10, C11, Color, SDPG_World, GridDebugThickness, Life);
-			Batcher->DrawLine(C11, C01, Color, SDPG_World, GridDebugThickness, Life);
-			Batcher->DrawLine(C01, C00, Color, SDPG_World, GridDebugThickness, Life);
+			Batcher->DrawLine(C00, C10, Color, SDPG_World, GridDebugThickness, Life, GridDebugBatchId);
+			Batcher->DrawLine(C10, C11, Color, SDPG_World, GridDebugThickness, Life, GridDebugBatchId);
+			Batcher->DrawLine(C11, C01, Color, SDPG_World, GridDebugThickness, Life, GridDebugBatchId);
+			Batcher->DrawLine(C01, C00, Color, SDPG_World, GridDebugThickness, Life, GridDebugBatchId);
 
 			// Piquet vertical au coin : au sol, deux traits parallèles à 100 m se confondent dès
 			// qu'on est un peu loin. Le piquet donne la frontière même vue de biais ou d'en haut.
 			if (GridDebugPostHeight > 0.f)
 			{
 				Batcher->DrawLine(C00, C00 + FVector(0.f, 0.f, GridDebugPostHeight),
-					Color, SDPG_World, GridDebugThickness, Life);
+					Color, SDPG_World, GridDebugThickness, Life, GridDebugBatchId);
 			}
 		}
 	}
+
+	GridDebugCenter = Center;
+	GridDebugLastZ = Z;
+	GridDebugLastCellCount = Grid.NumCells();
+	bGridDebugHasDrawn = true;
 }
 
 float AHP_ThreatSubsystem::GetThreatAtLocation(const FVector& Location) const
@@ -335,5 +388,8 @@ void AHP_ThreatSubsystem::EndPlay(const EEndPlayReason::Type EndPlayReason)
 		World->GetTimerManager().ClearTimer(RecomputeTimerHandle);
 		World->GetTimerManager().ClearTimer(GridDebugTimerHandle);
 	}
+
+	// Les traits sont persistants : sans ce nettoyage ils survivraient au subsystem.
+	ClearGridDebugLines();
 	Super::EndPlay(EndPlayReason);
 }

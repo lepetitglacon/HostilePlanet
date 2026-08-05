@@ -131,9 +131,17 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HostilePlanet|Threat|Debug")
 	int32 GridDebugRadiusCells = 2;
 
-	/** Période de redessin (s). Les traits ont une durée de vie un peu plus longue : pas de clignotement. */
+	/**
+	 * Période de VÉRIFICATION (s), pas de redessin : ce timer ne fait que comparer la cellule du
+	 * joueur à celle du dernier tracé et sort aussitôt si elle n'a pas changé. Les traits, eux,
+	 * sont persistants — on ne les repose qu'au franchissement d'une frontière.
+	 */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HostilePlanet|Threat|Debug")
-	float GridDebugInterval = 0.5f;
+	float GridDebugCheckInterval = 0.25f;
+
+	/** Écart vertical (cm) au-delà duquel on repose le quadrillage (ascenseur, hypertube, chute). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HostilePlanet|Threat|Debug")
+	float GridDebugRedrawZDelta = 400.f;
 
 	/** Décalage vertical du quadrillage par rapport au joueur (négatif = à ses pieds). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HostilePlanet|Threat|Debug")
@@ -241,8 +249,34 @@ private:
 
 	FTimerHandle RecomputeTimerHandle;
 
-	/** Callback du timer de debug : redessine le quadrillage autour du joueur. */
-	void DrawGridDebug();
+	/** Callback du timer de debug : ne redessine QUE si le joueur a change de cellule. */
+	void GridDebugTick();
+
+	/** Repose le quadrillage centre sur `Center`, a l'altitude `Z`. Efface l'ancien d'abord. */
+	void DrawGridDebug(const FIntPoint& Center, float Z);
+
+	/** Retire nos traits — et seulement les nôtres, via le BatchID. */
+	void ClearGridDebugLines();
+
+	/**
+	 * Identifiant de lot de nos traits ('HPGD'). Le batcher du monde est partagé (les tourelles y
+	 * posent leurs tracers) : un `Flush()` global effacerait leurs traits en même temps que les
+	 * nôtres. `ClearBatch(BatchID)` ne retire que ce lot.
+	 */
+	static constexpr uint32 GridDebugBatchId = 0x48504744u;
+
+	/** Cellule et altitude du dernier tracé, pour savoir s'il faut le refaire. */
+	FIntPoint GridDebugCenter = FIntPoint::ZeroValue;
+	float GridDebugLastZ = 0.f;
+	bool bGridDebugHasDrawn = false;
+
+	/**
+	 * Nombre de cellules au moment du dernier tracé. Sert de détecteur de changement à moindre
+	 * coût : si le joueur pose une machine dans une cellule vierge, la couleur doit suivre sans
+	 * attendre qu'il franchisse une frontière. Comparer un entier évite de repeindre à chaque
+	 * recalcul (toutes les 2 s), ce qui annulerait tout l'intérêt des traits persistants.
+	 */
+	int32 GridDebugLastCellCount = -1;
 
 	/**
 	 * Calque de debug actif ? NON persisté et hors `UPROPERTY(SaveGame)` : recharger une partie

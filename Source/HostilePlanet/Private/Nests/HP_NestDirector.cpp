@@ -7,6 +7,8 @@
 #include "FGCreatureSubsystem.h"
 #include "FGAtmosphereVolume.h"
 #include "Atmosphere/UFGBiome.h"
+#include "FGGamePhaseManager.h"
+#include "FGGamePhase.h"
 
 #include "Components/LineBatchComponent.h"
 #include "EngineUtils.h"
@@ -480,6 +482,33 @@ FString AHP_NestDirector::GetBiomeNameAt(const FVector& Location)
 	return DebugName.IsNone() ? Best->mBiome->GetName() : DebugName.ToString();
 }
 
+int32 AHP_NestDirector::GetGamePhaseIndex() const
+{
+	AFGGamePhaseManager* PhaseManager = AFGGamePhaseManager::Get(GetWorld());
+	if (!PhaseManager)
+	{
+		return -1;
+	}
+
+	UFGGamePhase* Phase = PhaseManager->GetCurrentGamePhase();
+	return Phase ? PhaseManager->GetGamePhaseIndexFromGamePhase(Phase) : -1;
+}
+
+FInt32Interval AHP_NestDirector::GetTargetPopulation() const
+{
+	if (PopulationByPhase.Num() == 0)
+	{
+		return FInt32Interval(1, 1);
+	}
+
+	// Phase inconnue (gestionnaire pas encore la, tres tot au chargement) : on prend la premiere
+	// entree. Sous-estimer est le bon defaut — on ne veut pas d'une carte de fin de partie posee
+	// sur un joueur qui vient d'atterrir parce que la lecture a echoue une fois.
+	const int32 PhaseIndex = GetGamePhaseIndex();
+	const int32 Clamped = FMath::Clamp(PhaseIndex, 0, PopulationByPhase.Num() - 1);
+	return PopulationByPhase[Clamped];
+}
+
 bool AHP_NestDirector::ReinforceSpawner(AFGCreatureSpawner* Spawner)
 {
 	if (!IsValid(Spawner) || !bReinforceSpawners)
@@ -487,8 +516,9 @@ bool AHP_NestDirector::ReinforceSpawner(AFGCreatureSpawner* Spawner)
 		return false;
 	}
 
-	const int32 WantedMin = FMath::Max(1, MinCreaturesPerSpawner);
-	const int32 WantedMax = FMath::Max(WantedMin, MaxCreaturesPerSpawner);
+	const FInt32Interval Target = GetTargetPopulation();
+	const int32 WantedMin = FMath::Max(1, Target.Min);
+	const int32 WantedMax = FMath::Max(WantedMin, Target.Max);
 
 	// La propriete est PROTECTED : inaccessible en C++ depuis ici, et un spawner etant un acteur du
 	// niveau, ni le sous-classement ni l'heritage ne sont sur la table. Le systeme de proprietes,
@@ -619,6 +649,28 @@ void AHP_NestDirector::PromoteWorldSpawners()
 	if (!CreatureSubsystem)
 	{
 		return;
+	}
+
+	// LE JOUEUR VIENT DE FRANCHIR UNE PHASE : la carte se durcit derriere lui, y compris la ou il
+	// est deja passe. On repasse donc sur les spawners DEJA promus, que la promotion ignore par
+	// construction (elle ne voit que les nouveaux).
+	//
+	// Compare a un delegue sur mOnCurrentGamePhaseUpdated : ce sondage-ci tourne toutes les 5 s,
+	// coute une comparaison d'entiers, et surtout il ne peut pas rater l'evenement — un delegue
+	// branche apres le franchissement, ou perdu au chargement d'une sauvegarde, laisserait la
+	// carte figee a l'ancienne phase sans que rien ne le signale.
+	const int32 CurrentPhase = GetGamePhaseIndex();
+	if (bReinforceSpawners && CurrentPhase != LastAppliedPhase)
+	{
+		LastAppliedPhase = CurrentPhase;
+
+		for (const TWeakObjectPtr<UHP_NestComponent>& Weak : UHP_NestComponent::GetAll())
+		{
+			if (UHP_NestComponent* Nest = Weak.Get())
+			{
+				ReinforceSpawner(Nest->GetLinkedSpawner());
+			}
+		}
 	}
 
 	int32 Promoted = 0;

@@ -307,12 +307,34 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HostilePlanet|Nests|Population")
 	bool bReinforceSpawners = true;
 
-	/** Population visée d'un spawner promu (min/max, le spawner tire au sort dans l'intervalle). */
+	/**
+	 * Population visée par spawner, UNE ENTRÉE PAR PHASE du Space Elevator.
+	 *
+	 * LA PHASE MESURE L'ÉQUIPEMENT DU JOUEUR, et c'est pour ça qu'elle sert d'échelle. Un joueur
+	 * qui monte dans les tiers a des armes, de l'énergie, des murs : la carte peut se durcir sans
+	 * devenir injuste. Et celui qui traîne en phase 1 n'est jamais puni de jouer lentement — ce
+	 * qu'une échelle par temps écoulé ou par taille de base ferait inévitablement.
+	 *
+	 * On LIT la phase, on ne l'écrit jamais : `SetGamePhaseFromGamePhaseIndex()` ferait réellement
+	 * avancer le Space Elevator du joueur, déblocages et messages narratifs compris.
+	 *
+	 * Au-delà de la dernière entrée, c'est la dernière qui s'applique — le tableau n'a donc pas
+	 * besoin de suivre le jeu s'il ajoute une phase.
+	 */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HostilePlanet|Nests|Population")
-	int32 MinCreaturesPerSpawner = 5;
+	TArray<FInt32Interval> PopulationByPhase = {
+		FInt32Interval(5, 10),   // phase 1 — le joueur a un fusil à clous et trois plaques
+		FInt32Interval(7, 13),   // phase 2
+		FInt32Interval(9, 17),   // phase 3
+		FInt32Interval(12, 22),  // phase 4
+		FInt32Interval(15, 28)   // phase 5 et au-delà
+	};
 
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HostilePlanet|Nests|Population")
-	int32 MaxCreaturesPerSpawner = 10;
+	/** Population visée à la phase courante. */
+	FInt32Interval GetTargetPopulation() const;
+
+	/** Indice de phase du jeu (0 = première), -1 si le gestionnaire est introuvable. */
+	int32 GetGamePhaseIndex() const;
 
 	/**
 	 * Porte la population d'un spawner à l'intervalle voulu. False s'il n'y avait rien à faire.
@@ -446,6 +468,9 @@ private:
 	int32 PromotedCount = 0;
 
 	int32 ReinforcedCount = 0;
+
+	/** Phase appliquée au dernier passage, pour repérer un changement sans y brancher un délégué. */
+	int32 LastAppliedPhase = -1;
 
 	/** Où en est le tourniquet dans le registre des nids. */
 	int32 AccumulateCursor = 0;

@@ -285,8 +285,14 @@ EExecutionStatus AHP_NestCommand::HandlePopulation(UCommandSender* Sender, const
 		const int32 NewMin = FMath::Max(1, FCString::Atoi(*Arguments[1]));
 		const int32 NewMax = (Arguments.Num() >= 3) ? FMath::Max(NewMin, FCString::Atoi(*Arguments[2])) : NewMin;
 
-		Director->MinCreaturesPerSpawner = NewMin;
-		Director->MaxCreaturesPerSpawner = NewMax;
+		// On ecrase l'entree de la phase COURANTE, pas tout le tableau : c'est celle qu'on est en
+		// train d'observer en jeu, et les autres phases restent reglables independamment.
+		const int32 PhaseIndex = FMath::Clamp(Director->GetGamePhaseIndex(), 0,
+			FMath::Max(0, Director->PopulationByPhase.Num() - 1));
+		if (Director->PopulationByPhase.IsValidIndex(PhaseIndex))
+		{
+			Director->PopulationByPhase[PhaseIndex] = FInt32Interval(NewMin, NewMax);
+		}
 		Director->bReinforceSpawners = true;
 
 		int32 Applied = 0;
@@ -300,8 +306,8 @@ EExecutionStatus AHP_NestCommand::HandlePopulation(UCommandSender* Sender, const
 		}
 
 		Sender->SendChatMessage(
-			FString::Printf(TEXT("Population %d-%d par spawner. Applique a %d nid(s) charge(s) sur %d."),
-				NewMin, NewMax, Applied, UHP_NestComponent::GetAll().Num()),
+			FString::Printf(TEXT("Population %d-%d pour la phase %d. Applique a %d nid(s) charge(s) sur %d."),
+				NewMin, NewMax, PhaseIndex + 1, Applied, UHP_NestComponent::GetAll().Num()),
 			FLinearColor::Green);
 		Sender->SendChatMessage(
 			TEXT("  Les creatures deja apparues ne se dedoublent pas : le renfort se voit au prochain spawn du lieu."),
@@ -309,11 +315,21 @@ EExecutionStatus AHP_NestCommand::HandlePopulation(UCommandSender* Sender, const
 		return EExecutionStatus::COMPLETED;
 	}
 
+	const FInt32Interval Target = Director->GetTargetPopulation();
 	Sender->SendChatMessage(
-		FString::Printf(TEXT("Population visee %d-%d par spawner | %d renforce(s) cette session | renfort %s"),
-			Director->MinCreaturesPerSpawner, Director->MaxCreaturesPerSpawner,
+		FString::Printf(TEXT("Phase %d -> population %d-%d par spawner | %d renforce(s) cette session | renfort %s"),
+			Director->GetGamePhaseIndex() + 1, Target.Min, Target.Max,
 			Director->GetReinforcedCount(), Director->bReinforceSpawners ? TEXT("ON") : TEXT("OFF")),
 		FLinearColor::White);
+
+	// La table entiere : c'est elle qu'on regle, autant la voir d'un coup d'oeil.
+	for (int32 i = 0; i < Director->PopulationByPhase.Num(); ++i)
+	{
+		Sender->SendChatMessage(
+			FString::Printf(TEXT("  phase %d : %d-%d"), i + 1,
+				Director->PopulationByPhase[i].Min, Director->PopulationByPhase[i].Max),
+			FLinearColor::White);
+	}
 	return EExecutionStatus::COMPLETED;
 }
 

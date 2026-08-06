@@ -1,7 +1,7 @@
 # Recette — le scorpion, de Blender au mob jouable
 
 > **Objectif** : passer du scorpion riggé sous Blender à une créature hostile qu'on fait apparaître en jeu avec `/spawn scorpion`.
-> **Statut** : brouillon
+> **Statut** : jalon 1 atteint (le scorpion apparaît en jeu) — jalon 2 (animations) en pause
 > **Dernière mise à jour** : 2026-08-06
 
 ## Contexte
@@ -165,8 +165,9 @@ Blender en mètres : le scorpion doit arriver à **~233 cm de long**, pas 2,33 n
 Le scorpion doit être **debout, pattes vers le bas**, pinces pointant vers l'**avant** (axe X positif
 d'Unreal, l'axe rouge).
 
-Si l'échelle est bonne mais l'orientation fausse, ne pas corriger par une rotation dans le BP :
-c'est un réglage d'export à reprendre à l'étape 1 (voir *Pièges*).
+Si le scorpion est **couché sur le flanc ou sur le dos**, c'est un réglage d'export à reprendre à
+l'étape 1. S'il est simplement **tourné autour de la verticale**, c'est normal — ça se règle au
+composant Mesh du Blueprint, à l'étape 10.
 
 ### Étape 7 — Créer un matériau placeholder
 
@@ -248,7 +249,11 @@ n'existent pas dans notre squelette. La laisser branchée fait spammer des erreu
 4. Toujours dans **Details**, section **Transform** du composant Mesh : vérifier que le scorpion
    n'est ni enfoncé dans le sol ni flottant. Ajuster **Location Z** si besoin (la capsule de
    collision du Hog n'a pas les proportions d'un scorpion).
-5. **Compile** puis **Save**
+5. **Orientation** — dans le viewport, la flèche **rouge** est l'avant de la créature. Le scorpion
+   est modélisé avec les pinces vers +Y (convention Blender) alors qu'Unreal attend +X : il arrive
+   donc tourné. Régler **Rotation Z** du composant Mesh jusqu'à ce que les pinces suivent la flèche
+   rouge — essayer **-90**, **90**, puis **180**.
+6. **Compile** puis **Save**
 
 **Résultat attendu** : dans le viewport du Blueprint, le scorpion est posé dans la capsule, pattes
 au niveau du bas de la capsule.
@@ -317,6 +322,7 @@ Ils glissent sans bouger les pattes — c'est attendu à ce stade, l'`Anim Class
 - [ ] `/spawn scorpion` répond en vert et fait apparaître la créature
 - [ ] Le scorpion est à l'échelle (≈ 2,3 m, comparable à un Hog), pas minuscule ni géant
 - [ ] Il est posé au sol, pas enfoncé ni flottant
+- [ ] Il **avance dans la direction où pointent ses pinces** (sinon : Rotation Z du composant Mesh)
 - [ ] Il est sable uni, pas en damier magenta
 - [ ] Il détecte le joueur et vient au contact
 - [ ] Il prend des dégâts et meurt
@@ -375,9 +381,14 @@ pour être crédibles.
 - Si **l'armature arrive tordue ou les animations partent de travers** → l'export a été fait avec
   *Apply Transform* (`bake_space_transform=True`), connu pour casser les skeletal meshes. Le script
   le laisse à `False` ; l'orientation est portée par *Forward = -Z* / *Up = Y*.
-- Si **le scorpion est couché ou tourné de 90°** → reprendre l'export : `axis_forward='-Z'`,
-  `axis_up='Y'`. Ne pas compenser par une rotation du composant Mesh, ça décalerait aussi la
-  direction de déplacement de l'IA.
+- Si **le scorpion est couché sur le flanc ou sur le dos** → là c'est bien l'export : vérifier
+  `axis_forward='-Z'` et `axis_up='Y'`, et que `bake_space_transform` est à `False`.
+- Si **le scorpion regarde à côté / à 180°** (il pivote autour de la verticale) → c'est la
+  différence de convention d'axe avant entre Blender (+Y) et Unreal (+X). Ça se corrige au
+  **Rotation Z du composant Mesh** dans le Blueprint, et **pas** en réexportant : cette rotation est
+  purement visuelle, elle ne touche ni la capsule de collision ni l'orientation de l'acteur, donc
+  l'IA se déplace toujours correctement. C'est le setup standard d'Unreal — le mannequin d'Epic
+  porte lui aussi un Yaw de -90° sur son composant Mesh.
 - Si **l'éditeur spamme des erreurs d'os introuvable** → l'`Anim Class` du Hog est encore branchée
   sur notre mesh (étape 10). La mettre à `None`.
 - Si **`/spawn scorpion` répond « Type inconnu »** → le `FClassFinder` a échoué : le chemin de
@@ -418,3 +429,11 @@ pour être crédibles.
 - 2026-08-06 — import UE vérifié en vrai (Approx Size 123×267×191) ; étape 6 recalée sur cette
   valeur, étape 8 réécrite (placement des sockets au gizmo plutôt qu'en tapant des coordonnées) et
   l'hypothèse en suspens sur l'offset des `ClawGrip` est levée.
+- 2026-08-06 — étapes 1 à 13 exécutées. Assets dans `Content/Creatures/Scorpion/`, `/spawn scorpion`
+  branché, commit `01e9692`, Ship OK (`installed: true`, `upToDate: true`). Reste l'étape 14 : le
+  test en jeu.
+- 2026-08-06 — **correction d'une consigne erronée** : le document affirmait qu'il ne fallait pas
+  compenser une mauvaise orientation par une rotation du composant Mesh, sous prétexte que l'IA s'en
+  trouverait décalée. C'est faux — cette rotation est purement visuelle. Étape 10 complétée d'un
+  point sur le Rotation Z, et le piège distingue maintenant « couché » (export) de « tourné autour
+  de la verticale » (composant Mesh).

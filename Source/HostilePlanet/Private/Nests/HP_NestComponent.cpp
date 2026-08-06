@@ -123,6 +123,16 @@ void UHP_NestComponent::BeginPlay()
 	}
 }
 
+void UHP_NestComponent::SetLinkedSpawner(AFGCreatureSpawner* Spawner)
+{
+	LinkedSpawner = Spawner;
+}
+
+AFGCreatureSpawner* UHP_NestComponent::GetLinkedSpawner() const
+{
+	return LinkedSpawner.Get();
+}
+
 void UHP_NestComponent::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
 	// On rend l'etat AVANT de quitter le registre. C'est le seul moment ou l'on sait encore ce que

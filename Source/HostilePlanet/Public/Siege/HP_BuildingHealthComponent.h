@@ -124,10 +124,14 @@ public:
 
 protected:
 	virtual void BeginPlay() override;
+	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 
 private:
 	/** Met CurrentHealth à MaxHealth une seule fois (robuste quel que soit l'ordre BeginPlay/registration). */
 	void EnsureInitialized();
+
+	/** Tient `AHP_IntegritySubsystem` au courant : c'est lui qui garde l'état hors du composant (#43). */
+	void NotifyRegistry();
 
 	UPROPERTY(SaveGame)
 	float CurrentHealth = 0.f;

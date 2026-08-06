@@ -1,6 +1,7 @@
 #include "Siege/HP_BuildingHealthComponent.h"
 
 #include "Integrity/HP_MaintenanceKitDescriptor.h"
+#include "Integrity/HP_IntegritySubsystem.h"
 #include "Buildables/FGBuildable.h"
 #include "FGRecipe.h"
 #include "FGResourceSinkSubsystem.h"
@@ -113,6 +114,38 @@ void UHP_BuildingHealthComponent::BeginPlay()
 {
 	Super::BeginPlay();
 	EnsureInitialized();
+
+	// Le batiment reprend l'etat que le subsystem a garde pour LE LIEU (#43). Ce composant est
+	// peut-etre le dixieme a occuper cet endroit depuis le debut de la partie : le world partition
+	// l'a cree et detruit a chaque aller-retour du joueur.
+	if (AHP_IntegritySubsystem* Registry = AHP_IntegritySubsystem::Get(this))
+	{
+		Registry->RestoreInto(this);
+	}
+}
+
+void UHP_BuildingHealthComponent::EndPlay(const EEndPlayReason::Type EndPlayReason)
+{
+	// On rend l'etat AVANT de disparaitre. Sans ca, un mineur abime redeviendrait neuf des que le
+	// joueur s'en eloigne assez pour decharger sa cellule — ce qui viderait de son sens tout le
+	// harcelement hors champ.
+	if (AHP_IntegritySubsystem* Registry = AHP_IntegritySubsystem::Get(this))
+	{
+		Registry->Remember(this);
+	}
+
+	Super::EndPlay(EndPlayReason);
+}
+
+void UHP_BuildingHealthComponent::NotifyRegistry()
+{
+	// Un seul point d'entree pour les trois chemins (degats, reparation, cheat) : le registre doit
+	// etre a jour a l'instant meme, pas au prochain dechargement — le poste de maintenance (#60)
+	// lira cette table pendant que le joueur regarde son ecran.
+	if (AHP_IntegritySubsystem* Registry = AHP_IntegritySubsystem::Get(this))
+	{
+		Registry->Remember(this);
+	}
 }
 
 void UHP_BuildingHealthComponent::EnsureInitialized()
@@ -131,6 +164,8 @@ bool UHP_BuildingHealthComponent::ApplyDamage(float Amount)
 	const bool bWasBroken = IsBroken();
 
 	CurrentHealth = FMath::Clamp(CurrentHealth - Amount, 0.f, MaxHealth);
+
+	NotifyRegistry();
 
 	if (!IsBroken() || bWasBroken)
 	{
@@ -156,6 +191,8 @@ bool UHP_BuildingHealthComponent::Repair(float Amount)
 
 	CurrentHealth = FMath::Clamp(CurrentHealth + Amount, 0.f, MaxHealth);
 
+	NotifyRegistry();
+
 	if (!bWasBroken || IsBroken())
 	{
 		return false;
@@ -180,6 +217,8 @@ void UHP_BuildingHealthComponent::SetIntegrity(float NewIntegrity)
 	// Les deux delegues passent par ici aussi : un cheat qui casse ou repare doit produire
 	// exactement les memes effets qu'un coup de hog ou un coup de cle, sinon on teste autre chose
 	// que ce qui arrivera en jeu.
+	NotifyRegistry();
+
 	AActor* Owner = GetOwner();
 	if (!Owner)
 	{

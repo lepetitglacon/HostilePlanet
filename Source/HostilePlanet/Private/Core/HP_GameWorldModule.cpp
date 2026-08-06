@@ -14,6 +14,7 @@
 #include "Nests/HP_NestCommand.h"
 #include "Nests/HP_NestSchematic.h"
 #include "Integrity/HP_MaintenanceKitSchematic.h"
+#include "Integrity/HP_IntegritySubsystem.h"
 #include "Nests/HP_NestDirector.h"
 #include "Debug/HP_HudCommand.h"
 #include "Core/HP_DevUnlockSubsystem.h"
@@ -58,4 +59,5 @@ UHP_GameWorldModule::UHP_GameWorldModule()
 	ModSubsystems.Add(AHP_DevUnlockSubsystem::StaticClass());
 	// Arbitre des attaques de nids : sans lui, cinq nids charges attaquent la meme minute.
 	ModSubsystems.Add(AHP_NestDirector::StaticClass());
+	ModSubsystems.Add(AHP_IntegritySubsystem::StaticClass()); // #43 : memoire des batiments abimes
 }

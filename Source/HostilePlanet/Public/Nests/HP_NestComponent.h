@@ -171,10 +171,17 @@ public:
 	/** Créatures vivantes du spawner rattaché. */
 	int32 GetAliveCreatureCount() const;
 
-	/** Rattache le spawner qui fournit les créatures de ce nid. */
-	void SetLinkedSpawner(AFGCreatureSpawner* Spawner) { LinkedSpawner = Spawner; }
+	// ⚠️ CORPS DANS LE .CPP, et pas en ligne ici. Affecter un `TWeakObjectPtr` exige le type
+	// COMPLET, or `AFGCreatureSpawner` n'est que déclaré plus haut. Tant qu'un autre en-tête
+	// incluait le vrai avant celui-ci dans le même blob de compilation unifiée, ça passait —
+	// ajouter un fichier ailleurs dans le module a suffi à changer cet ordre et à révéler le
+	// défaut. Inclure l'en-tête du spawner ici marcherait aussi, mais alourdirait tout ce qui
+	// inclut les nids pour deux accesseurs.
 
-	AFGCreatureSpawner* GetLinkedSpawner() const { return LinkedSpawner.Get(); }
+	/** Rattache le spawner qui fournit les créatures de ce nid. */
+	void SetLinkedSpawner(AFGCreatureSpawner* Spawner);
+
+	AFGCreatureSpawner* GetLinkedSpawner() const;
 
 protected:
 	virtual void BeginPlay() override;

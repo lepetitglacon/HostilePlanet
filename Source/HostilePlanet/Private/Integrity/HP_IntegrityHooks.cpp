@@ -9,6 +9,16 @@
 namespace
 {
 	/**
+	 * Un allongement de temps de cycle est-il deja en cours sur cette pile d'appels ?
+	 *
+	 * `thread_local` : le jeu evalue la production depuis plusieurs threads (tick de fabrique, UI,
+	 * calculs de reseau electrique). Un booleen global serait mis a vrai par un thread et lu par
+	 * un autre, qui sauterait alors son propre facteur — une machine ralentirait ou non selon le
+	 * hasard de l'ordonnancement.
+	 */
+	thread_local bool bScalingCycleTime = false;
+
+	/**
 	 * Multiplicateur de TEMPS DE CYCLE : l'inverse du facteur de production.
 	 *
 	 * Borne basse a 1 % et non a 0 : a integrite nulle, diviser par zero donnerait un temps de
@@ -60,24 +70,52 @@ void HP_RegisterIntegrityHooks()
 		// overclocking, boost compris — puis on l'allonge. Recalculer nous-memes ce temps
 		// reviendrait a reimplementer l'economie du jeu et a diverger a la premiere mise a jour.
 
-		SUBSCRIBE_METHOD(AFGBuildableManufacturer::GetProductionCycleTime,
+		// ⚠️ SUBSCRIBE_UOBJECT_METHOD ET NON SUBSCRIBE_METHOD. `GetProductionCycleTime` est virtuel
+		// ET surcharge par le manufacturer : SML ne peut pas resoudre l'adresse de la surcharge
+		// sans une INSTANCE de la classe, et refuse le hook par une assertion — le jeu ne demarre
+		// meme pas (« Attempt to hook virtual function override without providing object
+		// instance »). Cette macro-ci fournit le CDO comme instance de reference.
+		//
+		// ⚠️ ET GARDE DE REENTRANCE. On ignore si la surcharge du manufacturer appelle son Super ;
+		// si elle le fait, nos DEUX hooks se declencheraient sur le meme appel et le
+		// multiplicateur s'appliquerait deux fois — une machine a 50 % tournerait quatre fois trop
+		// lentement. Le drapeau garantit qu'un seul niveau facture, quel que soit le chemin
+		// interne du jeu.
+
+		SUBSCRIBE_UOBJECT_METHOD(AFGBuildableManufacturer, GetProductionCycleTime,
 			[](auto& Scope, const AFGBuildableManufacturer* Self)
 			{
-				const float Multiplier = CycleTimeMultiplierFor(Self);
-				if (Multiplier > 1.f)
+				if (bScalingCycleTime)
 				{
-					Scope.Override(Scope(Self) * Multiplier);
+					return; // appel imbrique (Super) : deja facture par le niveau au-dessus
 				}
+
+				const float Multiplier = CycleTimeMultiplierFor(Self);
+				if (Multiplier <= 1.f)
+				{
+					return;
+				}
+
+				TGuardValue<bool> Guard(bScalingCycleTime, true);
+				Scope.Override(Scope(Self) * Multiplier);
 			});
 
-		SUBSCRIBE_METHOD(AFGBuildableFactory::GetProductionCycleTime,
+		SUBSCRIBE_UOBJECT_METHOD(AFGBuildableFactory, GetProductionCycleTime,
 			[](auto& Scope, const AFGBuildableFactory* Self)
 			{
-				const float Multiplier = CycleTimeMultiplierFor(Self);
-				if (Multiplier > 1.f)
+				if (bScalingCycleTime)
 				{
-					Scope.Override(Scope(Self) * Multiplier);
+					return;
 				}
+
+				const float Multiplier = CycleTimeMultiplierFor(Self);
+				if (Multiplier <= 1.f)
+				{
+					return;
+				}
+
+				TGuardValue<bool> Guard(bScalingCycleTime, true);
+				Scope.Override(Scope(Self) * Multiplier);
 			});
 	}
 }

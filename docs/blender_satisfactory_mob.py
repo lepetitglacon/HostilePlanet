@@ -230,8 +230,14 @@ main()
 # (generique, meshes seuls) ne convient pas tel quel. Exporte a la main via File > Export > FBX :
 #   - Selected Objects : COCHE (armature + mesh selectionnes)
 #   - Object Types     : Armature + Mesh uniquement
-#   - Transform: Scale = 1.00, Apply Scalings = "FBX All", Forward = "-Z Forward", Up = "Y Up",
-#     Apply Unit : COCHE, Apply Transform : COCHE (orientation propre)
+#   - Transform: Scale = 1.00, Apply Scalings = "All Local", Forward = "-Z Forward", Up = "Y Up",
+#     Apply Unit : COCHE, Apply Transform : DECOCHE
+#     /!\ PAS "FBX All" : ce reglage range le facteur metres->centimetres dans l'en-tete du
+#     FBX (UnitScaleFactor=100) au lieu de l'appliquer aux coordonnees. UE5 ignore cet
+#     en-tete et lit les valeurs brutes -> le mob arrive 100x trop petit (2 cm au lieu de
+#     2 m). "All Local" applique le facteur a la geometrie, ce que UE attend.
+#     /!\ "Apply Transform" (bake_space_transform) casse les armatures a l'import : le
+#     laisser DECOCHE sur un skeletal mesh, l'orientation est portee par Forward/Up.
 #   - Armature: Add Leaf Bones DECOCHE (evite les os "_end" parasites), Primary Bone Axis = Y,
 #     Secondary Bone Axis = X
 #   - Bake Animation : DECOCHE tant que tu n'as pas d'anim

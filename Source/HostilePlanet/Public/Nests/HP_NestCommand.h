@@ -80,6 +80,9 @@ private:
 	/** `/nest grudge [n] [faction]` : lit ou pose la rancune d'une faction (#37). */
 	EExecutionStatus HandleGrudge(UCommandSender* Sender, const TArray<FString>& Arguments);
 
+	/** `/nest pop [min] [max]` : population visée des spawners de la carte, réappliquée aussitôt. */
+	EExecutionStatus HandlePopulation(UCommandSender* Sender, const TArray<FString>& Arguments);
+
 	/** `/nest scan [rayon_m]` : compte les spawners deja poses par le jeu, par espece. */
 	EExecutionStatus HandleScan(UCommandSender* Sender, const TArray<FString>& Arguments);
 

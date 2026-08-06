@@ -9,16 +9,6 @@
 namespace
 {
 	/**
-	 * Un allongement de temps de cycle est-il deja en cours sur cette pile d'appels ?
-	 *
-	 * `thread_local` : le jeu evalue la production depuis plusieurs threads (tick de fabrique, UI,
-	 * calculs de reseau electrique). Un booleen global serait mis a vrai par un thread et lu par
-	 * un autre, qui sauterait alors son propre facteur — une machine ralentirait ou non selon le
-	 * hasard de l'ordonnancement.
-	 */
-	thread_local bool bScalingCycleTime = false;
-
-	/**
 	 * Multiplicateur de TEMPS DE CYCLE : l'inverse du facteur de production.
 	 *
 	 * Borne basse a 1 % et non a 0 : a integrite nulle, diviser par zero donnerait un temps de
@@ -82,40 +72,31 @@ void HP_RegisterIntegrityHooks()
 		// lentement. Le drapeau garantit qu'un seul niveau facture, quel que soit le chemin
 		// interne du jeu.
 
+		// ⚠️ UN SEUL HOOK, SUR LE MANUFACTURER — et ce n'est pas un choix.
+		//
+		// `AFGBuildableFactory::GetProductionCycleTime` (la version de la classe de base) est
+		// PHYSIQUEMENT IMPOSSIBLE A HOOKER : son corps est trop court pour qu'on y insere un saut,
+		// et funchook echoue par une erreur fatale — « funchook failed: Too short instructions ».
+		// Le jeu ne demarre pas. Ce n'est pas rattrapable cote mod : c'est la taille du code
+		// compile par Coffee Stain qui decide.
+		//
+		// CE QUE ÇA COUTE : le ralentissement progressif ne couvre que les MANUFACTURERS —
+		// constructeurs, assembleuses, fondeuses, raffineries, mixeurs, conditionneuses,
+		// accelerateurs. Les mineurs, pompes et generateurs, eux, s'ARRETENT toujours a 0 % (le
+		// hook de CanProduce, lui, fonctionne) mais ne ralentissent pas entre-temps. Un mineur
+		// abime tourne donc a plein regime jusqu'a la panne seche.
+		//
+		// A reprendre si ca se voit en jeu : `Factory_TickProducing` est virtuelle et surchargee
+		// par l'extracteur, donc hookable — mais elle pilote le temps ecoule, pas la duree d'un
+		// cycle, ce qui demande une autre facon de compter.
 		SUBSCRIBE_UOBJECT_METHOD(AFGBuildableManufacturer, GetProductionCycleTime,
 			[](auto& Scope, const AFGBuildableManufacturer* Self)
 			{
-				if (bScalingCycleTime)
-				{
-					return; // appel imbrique (Super) : deja facture par le niveau au-dessus
-				}
-
 				const float Multiplier = CycleTimeMultiplierFor(Self);
-				if (Multiplier <= 1.f)
+				if (Multiplier > 1.f)
 				{
-					return;
+					Scope.Override(Scope(Self) * Multiplier);
 				}
-
-				TGuardValue<bool> Guard(bScalingCycleTime, true);
-				Scope.Override(Scope(Self) * Multiplier);
-			});
-
-		SUBSCRIBE_UOBJECT_METHOD(AFGBuildableFactory, GetProductionCycleTime,
-			[](auto& Scope, const AFGBuildableFactory* Self)
-			{
-				if (bScalingCycleTime)
-				{
-					return;
-				}
-
-				const float Multiplier = CycleTimeMultiplierFor(Self);
-				if (Multiplier <= 1.f)
-				{
-					return;
-				}
-
-				TGuardValue<bool> Guard(bScalingCycleTime, true);
-				Scope.Override(Scope(Self) * Multiplier);
 			});
 	}
 }

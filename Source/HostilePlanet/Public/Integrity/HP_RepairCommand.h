@@ -13,8 +13,11 @@
  * appellera exactement le même calcul de coût et la même consommation de kits ; seul le geste
  * changera.
  *
- * `/repair all` répare tout gratuitement : c'est le cheat de #52, pour enchaîner les essais sans
- * refabriquer des kits entre chaque.
+ * `/repair cheat` répare le bâtiment visé sans rien payer, `/repair cheat all` (ou `/repair all`)
+ * toute la carte — le cheat de #52. Sans eux, régler l'équilibrage demande de refabriquer des kits
+ * entre chaque essai, et on finit par tester sa chaîne de production plutôt que l'intégrité.
+ *
+ * Les mots-clés se lisent dans n'importe quel ordre : `cheat all` et `all cheat` sont équivalents.
  */
 UCLASS()
 class HOSTILEPLANET_API AHP_RepairCommand : public AChatCommandInstance

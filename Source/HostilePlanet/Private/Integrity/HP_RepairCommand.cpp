@@ -14,7 +14,7 @@
 AHP_RepairCommand::AHP_RepairCommand()
 {
 	CommandName = TEXT("repair");
-	Usage = FText::FromString(TEXT("/repair - repare le batiment vise (coute des kits) | /repair all - tout, gratuit | /repair cost - le prix sans payer"));
+	Usage = FText::FromString(TEXT("/repair - repare le batiment vise (coute des kits) | /repair cheat [all] - gratuit, vise ou toute la carte | /repair cost - le prix sans payer"));
 	MinNumberOfArguments = 0;
 	bOnlyUsableByPlayer = true;
 }
@@ -34,8 +34,28 @@ EExecutionStatus AHP_RepairCommand::ExecuteCommand_Implementation(UCommandSender
 		return EExecutionStatus::UNCOMPLETED;
 	}
 
-	// --- /repair all : le cheat d'enchainement (#52) -------------------------
-	if (Arguments.Num() >= 1 && Arguments[0].Equals(TEXT("all"), ESearchCase::IgnoreCase))
+	// Lecture des mots-cles, dans n'importe quel ordre et a n'importe quelle place : « cheat all »
+	// et « all cheat » font la meme chose. Un cheat qu'on tape a la main entre deux essais ne doit
+	// pas obliger a se souvenir d'une syntaxe.
+	bool bCheat = false;
+	bool bAll = false;
+	bool bCostOnly = false;
+	for (const FString& Argument : Arguments)
+	{
+		if (Argument.Equals(TEXT("cheat"), ESearchCase::IgnoreCase)) { bCheat = true; }
+		else if (Argument.Equals(TEXT("all"), ESearchCase::IgnoreCase)) { bAll = true; }
+		else if (Argument.Equals(TEXT("cost"), ESearchCase::IgnoreCase)) { bCostOnly = true; }
+	}
+
+	// `all` implique la gratuite : facturer une remise a neuf de toute la carte n'aurait aucun sens
+	// a l'echelle d'une usine, et c'est le cheat d'enchainement decrit par #52.
+	if (bAll)
+	{
+		bCheat = true;
+	}
+
+	// --- Reparation gratuite de toute la carte (#52) -------------------------
+	if (bCheat && bAll)
 	{
 		AFGBuildableSubsystem* BuildableSub = AFGBuildableSubsystem::Get(World);
 		if (!BuildableSub)
@@ -90,7 +110,6 @@ EExecutionStatus AHP_RepairCommand::ExecuteCommand_Implementation(UCommandSender
 	const float Integrity = Health ? Health->GetIntegrity() : 1.f;
 
 	// --- /repair cost : le prix, sans rien payer -----------------------------
-	const bool bCostOnly = Arguments.Num() >= 1 && Arguments[0].Equals(TEXT("cost"), ESearchCase::IgnoreCase);
 	if (bCostOnly || Integrity >= 1.f)
 	{
 		Sender->SendChatMessage(
@@ -104,6 +123,24 @@ EExecutionStatus AHP_RepairCommand::ExecuteCommand_Implementation(UCommandSender
 		{
 			Sender->SendChatMessage(TEXT("Ce batiment est intact, rien a reparer."), FLinearColor::Yellow);
 		}
+		return EExecutionStatus::COMPLETED;
+	}
+
+	// --- /repair cheat : le batiment vise, sans payer ------------------------
+	// Le pendant de /dmg. Sans lui, regler l'equilibrage demande de fabriquer des kits entre
+	// chaque essai — et on finit par tester la chaine de production plutot que l'integrite.
+	if (bCheat)
+	{
+		// Le prix se lit AVANT de reparer : une fois l'integrite a 100 %, il ne manque plus rien et
+		// GetRepairCostInKits rendrait son minimum de 1. Le message annoncerait « prix normal :
+		// 1 kit » pour une raffinerie a 5 % — un chiffre faux, et faux dans le sens qui rassure.
+		const int32 WouldHaveCost = Health->GetRepairCostInKits();
+
+		Health->SetIntegrity(1.f);
+		Sender->SendChatMessage(
+			FString::Printf(TEXT("%s repare a 100 %% (gratuit : cheat). Il aurait coute %d kit(s)."),
+				*Buildable->GetName(), WouldHaveCost),
+			FLinearColor::Green);
 		return EExecutionStatus::COMPLETED;
 	}
 

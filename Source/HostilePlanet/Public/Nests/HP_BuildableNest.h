@@ -90,6 +90,43 @@ public:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "HostilePlanet|Nest")
 	float TerritoryRadius = 15000.f;
 
+	// --- Accumulation (#32) --------------------------------------------------
+	// La jauge monte de deux termes : un socle de TEMPS (un nid livré à lui-même finit par
+	// devenir dangereux, sinon un joueur qui ne construit rien ne verrait jamais le mod) et un
+	// terme de MENACE LOCALE lu autour du nid (l'usine qui mord sur son territoire).
+	//
+	// Coefficients en UPROPERTY : on ne recompile pas pour équilibrer, et cette courbe-là sera
+	// retouchée cinquante fois.
+
+	/** Force gagnée par seconde, indépendamment du joueur. Volontairement très lent. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "HostilePlanet|Nest|Accumulation")
+	float StrengthPerSecond = 0.02f;
+
+	/** Force gagnée par seconde et par point de menace ressentie au nid. Le terme qui domine. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "HostilePlanet|Nest|Accumulation")
+	float StrengthPerThreatPerSecond = 0.01f;
+
+	/** Période de recalcul (s). 1 s suffit : une jauge n'a pas besoin de 60 Hz. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "HostilePlanet|Nest|Accumulation")
+	float AccumulateInterval = 1.f;
+
+	/**
+	 * Accumulation active ? Interrupteur GLOBAL (`/nest auto on|off`), pas par nid.
+	 *
+	 * Statique et non sauvegardé, comme `bAutoCompute` côté menace : c'est un réglage de test.
+	 * Le figer permet de régler une jauge à la main (`/nest strength 90`) et de la voir RESTER
+	 * là le temps de tester le seuil d'attaque (#33) — sinon l'accumulation écrase la valeur
+	 * forcée entre deux essais.
+	 */
+	static bool bAccumulationEnabled;
+
+	/** Dernier gain calculé (force/s) et menace lue. Pour le HUD : montrer POURQUOI ça monte. */
+	UPROPERTY(BlueprintReadOnly, Category = "HostilePlanet|Nest|Accumulation")
+	float LastGainPerSecond = 0.f;
+
+	UPROPERTY(BlueprintReadOnly, Category = "HostilePlanet|Nest|Accumulation")
+	float LastThreatSample = 0.f;
+
 	UFUNCTION(BlueprintCallable, Category = "HostilePlanet|Nest")
 	float GetStrength() const { return Strength; }
 
@@ -140,6 +177,11 @@ private:
 	TObjectPtr<AHP_CreatureSpawner> mSpawner;
 
 	void SpawnNestSpawner();
+
+	/** Callback du timer d'accumulation. */
+	void AccumulateStrength();
+
+	FTimerHandle AccumulateTimerHandle;
 
 	static TArray<TWeakObjectPtr<AHP_BuildableNest>> ActiveNests;
 };

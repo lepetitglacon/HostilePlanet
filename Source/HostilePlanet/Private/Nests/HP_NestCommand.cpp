@@ -17,7 +17,7 @@
 AHP_NestCommand::AHP_NestCommand()
 {
 	CommandName = TEXT("nest");
-	Usage = FText::FromString(TEXT("/nest spawn [type] | list | force | clear | unlock | strength <n> [all] | faction <f> [all]"));
+	Usage = FText::FromString(TEXT("/nest spawn [type] | list | force | clear | unlock | auto on|off | strength <n> [all] | faction <f> [all]"));
 	MinNumberOfArguments = 1;
 	bOnlyUsableByPlayer = true;
 
@@ -39,6 +39,17 @@ EExecutionStatus AHP_NestCommand::ExecuteCommand_Implementation(UCommandSender* 
 	if (SubCommand == TEXT("force")) return HandleForce(Sender);
 	if (SubCommand == TEXT("clear")) return HandleClear(Sender);
 	if (SubCommand == TEXT("unlock")) return HandleUnlock(Sender);
+	if (SubCommand == TEXT("auto"))
+	{
+		// Figer l'accumulation permet de poser une jauge a la main et de la voir RESTER la, le
+		// temps de tester un seuil. Sinon l'accumulation ecrase la valeur forcee entre deux essais.
+		const bool bEnable = (Arguments.Num() < 2) ? !AHP_BuildableNest::bAccumulationEnabled
+		                                           : (Arguments[1].ToLower() == TEXT("on") || Arguments[1] == TEXT("1"));
+		AHP_BuildableNest::bAccumulationEnabled = bEnable;
+		Sender->SendChatMessage(bEnable ? TEXT("Accumulation des nids ON.") : TEXT("Accumulation des nids FIGEE."),
+			FLinearColor::Green);
+		return EExecutionStatus::COMPLETED;
+	}
 	if (SubCommand == TEXT("strength") || SubCommand == TEXT("faction"))
 	{
 		return HandleNestProperty(Sender, SubCommand, Arguments);

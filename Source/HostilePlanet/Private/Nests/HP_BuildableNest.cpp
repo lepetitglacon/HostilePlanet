@@ -2,6 +2,7 @@
 
 #include "Nests/HP_CreatureSpawner.h"
 #include "Debug/HP_DebugHud.h"
+#include "Threat/HP_ThreatSubsystem.h"
 #include "Creature/FGCreature.h"
 #include "Hologram/FGFactoryHologram.h"
 #include "Engine/World.h"
@@ -9,6 +10,7 @@
 #include "Kismet/GameplayStatics.h"
 
 TArray<TWeakObjectPtr<AHP_BuildableNest>> AHP_BuildableNest::ActiveNests;
+bool AHP_BuildableNest::bAccumulationEnabled = true;
 
 AHP_BuildableNest::AHP_BuildableNest()
 {
@@ -31,6 +33,34 @@ AHP_BuildableNest::AHP_BuildableNest()
 	// le pointeur ; le chargement réel se fait au BeginPlay via LoadSynchronous.
 	CreatureClass = TSoftClassPtr<AFGCreature>(
 		FSoftObjectPath(TEXT("/Game/FactoryGame/Character/Creature/Enemy/Hog/Char_Hog.Char_Hog_C")));
+}
+
+void AHP_BuildableNest::AccumulateStrength()
+{
+	if (!HasAuthority())
+	{
+		return;
+	}
+
+	// La menace RESSENTIE au nid : socle global + pression locale lissée (#19). C'est cette
+	// méthode-là qu'il faut appeler, et pas GetThreat() — sinon tous les nids de la carte se
+	// chargeraient à la même vitesse et la géographie ne voudrait plus rien dire.
+	LastThreatSample = 0.f;
+	if (const AHP_ThreatSubsystem* Threat = AHP_ThreatSubsystem::Get(this))
+	{
+		LastThreatSample = Threat->GetThreatAtLocation(GetActorLocation());
+	}
+
+	LastGainPerSecond = StrengthPerSecond + StrengthPerThreatPerSecond * LastThreatSample;
+
+	// Le gain est calculé même quand l'accumulation est coupée : le HUD continue d'afficher ce
+	// que le nid GAGNERAIT, ce qui permet de régler les coefficients jauge figée.
+	if (!bAccumulationEnabled)
+	{
+		return;
+	}
+
+	AddStrength(LastGainPerSecond * FMath::Max(AccumulateInterval, 0.05f));
 }
 
 float AHP_BuildableNest::SetStrength(float NewStrength)
@@ -118,6 +148,12 @@ void AHP_BuildableNest::EnsureDebugHudSection()
 				return;
 			}
 
+			if (!bAccumulationEnabled)
+			{
+				// Écrit en toutes lettres : une jauge figée sans explication passe pour un bug.
+				Out.Add(TEXT("accumulation FIGEE (/nest auto on)"));
+			}
+
 			// Position du joueur pour les distances : prise sur le monde du premier nid valide,
 			// le fournisseur n'ayant pas de contexte propre.
 			FVector PlayerLocation = FVector::ZeroVector;
@@ -169,8 +205,12 @@ void AHP_BuildableNest::EnsureDebugHudSection()
 				const int32 Filled = FMath::RoundToInt(Nest->GetStrengthFraction() * 10.f);
 				const FString Bar = FString::ChrN(Filled, TEXT('#')) + FString::ChrN(10 - Filled, TEXT('-'));
 
-				Out.Add(FString::Printf(TEXT("  %s %5.1f/%.0f  %-7s  %5.0fm%s"),
+				// Le gain ET la menace qui le produit : sans les deux, on voit la jauge monter
+				// sans savoir si c'est le socle de temps ou la pression du joueur qui l'alimente,
+				// donc sans savoir quel coefficient toucher.
+				Out.Add(FString::Printf(TEXT("  %s %5.1f/%.0f  %+.3f/s (menace %.1f)  %-7s  %5.0fm%s"),
 					*Bar, Nest->Strength, Nest->MaxStrength,
+					Nest->LastGainPerSecond, Nest->LastThreatSample,
 					*FactionToString(Nest->Faction), Distance,
 					(bHasPlayer && Nest->IsInTerritory(PlayerLocation)) ? TEXT("  <- chez lui") : TEXT("")));
 			}
@@ -193,6 +233,16 @@ void AHP_BuildableNest::BeginPlay()
 	{
 		return;
 	}
+
+	// Accumulation de la jauge (#32). Timer et pas Tick : une jauge n'a pas besoin de 60 Hz, et
+	// l'acteur n'a aucune autre raison de ticker.
+	{
+		const float Interval = FMath::Max(AccumulateInterval, 0.05f);
+		GetWorld()->GetTimerManager().SetTimer(
+			AccumulateTimerHandle, this, &AHP_BuildableNest::AccumulateStrength,
+			Interval, /*bLoop=*/true, /*FirstDelay=*/Interval);
+	}
+
 	// Déjà présent après un rechargement de save : on ne double pas le spawner.
 	if (mSpawner)
 	{
@@ -207,6 +257,11 @@ void AHP_BuildableNest::EndPlay(const EEndPlayReason::Type EndPlayReason)
 	{
 		return !Weak.IsValid() || Weak.Get() == this;
 	});
+
+	if (UWorld* World = GetWorld())
+	{
+		World->GetTimerManager().ClearTimer(AccumulateTimerHandle);
+	}
 
 	// Démantèlement (acteur détruit) -> pas de créatures orphelines. Sur un simple quit/level teardown
 	// le moteur nettoie tout seul, inutile de toucher au spawner.

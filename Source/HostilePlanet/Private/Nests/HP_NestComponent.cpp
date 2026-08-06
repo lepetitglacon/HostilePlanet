@@ -70,19 +70,18 @@ bool UHP_NestComponent::IsHostileCreatureClass(const TSubclassOf<AFGCreature>& C
 		return false;
 	}
 
-	// DEUX filtres, parce qu'un seul ne suffit pas.
+	// DEUX criteres, en OU — et c'est important : le jeu marque l'hostilite de DEUX facons
+	// independantes, et exiger les deux ne promeut rien du tout (bug vecu).
 	//
-	// `AFGEnemy` est la branche « ennemi » de la hiérarchie du jeu : hogs, spitters, stingers.
-	// Les girafes de l'espace, les lapins et les oiseaux non volants sont des AFGCreature nues —
-	// scanner la carte a montré qu'elles ont, elles aussi, leurs spawners. Sans ce filtre, une
-	// girafe partirait en raid sur l'usine du joueur.
-	if (!CreatureClass->IsChildOf(AFGEnemy::StaticClass()))
+	// docs/Mob_Hierarchy_Guide.md, §2 : « les creatures concretes du jeu (Hog, Spitter,
+	// Stinger...) sont des Blueprints qui heritent de AFGCreature OU AFGEnemy ». Deriver
+	// d'AFGEnemy est un marqueur d'hostilite, mais un Blueprint peut tres bien deriver
+	// directement d'AFGCreature en posant mIsPassiveCreature = false.
+	if (CreatureClass->IsChildOf(AFGEnemy::StaticClass()))
 	{
-		return false;
+		return true;
 	}
 
-	// Et `IsPassiveCreature` attrape ce qui serait un AFGEnemy pacifique — la ceinture après les
-	// bretelles, mais l'inverse (un raid de lapins) serait très visible et très bête.
 	const AFGCreature* DefaultCreature = CreatureClass->GetDefaultObject<AFGCreature>();
 	return DefaultCreature && !DefaultCreature->IsPassiveCreature();
 }

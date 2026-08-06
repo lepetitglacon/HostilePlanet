@@ -294,6 +294,12 @@ EExecutionStatus AHP_NestCommand::HandleScan(UCommandSender* Sender, const TArra
 	// naturellement, ce qui est l'information qui manque a #31 pour attribuer les biomes.
 	TMap<FString, int32> BySpecies;
 
+	// Verdict du filtre d'hostilite, par espece. Afficher POURQUOI un spawner sera promu ou non
+	// evite de deduire le comportement du filtre en regardant la carte — c'est comme ca qu'un
+	// « et » a la place d'un « ou » est passe inapercu.
+	TMap<FString, bool> HostileBySpecies;
+	int32 Promotable = 0;
+
 	for (TActorIterator<AFGCreatureSpawner> It(World); It; ++It)
 	{
 		AFGCreatureSpawner* Spawner = *It;
@@ -327,6 +333,13 @@ EExecutionStatus AHP_NestCommand::HandleScan(UCommandSender* Sender, const TArra
 			Species.RemoveFromStart(TEXT("Char_"));
 			Species.RemoveFromEnd(TEXT("_C"));
 		}
+		const bool bHostile = UHP_NestComponent::IsHostileCreatureClass(Spawner->GetCreatureToSpawn());
+		HostileBySpecies.FindOrAdd(Species) = bHostile;
+		if (bHostile)
+		{
+			++Promotable;
+		}
+
 		BySpecies.FindOrAdd(Species) += 1;
 	}
 
@@ -339,8 +352,8 @@ EExecutionStatus AHP_NestCommand::HandleScan(UCommandSender* Sender, const TArra
 	}
 
 	Sender->SendChatMessage(
-		FString::Printf(TEXT("Spawners vanilla charges : %d  (%d creatures au total, %d nids HP)"),
-			Total, TotalCreatures, Ours),
+		FString::Printf(TEXT("Spawners vanilla charges : %d  dont %d promouvables  (%d creatures, %d spawners HP)"),
+			Total, Promotable, TotalCreatures, Ours),
 		FLinearColor::Green);
 
 	Sender->SendChatMessage(
@@ -358,9 +371,11 @@ EExecutionStatus AHP_NestCommand::HandleScan(UCommandSender* Sender, const TArra
 		{
 			break;
 		}
+		const bool bHostile = HostileBySpecies.FindRef(Pair.Key);
 		Sender->SendChatMessage(
-			FString::Printf(TEXT("  %-22s %d"), *Pair.Key, Pair.Value),
-			FLinearColor::Yellow);
+			FString::Printf(TEXT("  %-22s %3d  %s"), *Pair.Key, Pair.Value,
+				bHostile ? TEXT("HOSTILE -> nid") : TEXT("passif  -> ignore")),
+			bHostile ? FLinearColor::Yellow : FLinearColor::Gray);
 	}
 
 	// ⚠️ Avertissement volontaire : ce chiffre est un MINORANT. Le world partition ne charge que

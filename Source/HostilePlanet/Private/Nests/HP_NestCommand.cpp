@@ -2,6 +2,7 @@
 
 #include "Nests/HP_CreatureSpawner.h"
 #include "Nests/HP_BuildableNest.h"
+#include "Nests/HP_NestDirector.h"
 #include "Nests/HP_NestSchematic.h"
 #include "FGSchematicManager.h"
 #include "FGCharacterPlayer.h"
@@ -17,7 +18,7 @@
 AHP_NestCommand::AHP_NestCommand()
 {
 	CommandName = TEXT("nest");
-	Usage = FText::FromString(TEXT("/nest spawn [type] | list | force | clear | unlock | attack | auto on|off | strength <n> [all] | faction <f> [all]"));
+	Usage = FText::FromString(TEXT("/nest spawn [type] | list | force | clear | unlock | attack | director on|off | auto on|off | strength <n> [all] | faction <f> [all]"));
 	MinNumberOfArguments = 1;
 	bOnlyUsableByPlayer = true;
 
@@ -40,6 +41,24 @@ EExecutionStatus AHP_NestCommand::ExecuteCommand_Implementation(UCommandSender* 
 	if (SubCommand == TEXT("clear")) return HandleClear(Sender);
 	if (SubCommand == TEXT("unlock")) return HandleUnlock(Sender);
 	if (SubCommand == TEXT("attack")) return HandleAttack(Sender);
+	if (SubCommand == TEXT("director"))
+	{
+		AHP_NestDirector* Director = AHP_NestDirector::Get(this);
+		if (!Director)
+		{
+			Sender->SendChatMessage(TEXT("Director introuvable."), FLinearColor::Red);
+			return EExecutionStatus::UNCOMPLETED;
+		}
+		const bool bEnable = (Arguments.Num() < 2) ? !Director->bEnabled
+		                                           : (Arguments[1].ToLower() == TEXT("on") || Arguments[1] == TEXT("1"));
+		Director->bEnabled = bEnable;
+		Sender->SendChatMessage(bEnable
+			? FString::Printf(TEXT("Arbitrage ON (max %d simultane(s), %.0fs entre deux)."),
+				Director->MaxConcurrentAssaults, Director->MinDelayBetweenAssaults)
+			: FString(TEXT("Arbitrage COUPE : les nids n'attaquent plus qu'a la main (/nest attack).")),
+			FLinearColor::Green);
+		return EExecutionStatus::COMPLETED;
+	}
 	if (SubCommand == TEXT("auto"))
 	{
 		// Figer l'accumulation permet de poser une jauge a la main et de la voir RESTER la, le
@@ -193,6 +212,17 @@ EExecutionStatus AHP_NestCommand::HandleAttack(UCommandSender* Sender)
 	}
 
 	const int32 Sent = Nest->TryLaunchAssault(/*bForce=*/true);
+
+	// Le cheat court-circuite l'arbitrage, mais l'assaut doit quand meme etre COMPTE : sinon on
+	// declenche a la main puis le director en lance un deuxieme dans la foulee, croyant la carte
+	// calme.
+	if (Sent > 0)
+	{
+		if (AHP_NestDirector* Director = AHP_NestDirector::Get(this))
+		{
+			Director->NotifyAssaultLaunched(Nest, Sent);
+		}
+	}
 	if (Sent <= 0)
 	{
 		// Deux causes possibles, et les distinguer evite de chercher un bug la ou il n'y en a pas.

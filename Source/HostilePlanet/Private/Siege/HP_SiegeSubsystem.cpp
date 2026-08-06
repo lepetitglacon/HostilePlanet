@@ -50,7 +50,9 @@ void AHP_SiegeSubsystem::EndPlay(const EEndPlayReason::Type EndPlayReason)
 	if (UWorld* World = GetWorld())
 	{
 		World->GetTimerManager().ClearTimer(WaveTimerHandle);
+		World->GetTimerManager().ClearTimer(PendingSpawnTimerHandle);
 	}
+	PendingSpawns.Reset();
 	Super::EndPlay(EndPlayReason);
 }
 
@@ -201,7 +203,10 @@ int32 AHP_SiegeSubsystem::LaunchAssault(const FVector& Origin, const FVector& Ta
 	}
 
 	Spawned.RemoveAll([](const TWeakObjectPtr<AFGCreature>& C) { return !C.IsValid(); });
-	const int32 Budget = MaxAlive - Spawned.Num();
+
+	// Les apparitions EN ATTENTE comptent dans le plafond : sans ça, deux assauts lancés coup sur
+	// coup verraient chacun le monde « vide » et on dépasserait MaxAlive d'un facteur deux.
+	const int32 Budget = MaxAlive - Spawned.Num() - PendingSpawns.Num();
 	if (Budget <= 0)
 	{
 		return 0;
@@ -216,31 +221,81 @@ int32 AHP_SiegeSubsystem::LaunchAssault(const FVector& Origin, const FVector& Ta
 	AActor* Building = FindNearestBuilding(TargetLocation);
 	const FVector MarchTarget = Building ? Building->GetActorLocation() : TargetLocation;
 
-	FActorSpawnParameters SpawnParams;
-	SpawnParams.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AdjustIfPossibleButAlwaysSpawn;
-
-	int32 SpawnedCount = 0;
+	// On ne spawne PAS ici : on met en file, et une créature apparaît toutes les SpawnStagger
+	// secondes (#36). Six acteurs + six controllers + six requêtes de navigation dans le même
+	// tick se voient au profileur ; étalés sur quelques frames, non.
 	for (int32 i = 0; i < ToSpawn; ++i)
 	{
 		const float Angle = (2.f * PI * i) / FMath::Max(1, ToSpawn);
 		const FVector Offset(FMath::Cos(Angle) * SpawnRadius, FMath::Sin(Angle) * SpawnRadius, 200.f);
 
-		AFGCreature* Creature = World->SpawnActor<AFGCreature>(CreatureClass, Origin + Offset, FRotator::ZeroRotator, SpawnParams);
-		if (!Creature)
-		{
-			continue;
-		}
-
-		UHP_SiegeComponent* Siege = NewObject<UHP_SiegeComponent>(Creature);
-		Siege->SetMarchTarget(MarchTarget);
-		Siege->bUseCirclingBehavior = bCirclingEnabled;
-		Siege->RegisterComponent();
-
-		Spawned.Add(Creature);
-		++SpawnedCount;
+		FHP_PendingSpawn Pending;
+		Pending.Location = Origin + Offset;
+		Pending.MarchTarget = MarchTarget;
+		Pending.bCircling = bCirclingEnabled;
+		PendingSpawns.Add(Pending);
 	}
 
-	return SpawnedCount;
+	// Première créature tout de suite : un assaut doit se voir partir, pas s'allumer une frame
+	// plus tard.
+	ProcessPendingSpawn();
+
+	if (PendingSpawns.Num() > 0 && !World->GetTimerManager().IsTimerActive(PendingSpawnTimerHandle))
+	{
+		World->GetTimerManager().SetTimer(
+			PendingSpawnTimerHandle, this, &AHP_SiegeSubsystem::ProcessPendingSpawn,
+			FMath::Max(SpawnStagger, 0.01f), /*bLoop=*/true);
+	}
+
+	// On renvoie l'effectif ENGAGÉ (spawné + en file). L'appelant — un nid — paie pour l'assaut
+	// qu'il a décidé, pas pour l'état d'avancement d'une file d'attente.
+	return ToSpawn;
+}
+
+void AHP_SiegeSubsystem::ProcessPendingSpawn()
+{
+	if (PendingSpawns.Num() == 0)
+	{
+		if (UWorld* World = GetWorld())
+		{
+			World->GetTimerManager().ClearTimer(PendingSpawnTimerHandle);
+		}
+		return;
+	}
+
+	const FHP_PendingSpawn Pending = PendingSpawns[0];
+	PendingSpawns.RemoveAt(0, 1, EAllowShrinking::No);
+
+	if (AFGCreature* Creature = SpawnAssaultCreature(Pending))
+	{
+		Spawned.Add(Creature);
+	}
+}
+
+AFGCreature* AHP_SiegeSubsystem::SpawnAssaultCreature(const FHP_PendingSpawn& Pending)
+{
+	UWorld* World = GetWorld();
+	if (!World || !CreatureClass)
+	{
+		return nullptr;
+	}
+
+	FActorSpawnParameters SpawnParams;
+	SpawnParams.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AdjustIfPossibleButAlwaysSpawn;
+
+	AFGCreature* Creature = World->SpawnActor<AFGCreature>(
+		CreatureClass, Pending.Location, FRotator::ZeroRotator, SpawnParams);
+	if (!Creature)
+	{
+		return nullptr;
+	}
+
+	UHP_SiegeComponent* Siege = NewObject<UHP_SiegeComponent>(Creature);
+	Siege->SetMarchTarget(Pending.MarchTarget);
+	Siege->bUseCirclingBehavior = Pending.bCircling;
+	Siege->RegisterComponent();
+
+	return Creature;
 }
 
 AActor* AHP_SiegeSubsystem::FindNearestBuilding(const FVector& Origin) const

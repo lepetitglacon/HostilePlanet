@@ -79,10 +79,9 @@ void AHP_BuildableNest::AccumulateStrength()
 
 	AddStrength(LastGainPerSecond * FMath::Max(AccumulateInterval, 0.05f));
 
-	// La decision se prend ici, au meme rythme que l'accumulation : c'est le seul moment ou la
-	// force a pu changer, donc le seul ou le seuil a pu etre franchi. Un timer separe ne ferait
-	// que verifier plus souvent une condition qui n'a pas bouge.
-	TryLaunchAssault(/*bForce=*/false);
+	// Le nid ne decide PLUS d'attaquer lui-meme : il accumule et murit, l'arbitrage appartient a
+	// AHP_NestDirector (#34). Un nid qui declenchait seul etait parfait tout seul et injouable a
+	// cinq — ils franchissent leur seuil dans la meme minute, et personne ne regarde l'ensemble.
 }
 
 bool AHP_BuildableNest::ChooseTargetCell(FIntPoint& OutCell, FVector& OutLocation) const

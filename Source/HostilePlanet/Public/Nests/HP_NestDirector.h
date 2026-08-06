@@ -1,0 +1,100 @@
+#pragma once
+
+#include "CoreMinimal.h"
+#include "Subsystem/ModSubsystem.h"
+#include "HP_NestDirector.generated.h"
+
+class AHP_BuildableNest;
+
+/** Trace d'un assaut lancé, pour plafonner les attaques concurrentes. */
+USTRUCT()
+struct FHP_ActiveAssault
+{
+	GENERATED_BODY()
+
+	UPROPERTY()
+	TWeakObjectPtr<AHP_BuildableNest> Nest;
+
+	/** Temps monde du lancement. L'assaut est considéré terminé après AssaultWindow. */
+	UPROPERTY()
+	float StartTime = 0.f;
+
+	UPROPERTY()
+	int32 CreaturesSent = 0;
+};
+
+/**
+ * Arbitre global des attaques de nids.
+ *
+ * LE PROBLÈME — chaque nid décidait seul (#33). Avec un seul nid c'est parfait ; avec cinq nids
+ * chargés, ils franchissent leur seuil dans la même minute et le joueur se prend cinq assauts
+ * simultanés. Pas parce que le jeu a décidé d'être dur : parce que personne ne regarde l'ensemble.
+ *
+ * CE QUI CHANGE — la décision REMONTE du nid vers le director. Les nids accumulent et
+ * mûrissent ; c'est le director qui, à son rythme, regarde qui est prêt et laisse partir au plus
+ * un assaut à la fois. Un nid ne perd rien à attendre : sa force reste, il partira au tour
+ * suivant. Le rythme du jeu devient donc réglable en un seul endroit, au lieu d'émerger de la
+ * somme de N nids qui s'ignorent.
+ *
+ * PRIORITÉ AU PLUS CHARGÉ, et pas au premier prêt : c'est ce qui fait que l'attaque qui part est
+ * celle qui a le plus de sens — le nid que le joueur a le plus nourri. Un ordre d'arrivée
+ * dépendrait de l'ordre des acteurs dans le monde, c'est-à-dire de rien.
+ *
+ * C'est aussi le point d'entrée naturel du pilotage par PHASE (v0.3) : « phase 2 = un assaut
+ * léger toutes les dix minutes » se règlera ici, pas dans chaque nid.
+ */
+UCLASS()
+class HOSTILEPLANET_API AHP_NestDirector : public AModSubsystem
+{
+	GENERATED_BODY()
+
+public:
+	static AHP_NestDirector* Get(const UObject* WorldContext);
+
+	/** Nombre maximum d'assauts considérés « en cours » simultanément. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HostilePlanet|Nests|Director")
+	int32 MaxConcurrentAssaults = 1;
+
+	/** Délai minimum (s) entre deux lancements, même si le plafond n'est pas atteint. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HostilePlanet|Nests|Director")
+	float MinDelayBetweenAssaults = 90.f;
+
+	/** Durée (s) au bout de laquelle un assaut cesse d'être compté comme en cours. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HostilePlanet|Nests|Director")
+	float AssaultWindow = 180.f;
+
+	/** Période d'arbitrage (s). Inutile d'y regarder plus souvent : les jauges bougent lentement. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HostilePlanet|Nests|Director")
+	float ArbitrateInterval = 5.f;
+
+	/** Arbitrage actif ? Coupé, les nids ne partent plus qu'à la main (`/nest attack`). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HostilePlanet|Nests|Director")
+	bool bEnabled = true;
+
+	/** Secondes restantes avant qu'un nouvel assaut soit autorisé (0 = tout de suite). */
+	float GetCooldownRemaining() const;
+
+	/** Assauts encore comptés comme en cours. */
+	int32 GetActiveAssaultCount() const;
+
+	/** Un assaut vient de partir hors arbitrage (cheat) : on l'enregistre quand même. */
+	void NotifyAssaultLaunched(AHP_BuildableNest* Nest, int32 CreaturesSent);
+
+protected:
+	virtual void BeginPlay() override;
+	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
+
+private:
+	/** Callback du timer : choisit au plus un nid et le laisse attaquer. */
+	void Arbitrate();
+
+	/** Purge les assauts sortis de la fenêtre. */
+	void PruneAssaults();
+
+	UPROPERTY()
+	TArray<FHP_ActiveAssault> ActiveAssaults;
+
+	float LastAssaultTime = -10000.f;
+
+	FTimerHandle ArbitrateTimerHandle;
+};

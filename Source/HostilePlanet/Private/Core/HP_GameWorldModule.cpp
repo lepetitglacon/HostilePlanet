@@ -12,6 +12,7 @@
 #include "Chat/HP_HistoryCommand.h"
 #include "Nests/HP_NestCommand.h"
 #include "Nests/HP_NestSchematic.h"
+#include "Nests/HP_NestDirector.h"
 #include "Debug/HP_HudCommand.h"
 #include "Core/HP_DevUnlockSubsystem.h"
 
@@ -49,4 +50,6 @@ UHP_GameWorldModule::UHP_GameWorldModule()
 	// enregistré n'est PAS débloqué tout seul — sans lui, le contenu du mod reste introuvable
 	// dans le menu de construction. À couper quand la vraie progression arrivera (#58).
 	ModSubsystems.Add(AHP_DevUnlockSubsystem::StaticClass());
+	// Arbitre des attaques de nids : sans lui, cinq nids charges attaquent la meme minute.
+	ModSubsystems.Add(AHP_NestDirector::StaticClass());
 }

@@ -82,6 +82,9 @@ public:
 	 */
 	int32 LaunchAssault(const FVector& Origin, const FVector& TargetLocation, int32 Count);
 
+	/** Créatures encore en attente d'apparition (spawn étalé). Pour le HUD et les cheats. */
+	int32 GetPendingSpawnCount() const { return PendingSpawns.Num(); }
+
 	/** Arrête les vagues. Les créatures déjà en jeu gardent leur logique de siège. */
 	void StopSiege();
 
@@ -121,6 +124,10 @@ public:
 	/** Garde-fou : au-delà de ce nombre de créatures de siège vivantes, on arrête de spawner. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HostilePlanet|Siege")
 	int32 MaxAlive = 60;
+
+	/** Délai (s) entre deux apparitions d'un même groupe (spawn étalé, #36). ~2 frames à 60 fps. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HostilePlanet|Siege")
+	float SpawnStagger = 0.033f;
 
 	/** Classe spawnée (le hog du jeu, résolu en code dans le constructeur). */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "HostilePlanet|Siege")
@@ -162,4 +169,27 @@ private:
 	TArray<FHPSiegeCreatureSaveData> SavedCreatures;
 
 	FTimerHandle WaveTimerHandle;
+
+	// --- Spawn étalé (#36) ---------------------------------------------------
+	// Faire apparaître six créatures dans le même tick se voit comme un pic de frame : six
+	// acteurs, six controllers, six composants, six requêtes de navigation d'un coup. On les
+	// étale sur quelques frames — le joueur ne voit pas la différence à l'écran, le profileur si.
+
+	/** Une apparition en attente : tout ce qu'il faut pour la réaliser plus tard. */
+	struct FHP_PendingSpawn
+	{
+		FVector Location = FVector::ZeroVector;
+		FVector MarchTarget = FVector::ZeroVector;
+		bool bCircling = true;
+	};
+
+	TArray<FHP_PendingSpawn> PendingSpawns;
+
+	/** Fait apparaître UNE créature en attente. Rappelé tant qu'il en reste. */
+	void ProcessPendingSpawn();
+
+	/** Réalise une apparition (spawn + composant de siège). */
+	AFGCreature* SpawnAssaultCreature(const FHP_PendingSpawn& Pending);
+
+	FTimerHandle PendingSpawnTimerHandle;
 };

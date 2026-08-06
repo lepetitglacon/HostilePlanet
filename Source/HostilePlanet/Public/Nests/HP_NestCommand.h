@@ -18,6 +18,17 @@ class UCommandSender;
  *                        et s'ils sont bien enregistrés au FGCreatureSubsystem
  *   /nest force          force les spawners à portée à spawner (debug, évite d'attendre)
  *   /nest clear          détruit tous les nids HP et leurs créatures
+ *
+ * Et sur le BUILDABLE nid (AHP_BuildableNest), posé depuis le menu de construction — le nid le
+ * plus proche par défaut, `all` pour tous :
+ *
+ *   /nest attack               force un assaut du nid le plus proche, seuil ignore
+ *   /nest scan [rayon_m]       compte les spawners vanilla charges, par espece (mesure pour #31)
+ *   /nest debug show [on|off]  calque 3D : boite + mat + cercle de territoire sur chaque nid,
+ *                              et les spawners vanilla en bleu (ancres candidates de #31)
+ *   /nest auto on|off          fige ou relance l'accumulation des jauges
+ *   /nest strength <n> [all]   fixe la jauge de force (teste #32 sans attendre l'accumulation)
+ *   /nest faction <f> [all]    neutre | foret | desert | grottes | marais
  */
 UCLASS()
 class HOSTILEPLANET_API AHP_NestCommand : public AChatCommandInstance
@@ -53,4 +64,25 @@ private:
 	EExecutionStatus HandleList(UCommandSender* Sender);
 	EExecutionStatus HandleForce(UCommandSender* Sender);
 	EExecutionStatus HandleClear(UCommandSender* Sender);
+
+	/** Filet de secours : AHP_DevUnlockSubsystem debloque normalement deja tout au chargement. */
+	EExecutionStatus HandleUnlock(UCommandSender* Sender);
+
+	/** `/nest attack` : force la decision d'assaut du nid le plus proche, seuil ignore. */
+	EExecutionStatus HandleAttack(UCommandSender* Sender);
+
+	/** `/nest kill` : détruit le nid le plus proche et laisse un soulagement régional (#37). */
+	EExecutionStatus HandleKill(UCommandSender* Sender);
+
+	/** `/nest biome` : quel biome le mod lit ici, et quelle faction il en tire (#31). */
+	EExecutionStatus HandleBiome(UCommandSender* Sender);
+
+	/** `/nest grudge [n] [faction]` : lit ou pose la rancune d'une faction (#37). */
+	EExecutionStatus HandleGrudge(UCommandSender* Sender, const TArray<FString>& Arguments);
+
+	/** `/nest scan [rayon_m]` : compte les spawners deja poses par le jeu, par espece. */
+	EExecutionStatus HandleScan(UCommandSender* Sender, const TArray<FString>& Arguments);
+
+	/** `/nest strength <n> [all]` et `/nest faction <f> [all]` — nid le plus proche par défaut. */
+	EExecutionStatus HandleNestProperty(UCommandSender* Sender, const FString& Property, const TArray<FString>& Arguments);
 };

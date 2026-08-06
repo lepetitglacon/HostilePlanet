@@ -13,6 +13,10 @@ void FHostilePlanetModule::StartupModule()
 	// Les hooks natifs se posent sur le PROCESSUS, pas sur un monde : leur place est ici et pas
 	// dans le BeginPlay d'un acteur, où ils s'empileraient à chaque chargement de partie.
 	HP_RegisterThreatGridHooks();
+
+	// La section « nests » du HUD est desormais declaree par AHP_NestDirector, qui existe des le
+	// chargement du monde et affiche « nids 0 » quand il n'y en a aucun. On garde donc la
+	// propriete qui comptait : « rien construit » et « systeme absent » restent distinguables.
 }
 
 void FHostilePlanetModule::ShutdownModule()

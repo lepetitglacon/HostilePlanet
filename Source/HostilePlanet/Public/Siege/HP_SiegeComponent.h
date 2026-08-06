@@ -74,9 +74,16 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HostilePlanet")
 	float ReachedRadius = 600.f;
 
-	/** Distance (cm) au CENTRE du bâtiment sous laquelle le coup porte (impact). */
+	/**
+	 * Distance (cm) à la SURFACE du bâtiment sous laquelle le coup porte.
+	 *
+	 * À la surface et non au centre — c'était le bug : sur une fondation ou une grosse machine, le
+	 * hog bute contre la paroi sans jamais approcher le centre à 7 m, donc le coup ne partait
+	 * jamais et la créature s'acharnait pour rien. La valeur est basse (2,5 m) justement parce
+	 * qu'elle se compte maintenant depuis le bord et non depuis le milieu.
+	 */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HostilePlanet")
-	float AttackRange = 700.f;
+	float AttackRange = 250.f;
 
 	/** Dégâts par coup. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HostilePlanet")
@@ -130,6 +137,37 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HostilePlanet|Combat")
 	float SiegeRotationRate = 360.f;
 
+	// --- Réévaluation de la cible ------------------------------------------
+	// Une cible prise une fois pour toutes tenait tant que le siège etait un aller simple vers une
+	// base figée. Dès que le joueur POSE quelque chose pendant l'assaut, ou que la cible se révèle
+	// impossible à toucher, une créature qui ne se repose jamais la question reste bloquée.
+
+	/** Période (s) de remise en question de la cible. 0 = jamais (ancien comportement). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HostilePlanet|Ciblage")
+	float RetargetInterval = 4.f;
+
+	/**
+	 * On ne change de cible que pour NETTEMENT mieux : la nouvelle doit être à moins de cette
+	 * fraction de la distance de l'actuelle. Sans cette marge, deux bâtiments à distance voisine
+	 * se voleraient la créature à chaque réévaluation et elle ferait des allers-retours.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HostilePlanet|Ciblage")
+	float RetargetImprovement = 0.6f;
+
+	/**
+	 * Délai (s) sans avoir réussi à toucher la cible au bout duquel on l'abandonne.
+	 *
+	 * Le garde-fou de dernier recours : quelle que soit la raison (cible inatteignable, coincée
+	 * derrière un mur, pathfinding qui n'arrive pas), une créature qui n'obtient aucun résultat
+	 * doit aller voir ailleurs plutôt que de mimer un assaut pour l'éternité.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HostilePlanet|Ciblage")
+	float GiveUpTimeout = 15.f;
+
+	/** Durée (s) pendant laquelle une cible abandonnée est ignorée. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HostilePlanet|Ciblage")
+	float GiveUpCooldown = 60.f;
+
 	/** Résumé lisible de l'état de combat (cheat /siege debug). */
 	FString GetDebugStatus();
 
@@ -149,7 +187,33 @@ private:
 	void StopSiegeLoop();
 
 	/** Bâtiment le plus proche dans MaxRange (0 = illimité), ou nullptr si aucun. */
+	/**
+	 * Rend la main a l'IA vanilla : relance le Behavior Tree et retire ce composant.
+	 *
+	 * Appele quand il ne reste plus rien a attaquer. C'est ce qui donne la priorite
+	 * « batiments d'abord, joueur ensuite » sans faire cohabiter deux controleurs.
+	 */
+	void ReleaseToVanillaAI(class AFGCreatureController* Controller);
+
 	AActor* FindNearestBuildingWithin(float MaxRange) const;
+
+	/**
+	 * Distance à la SURFACE du bâtiment (boîte englobante de ses composants qui collisionnent).
+	 *
+	 * Toute la logique de siège se mesurait au centre de l'acteur, ce qui n'a de sens que pour une
+	 * cible ponctuelle. Un bâtiment n'est pas un point : sur une fondation de 8 m, le centre est à
+	 * 4 m de la paroi la plus proche, et sur une grosse machine bien davantage. Faute de quoi une
+	 * créature collée au mur se croit encore « loin ».
+	 *
+	 * Repli sur le centre si l'acteur n'a pas de volume mesurable.
+	 */
+	static float GetDistanceToTarget(const AActor* Target, const FVector& From);
+
+	/** Cette cible est-elle sur la liste noire temporaire ? */
+	bool IsIgnored(const AActor* Building) const;
+
+	/** Abandonne la cible courante et l'ignore un moment. */
+	void GiveUpOnTarget(float Now);
 
 	/** Un bâtiment est-il une cible valable ? (vivant, pas en cours de destruction, HP > 0). */
 	static bool IsValidTarget(AActor* Building);
@@ -184,6 +248,23 @@ private:
 
 	/** Bâtiment actuellement pris pour cible (weak : peut être détruit à tout moment). */
 	TWeakObjectPtr<AActor> CurrentTarget;
+
+	/** Instant (temps de jeu) où la cible courante a été prise, pour mesurer l'enlisement. */
+	float TargetAcquiredTime = 0.f;
+
+	/** Dernier coup RÉUSSI sur la cible courante — c'est lui qui prouve qu'on progresse. */
+	float LastHitOnTargetTime = 0.f;
+
+	float LastRetargetTime = 0.f;
+
+	/** Une cible abandonnée et jusqu'à quand on l'ignore. */
+	struct FIgnoredTarget
+	{
+		TWeakObjectPtr<AActor> Building;
+		float Until = 0.f;
+	};
+
+	TArray<FIgnoredTarget> IgnoredTargets;
 
 	/** Le Behavior Tree a-t-il déjà été coupé ? (une seule fois). */
 	bool bBrainStopped = false;

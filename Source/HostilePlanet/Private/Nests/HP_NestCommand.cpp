@@ -1,10 +1,17 @@
 #include "Nests/HP_NestCommand.h"
 
 #include "Nests/HP_CreatureSpawner.h"
+#include "Nests/HP_BuildableNest.h"
+#include "Nests/HP_NestComponent.h"
+#include "Nests/HP_NestDirector.h"
+#include "Nests/HP_NestSchematic.h"
+#include "FGSchematicManager.h"
+#include "FGCharacterPlayer.h"
 #include "Command/CommandSender.h"
 #include "FGPlayerController.h"
 #include "FGCreatureSubsystem.h"
 #include "Creature/FGCreature.h"
+#include "Creature/FGCreatureSpawner.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
 #include "Kismet/GameplayStatics.h"
@@ -13,7 +20,7 @@
 AHP_NestCommand::AHP_NestCommand()
 {
 	CommandName = TEXT("nest");
-	Usage = FText::FromString(TEXT("/nest spawn [type] | list | force | clear - pose et pilote des nids de creatures"));
+	Usage = FText::FromString(TEXT("/nest spawn [type] | list | force | clear | unlock | attack | kill | biome | grudge [n] | scan | debug show | director on|off | auto on|off | strength <n> [all] | faction <f> [all]"));
 	MinNumberOfArguments = 1;
 	bOnlyUsableByPlayer = true;
 
@@ -34,6 +41,67 @@ EExecutionStatus AHP_NestCommand::ExecuteCommand_Implementation(UCommandSender* 
 	if (SubCommand == TEXT("list"))  return HandleList(Sender);
 	if (SubCommand == TEXT("force")) return HandleForce(Sender);
 	if (SubCommand == TEXT("clear")) return HandleClear(Sender);
+	if (SubCommand == TEXT("unlock")) return HandleUnlock(Sender);
+	if (SubCommand == TEXT("attack")) return HandleAttack(Sender);
+	if (SubCommand == TEXT("kill"))  return HandleKill(Sender);
+	if (SubCommand == TEXT("biome")) return HandleBiome(Sender);
+	if (SubCommand == TEXT("grudge")) return HandleGrudge(Sender, Arguments);
+	if (SubCommand == TEXT("scan")) return HandleScan(Sender, Arguments);
+	if (SubCommand == TEXT("debug"))
+	{
+		AHP_NestDirector* Director = AHP_NestDirector::Get(this);
+		if (!Director)
+		{
+			Sender->SendChatMessage(TEXT("Director introuvable."), FLinearColor::Red);
+			return EExecutionStatus::UNCOMPLETED;
+		}
+
+		// "/nest debug show [on|off]" ; sans argument, bascule.
+		const bool bEnable = (Arguments.Num() < 3)
+			? !Director->IsNestDebugDrawEnabled()
+			: (Arguments[2].ToLower() == TEXT("on") || Arguments[2] == TEXT("1"));
+
+		Director->SetNestDebugDraw(bEnable);
+		Sender->SendChatMessage(bEnable
+			? FString::Printf(TEXT("Calque nids ON (%.0f m) : boite+mat, couleur = jauge, cercle = territoire. Bleu = spawner vanilla."),
+				Director->DebugDrawRange / 100.f)
+			: FString(TEXT("Calque nids OFF.")),
+			FLinearColor::Green);
+		return EExecutionStatus::COMPLETED;
+	}
+	if (SubCommand == TEXT("director"))
+	{
+		AHP_NestDirector* Director = AHP_NestDirector::Get(this);
+		if (!Director)
+		{
+			Sender->SendChatMessage(TEXT("Director introuvable."), FLinearColor::Red);
+			return EExecutionStatus::UNCOMPLETED;
+		}
+		const bool bEnable = (Arguments.Num() < 2) ? !Director->bEnabled
+		                                           : (Arguments[1].ToLower() == TEXT("on") || Arguments[1] == TEXT("1"));
+		Director->bEnabled = bEnable;
+		Sender->SendChatMessage(bEnable
+			? FString::Printf(TEXT("Arbitrage ON (max %d simultane(s), %.0fs entre deux)."),
+				Director->MaxConcurrentAssaults, Director->MinDelayBetweenAssaults)
+			: FString(TEXT("Arbitrage COUPE : les nids n'attaquent plus qu'a la main (/nest attack).")),
+			FLinearColor::Green);
+		return EExecutionStatus::COMPLETED;
+	}
+	if (SubCommand == TEXT("auto"))
+	{
+		// Figer l'accumulation permet de poser une jauge a la main et de la voir RESTER la, le
+		// temps de tester un seuil. Sinon l'accumulation ecrase la valeur forcee entre deux essais.
+		const bool bEnable = (Arguments.Num() < 2) ? !UHP_NestComponent::bAccumulationEnabled
+		                                           : (Arguments[1].ToLower() == TEXT("on") || Arguments[1] == TEXT("1"));
+		UHP_NestComponent::bAccumulationEnabled = bEnable;
+		Sender->SendChatMessage(bEnable ? TEXT("Accumulation des nids ON.") : TEXT("Accumulation des nids FIGEE."),
+			FLinearColor::Green);
+		return EExecutionStatus::COMPLETED;
+	}
+	if (SubCommand == TEXT("strength") || SubCommand == TEXT("faction"))
+	{
+		return HandleNestProperty(Sender, SubCommand, Arguments);
+	}
 
 	Sender->SendChatMessage(FString::Printf(TEXT("Sous-commande inconnue '%s'. Usage : %s"),
 		*SubCommand, *Usage.ToString()), FLinearColor::Red);
@@ -114,6 +182,442 @@ EExecutionStatus AHP_NestCommand::HandleSpawn(UCommandSender* Sender, const TArr
 		TEXT("Nid '%s' pose a %.0f m (%d-%d creatures, rayon %.0f m). Subsystem : %s."),
 		*RequestedType, NestDistance / 100.f, MinCreatures, MaxCreatures, NestSpawnRadius / 100.f,
 		bAutoRegistered ? TEXT("auto-enregistre") : TEXT("enregistrement force")),
+		FLinearColor::Green);
+	return EExecutionStatus::COMPLETED;
+}
+
+EExecutionStatus AHP_NestCommand::HandleUnlock(UCommandSender* Sender)
+{
+	// Filet de secours : normalement AHP_DevUnlockSubsystem a déjà tout débloqué au chargement.
+	// Reste utile si l'auto-déblocage est coupé, ou pour re-tester la chaîne à la main.
+	AFGPlayerController* PlayerController = Sender->GetPlayer();
+	if (!PlayerController)
+	{
+		Sender->SendChatMessage(TEXT("Cette commande doit etre lancee par un joueur."), FLinearColor::Red);
+		return EExecutionStatus::UNCOMPLETED;
+	}
+
+	AFGSchematicManager* SchematicManager = AFGSchematicManager::Get(PlayerController->GetWorld());
+	if (!SchematicManager)
+	{
+		Sender->SendChatMessage(TEXT("Gestionnaire de schematics introuvable."), FLinearColor::Red);
+		return EExecutionStatus::UNCOMPLETED;
+	}
+
+	if (SchematicManager->IsSchematicPurchased(UHP_NestSchematic::StaticClass()))
+	{
+		Sender->SendChatMessage(
+			TEXT("Nid deja debloque. Menu de construction (Q) > Organisation > Tours."),
+			FLinearColor::Yellow);
+		return EExecutionStatus::COMPLETED;
+	}
+
+	AFGCharacterPlayer* AccessInstigator = Cast<AFGCharacterPlayer>(PlayerController->GetControlledCharacter());
+	SchematicManager->GiveAccessToSchematic(UHP_NestSchematic::StaticClass(), AccessInstigator);
+
+	Sender->SendChatMessage(
+		TEXT("Nid debloque. Menu de construction (Q) > Organisation > Tours."),
+		FLinearColor::Green);
+	return EExecutionStatus::COMPLETED;
+}
+
+EExecutionStatus AHP_NestCommand::HandleAttack(UCommandSender* Sender)
+{
+	// Force la decision sur le nid le plus proche, seuil ignore : on teste la CHAINE (choix de
+	// cible + spawn + marche) sans attendre que la jauge se remplisse.
+	AFGPlayerController* PlayerController = Sender->GetPlayer();
+	if (!PlayerController)
+	{
+		Sender->SendChatMessage(TEXT("Cette commande doit etre lancee par un joueur."), FLinearColor::Red);
+		return EExecutionStatus::UNCOMPLETED;
+	}
+
+	UHP_NestComponent* Nest = UHP_NestComponent::FindNearest(PlayerController->GetPawnLocation());
+	if (!Nest)
+	{
+		Sender->SendChatMessage(TEXT("Aucun nid pose."), FLinearColor::Yellow);
+		return EExecutionStatus::COMPLETED;
+	}
+
+	const int32 Sent = Nest->TryLaunchAssault(/*bForce=*/true);
+
+	// Le cheat court-circuite l'arbitrage, mais l'assaut doit quand meme etre COMPTE : sinon on
+	// declenche a la main puis le director en lance un deuxieme dans la foulee, croyant la carte
+	// calme.
+	if (Sent > 0)
+	{
+		if (AHP_NestDirector* Director = AHP_NestDirector::Get(this))
+		{
+			Director->NotifyAssaultLaunched(Nest, Sent);
+		}
+	}
+	if (Sent <= 0)
+	{
+		// Deux causes possibles, et les distinguer evite de chercher un bug la ou il n'y en a pas.
+		Sender->SendChatMessage(
+			TEXT("Aucun assaut : rien a attaquer a portee (construis quelque chose pres du nid), ou plafond de creatures atteint."),
+			FLinearColor::Yellow);
+		return EExecutionStatus::COMPLETED;
+	}
+
+	Sender->SendChatMessage(
+		FString::Printf(TEXT("Assaut lance : %d creature(s) vers la cellule (%d,%d). Force restante %.1f."),
+			Sent, Nest->LastTargetCell.X, Nest->LastTargetCell.Y, Nest->GetStrength()),
+		FLinearColor::Green);
+	return EExecutionStatus::COMPLETED;
+}
+
+EExecutionStatus AHP_NestCommand::HandleGrudge(UCommandSender* Sender, const TArray<FString>& Arguments)
+{
+	// `/nest grudge` seul : etat des rancunes. `/nest grudge <n> [faction]` : en poser une.
+	//
+	// Le deuxieme est indispensable pour regler GrievancePerNestLost : sans lui, verifier ce que
+	// donnent cinq nids perdus demanderait de detruire cinq nids et d'attendre — et une fois
+	// detruits, on ne peut plus revenir en arriere pour comparer.
+	AHP_NestDirector* Director = AHP_NestDirector::Get(this);
+	if (!Director)
+	{
+		Sender->SendChatMessage(TEXT("Director introuvable."), FLinearColor::Red);
+		return EExecutionStatus::UNCOMPLETED;
+	}
+
+	static const EHP_NestFaction AllFactions[] = {
+		EHP_NestFaction::Neutral, EHP_NestFaction::Forest, EHP_NestFaction::Desert,
+		EHP_NestFaction::Cave, EHP_NestFaction::Swamp
+	};
+
+	if (Arguments.Num() < 2)
+	{
+		for (const EHP_NestFaction Faction : AllFactions)
+		{
+			Sender->SendChatMessage(
+				FString::Printf(TEXT("%-7s : %d nid(s) perdu(s) -> accumulation x%.2f"),
+					*UHP_NestComponent::FactionToString(Faction),
+					Director->GetNestsLost(Faction), Director->GetGrievanceMultiplier(Faction)),
+				FLinearColor::White);
+		}
+		return EExecutionStatus::COMPLETED;
+	}
+
+	const int32 Count = FCString::Atoi(*Arguments[1]);
+
+	// Sans faction precisee, celle du biome ou l'on se tient : c'est presque toujours celle qu'on
+	// veut regler, et ca evite d'avoir a savoir comment le mod a nomme le coin ou l'on est.
+	EHP_NestFaction Target = EHP_NestFaction::Neutral;
+	if (Arguments.Num() >= 3)
+	{
+		const FString Wanted = Arguments[2].ToLower();
+		if (Wanted == TEXT("foret") || Wanted == TEXT("forest"))      Target = EHP_NestFaction::Forest;
+		else if (Wanted == TEXT("desert"))                            Target = EHP_NestFaction::Desert;
+		else if (Wanted == TEXT("grottes") || Wanted == TEXT("cave")) Target = EHP_NestFaction::Cave;
+		else if (Wanted == TEXT("marais") || Wanted == TEXT("swamp")) Target = EHP_NestFaction::Swamp;
+		else if (Wanted != TEXT("neutre") && Wanted != TEXT("neutral"))
+		{
+			Sender->SendChatMessage(TEXT("Factions : neutre | foret | desert | grottes | marais"), FLinearColor::Red);
+			return EExecutionStatus::BAD_ARGUMENTS;
+		}
+	}
+	else if (AFGPlayerController* PlayerController = Sender->GetPlayer())
+	{
+		Target = Director->ResolveFaction(PlayerController->GetPawnLocation(), nullptr);
+	}
+
+	Director->SetNestsLost(Target, Count);
+	Sender->SendChatMessage(
+		FString::Printf(TEXT("Rancune %s : %d nid(s) perdu(s) -> accumulation x%.2f sur les nids restants."),
+			*UHP_NestComponent::FactionToString(Target), Count, Director->GetGrievanceMultiplier(Target)),
+		FLinearColor::Green);
+	return EExecutionStatus::COMPLETED;
+}
+
+EExecutionStatus AHP_NestCommand::HandleBiome(UCommandSender* Sender)
+{
+	// Le cheat de verification de #31 : se planter quelque part et lire ce que le mod croit voir.
+	// Sans lui, une faction fausse ne se remarquerait qu'en v0.5, quand elle choisira les especes.
+	AFGPlayerController* PlayerController = Sender->GetPlayer();
+	if (!PlayerController)
+	{
+		Sender->SendChatMessage(TEXT("Cette commande doit etre lancee par un joueur."), FLinearColor::Red);
+		return EExecutionStatus::UNCOMPLETED;
+	}
+
+	AHP_NestDirector* Director = AHP_NestDirector::Get(this);
+	if (!Director)
+	{
+		Sender->SendChatMessage(TEXT("Director introuvable."), FLinearColor::Red);
+		return EExecutionStatus::UNCOMPLETED;
+	}
+
+	const FVector Location = PlayerController->GetPawnLocation();
+	const FString Biome = Director->GetBiomeNameAt(Location);
+	const EHP_NestFaction Faction = Director->ResolveFaction(Location, nullptr);
+
+	Sender->SendChatMessage(
+		Biome.IsEmpty()
+			? FString::Printf(TEXT("Aucun volume d'atmosphere ici : faction par repli = %s."),
+				*UHP_NestComponent::FactionToString(Faction))
+			: FString::Printf(TEXT("Biome '%s' -> faction %s."),
+				*Biome, *UHP_NestComponent::FactionToString(Faction)),
+		FLinearColor::Green);
+	return EExecutionStatus::COMPLETED;
+}
+
+EExecutionStatus AHP_NestCommand::HandleKill(UCommandSender* Sender)
+{
+	// Le cheat qui tient lieu d'arme, en attendant que detruire un nid soit un acte de jeu (#65).
+	// C'est LUI qui prouve #37 : on tue le nid le plus proche, on regarde le HUD des voisins, et
+	// leur gain doit tomber a zero puis remonter lentement.
+	AFGPlayerController* PlayerController = Sender->GetPlayer();
+	if (!PlayerController)
+	{
+		Sender->SendChatMessage(TEXT("Cette commande doit etre lancee par un joueur."), FLinearColor::Red);
+		return EExecutionStatus::UNCOMPLETED;
+	}
+
+	AHP_NestDirector* Director = AHP_NestDirector::Get(this);
+	if (!Director)
+	{
+		Sender->SendChatMessage(TEXT("Director introuvable."), FLinearColor::Red);
+		return EExecutionStatus::UNCOMPLETED;
+	}
+
+	UHP_NestComponent* Nest = UHP_NestComponent::FindNearest(PlayerController->GetPawnLocation());
+	if (!Nest)
+	{
+		Sender->SendChatMessage(TEXT("Aucun nid a portee."), FLinearColor::Yellow);
+		return EExecutionStatus::COMPLETED;
+	}
+
+	// On lit tout AVANT la destruction : apres, le composant est parti.
+	const float Distance = FVector::Dist(PlayerController->GetPawnLocation(), Nest->GetNestLocation()) / 100.f;
+	const float ReliefRadius = Nest->TerritoryRadius * Director->ReliefRadiusScale / 100.f;
+	const bool bFromWorld = Nest->bFromWorldSpawner;
+	const EHP_NestFaction Faction = Nest->Faction;
+
+	Director->DestroyNest(Nest);
+
+	Sender->SendChatMessage(
+		FString::Printf(TEXT("Nid %s (%s) detruit a %.0f m. Il ne sera pas re-promu."),
+			bFromWorld ? TEXT("(spawner de la carte)") : TEXT("(pose)"),
+			*UHP_NestComponent::FactionToString(Faction), Distance),
+		FLinearColor::Green);
+
+	// Deux lignes, parce que ce sont deux effets OPPOSES et qu'ils doivent etre lus comme tels.
+	Sender->SendChatMessage(
+		FString::Printf(TEXT("  ici : calme sur %.0f m pendant %.0f min."),
+			ReliefRadius, Director->ReliefDuration / 60.f),
+		FLinearColor::Green);
+	Sender->SendChatMessage(
+		FString::Printf(TEXT("  faction %s : %d nid(s) perdu(s), les nids restants du biome accumulent x%.2f."),
+			*UHP_NestComponent::FactionToString(Faction),
+			Director->GetNestsLost(Faction), Director->GetGrievanceMultiplier(Faction)),
+		FLinearColor::Yellow);
+	return EExecutionStatus::COMPLETED;
+}
+
+EExecutionStatus AHP_NestCommand::HandleScan(UCommandSender* Sender, const TArray<FString>& Arguments)
+{
+	// Compte les spawners de creatures DEJA POSES PAR LE JEU sur la carte.
+	//
+	// A quoi ca sert : #31 doit decider si "tous les spawners vanilla deviennent des nids" est
+	// jouable et payable. A 80 spawners c'est trivial, a 800 il faut parler de plafonds et de
+	// cout CPU. Cette commande remplace la discussion par un nombre.
+	AFGPlayerController* PlayerController = Sender->GetPlayer();
+	UWorld* World = GetWorld();
+	if (!PlayerController || !World)
+	{
+		Sender->SendChatMessage(TEXT("Cette commande doit etre lancee par un joueur."), FLinearColor::Red);
+		return EExecutionStatus::UNCOMPLETED;
+	}
+
+	// Rayon optionnel en metres : "/nest scan 500" pour ne compter qu'autour de soi.
+	const float RadiusM = (Arguments.Num() >= 2) ? FCString::Atof(*Arguments[1]) : 0.f;
+	const float RadiusSq = FMath::Square(RadiusM * 100.f);
+	const FVector PlayerLocation = PlayerController->GetPawnLocation();
+
+	int32 Total = 0;
+	int32 Ours = 0;
+	int32 InRadius = 0;
+	int32 TotalCreatures = 0;
+	float NearestDistSq = TNumericLimits<float>::Max();
+
+	// Espece -> nombre de spawners. La repartition dit quelles factions la carte propose
+	// naturellement, ce qui est l'information qui manque a #31 pour attribuer les biomes.
+	TMap<FString, int32> BySpecies;
+
+	// Verdict du filtre d'hostilite, par espece. Afficher POURQUOI un spawner sera promu ou non
+	// evite de deduire le comportement du filtre en regardant la carte — c'est comme ca qu'un
+	// « et » a la place d'un « ou » est passe inapercu.
+	TMap<FString, bool> HostileBySpecies;
+	int32 Promotable = 0;
+
+	for (TActorIterator<AFGCreatureSpawner> It(World); It; ++It)
+	{
+		AFGCreatureSpawner* Spawner = *It;
+		if (!IsValid(Spawner))
+		{
+			continue;
+		}
+
+		// Les notres sont exclus du compte vanilla : sinon poser des nids fausserait la mesure.
+		if (Spawner->IsA<AHP_CreatureSpawner>())
+		{
+			++Ours;
+			continue;
+		}
+
+		++Total;
+		TotalCreatures += Spawner->GetTotalNumCreatures();
+
+		const float DistSq = FVector::DistSquared(PlayerLocation, Spawner->GetActorLocation());
+		NearestDistSq = FMath::Min(NearestDistSq, DistSq);
+		if (RadiusM > 0.f && DistSq <= RadiusSq)
+		{
+			++InRadius;
+		}
+
+		FString Species = TEXT("(inconnue)");
+		if (const UClass* CreatureClass = Spawner->GetCreatureToSpawn())
+		{
+			Species = CreatureClass->GetName();
+			// "Char_Hog_C" -> "Hog" : le prefixe et le suffixe sont du bruit a l'ecran.
+			Species.RemoveFromStart(TEXT("Char_"));
+			Species.RemoveFromEnd(TEXT("_C"));
+		}
+		const bool bHostile = UHP_NestComponent::IsHostileCreatureClass(Spawner->GetCreatureToSpawn());
+		HostileBySpecies.FindOrAdd(Species) = bHostile;
+		if (bHostile)
+		{
+			++Promotable;
+		}
+
+		BySpecies.FindOrAdd(Species) += 1;
+	}
+
+	if (Total == 0)
+	{
+		Sender->SendChatMessage(
+			TEXT("Aucun spawner vanilla trouve. Zone pas encore chargee ? (le streaming ne charge que ce qui est proche)"),
+			FLinearColor::Yellow);
+		return EExecutionStatus::COMPLETED;
+	}
+
+	Sender->SendChatMessage(
+		FString::Printf(TEXT("Spawners vanilla charges : %d  dont %d promouvables  (%d creatures, %d spawners HP)"),
+			Total, Promotable, TotalCreatures, Ours),
+		FLinearColor::Green);
+
+	Sender->SendChatMessage(
+		FString::Printf(TEXT("Le plus proche a %.0f m%s"),
+			FMath::Sqrt(NearestDistSq) / 100.f,
+			(RadiusM > 0.f) ? *FString::Printf(TEXT("  |  %d dans %.0f m"), InRadius, RadiusM) : TEXT("")),
+		FLinearColor::Green);
+
+	// Especes triees par frequence : on veut savoir ce qui domine, pas tout lire.
+	BySpecies.ValueSort([](int32 A, int32 B) { return A > B; });
+	int32 Shown = 0;
+	for (const TPair<FString, int32>& Pair : BySpecies)
+	{
+		if (Shown++ >= 8)
+		{
+			break;
+		}
+		const bool bHostile = HostileBySpecies.FindRef(Pair.Key);
+		Sender->SendChatMessage(
+			FString::Printf(TEXT("  %-22s %3d  %s"), *Pair.Key, Pair.Value,
+				bHostile ? TEXT("HOSTILE -> nid") : TEXT("passif  -> ignore")),
+			bHostile ? FLinearColor::Yellow : FLinearColor::Gray);
+	}
+
+	// ⚠️ Avertissement volontaire : ce chiffre est un MINORANT. Le world partition ne charge que
+	// les cellules proches, donc scanner depuis sa base ne voit pas la carte entiere. Sans cette
+	// ligne, on prendrait un compte partiel pour le total et on dimensionnerait #31 dessus.
+	Sender->SendChatMessage(
+		TEXT("NB : seuls les spawners des zones CHARGEES sont comptes — c'est un minorant, pas le total de la carte."),
+		FLinearColor::Gray);
+
+	return EExecutionStatus::COMPLETED;
+}
+
+EExecutionStatus AHP_NestCommand::HandleNestProperty(UCommandSender* Sender, const FString& Property, const TArray<FString>& Arguments)
+{
+	AFGPlayerController* PlayerController = Sender->GetPlayer();
+	if (!PlayerController)
+	{
+		Sender->SendChatMessage(TEXT("Cette commande doit etre lancee par un joueur."), FLinearColor::Red);
+		return EExecutionStatus::UNCOMPLETED;
+	}
+
+	if (Arguments.Num() < 2)
+	{
+		Sender->SendChatMessage(
+			FString::Printf(TEXT("Usage : /nest %s <valeur> [all]"), *Property),
+			FLinearColor::Red);
+		return EExecutionStatus::BAD_ARGUMENTS;
+	}
+
+	// Par défaut le nid LE PLUS PROCHE : on règle celui qu'on a sous les yeux. `all` pour tous,
+	// pratique pour amorcer une carte entière avant de tester les attaques concurrentes (#34).
+	const bool bAll = Arguments.Num() >= 3 && Arguments[2].ToLower() == TEXT("all");
+	const FVector PlayerLocation = PlayerController->GetPawnLocation();
+
+	TArray<UHP_NestComponent*> Targets;
+	if (bAll)
+	{
+		for (const TWeakObjectPtr<UHP_NestComponent>& Weak : UHP_NestComponent::GetAll())
+		{
+			if (UHP_NestComponent* Nest = Weak.Get())
+			{
+				Targets.Add(Nest);
+			}
+		}
+	}
+	else if (UHP_NestComponent* Nearest = UHP_NestComponent::FindNearest(PlayerLocation))
+	{
+		Targets.Add(Nearest);
+	}
+
+	if (Targets.Num() == 0)
+	{
+		Sender->SendChatMessage(TEXT("Aucun nid. Construis-en un, ou approche-toi d'un spawner hostile de la carte."), FLinearColor::Yellow);
+		return EExecutionStatus::COMPLETED;
+	}
+
+	if (Property == TEXT("strength"))
+	{
+		const float Value = FCString::Atof(*Arguments[1]);
+		for (UHP_NestComponent* Nest : Targets)
+		{
+			Nest->SetStrength(Value);
+		}
+		Sender->SendChatMessage(
+			FString::Printf(TEXT("Force -> %.1f sur %d nid(s)."), Targets[0]->GetStrength(), Targets.Num()),
+			FLinearColor::Green);
+		return EExecutionStatus::COMPLETED;
+	}
+
+	// faction
+	const FString Wanted = Arguments[1].ToLower();
+	EHP_NestFaction NewFaction = EHP_NestFaction::Neutral;
+	if (Wanted == TEXT("foret") || Wanted == TEXT("forest")) NewFaction = EHP_NestFaction::Forest;
+	else if (Wanted == TEXT("desert"))                       NewFaction = EHP_NestFaction::Desert;
+	else if (Wanted == TEXT("grottes") || Wanted == TEXT("cave")) NewFaction = EHP_NestFaction::Cave;
+	else if (Wanted == TEXT("marais") || Wanted == TEXT("swamp")) NewFaction = EHP_NestFaction::Swamp;
+	else if (Wanted != TEXT("neutre") && Wanted != TEXT("neutral"))
+	{
+		Sender->SendChatMessage(
+			TEXT("Factions : neutre | foret | desert | grottes | marais"),
+			FLinearColor::Red);
+		return EExecutionStatus::BAD_ARGUMENTS;
+	}
+
+	for (UHP_NestComponent* Nest : Targets)
+	{
+		Nest->Faction = NewFaction;
+	}
+	Sender->SendChatMessage(
+		FString::Printf(TEXT("Faction -> %s sur %d nid(s)."),
+			*UHP_NestComponent::FactionToString(NewFaction), Targets.Num()),
 		FLinearColor::Green);
 	return EExecutionStatus::COMPLETED;
 }

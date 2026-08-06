@@ -5,6 +5,7 @@
 #include "Threat/HP_ThreatCommand.h"
 #include "Threat/HP_ThreatSubsystem.h"
 #include "Siege/HP_DamageCommand.h"
+#include "Integrity/HP_RepairCommand.h"
 #include "Siege/HP_SiegeCommand.h"
 #include "Siege/HP_SiegeSubsystem.h"
 #include "Turrets/HP_TurretCommand.h"
@@ -12,6 +13,7 @@
 #include "Chat/HP_HistoryCommand.h"
 #include "Nests/HP_NestCommand.h"
 #include "Nests/HP_NestSchematic.h"
+#include "Integrity/HP_MaintenanceKitSchematic.h"
 #include "Nests/HP_NestDirector.h"
 #include "Debug/HP_HudCommand.h"
 #include "Core/HP_DevUnlockSubsystem.h"
@@ -30,6 +32,7 @@ UHP_GameWorldModule::UHP_GameWorldModule()
 	mChatCommands.Add(AHP_TurretCommand::StaticClass()); // /turret -> boucle tourelles étape 1 : un bâtiment existant tire sur les créatures
 	mChatCommands.Add(AHP_HistoryCommand::StaticClass()); // /hist -> outil de dev : inspecte l'historique du chat (UHP_ChatDevSubsystem)
 	mChatCommands.Add(AHP_NestCommand::StaticClass()); // /nest -> nids : spawner de créatures runtime (docs/nid-buildable-spawner.md)
+	mChatCommands.Add(AHP_RepairCommand::StaticClass()); // /repair -> integrite : payer et remettre en etat (#45/#46)
 	mChatCommands.Add(AHP_HudCommand::StaticClass()); // /hud -> HUD de debug extensible : chaque système y déclare sa section
 
 	// Chaîne buildable du nid : SML remonte tout seul recette + descripteur depuis le schematic
@@ -40,6 +43,9 @@ UHP_GameWorldModule::UHP_GameWorldModule()
 	// qu'elle produit (AutoRegisterSchematicReferences). D'où une seule ligne pour toute la chaîne
 	// Schematic -> Recipe -> Descriptor -> Buildable de la tourelle.
 	mSchematics.Add(UHP_TurretSchematic::StaticClass());
+
+	// Kit de maintenance (#46) : meme chaine automatique, Schematic -> Recipe -> Descriptor.
+	mSchematics.Add(UHP_MaintenanceKitSchematic::StaticClass());
 
 	// Subsystem persistant (AModSubsystem + IFGSaveInterface) : SML le spawn/restaure par nom.
 	// C'est ce qui fait survivre la valeur de Threat à un save/load.

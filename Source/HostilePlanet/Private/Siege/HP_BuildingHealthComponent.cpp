@@ -1,6 +1,12 @@
 #include "Siege/HP_BuildingHealthComponent.h"
 
+#include "Integrity/HP_MaintenanceKitDescriptor.h"
+#include "Buildables/FGBuildable.h"
+#include "FGRecipe.h"
+#include "FGResourceSinkSubsystem.h"
+#include "Resources/FGItemDescriptor.h"
 #include "GameFramework/Actor.h"
+#include "Engine/World.h"
 
 UHP_BuildingHealthComponent::UHP_BuildingHealthComponent()
 {
@@ -43,6 +49,64 @@ float UHP_BuildingHealthComponent::GetProductionScaleOf(const AActor* Building)
 {
 	const UHP_BuildingHealthComponent* Health = Find(Building);
 	return Health ? Health->GetProductionScale() : 1.f;
+}
+
+int32 UHP_BuildingHealthComponent::GetFullRepairCostInKits(const AActor* Building)
+{
+	if (!IsValid(Building))
+	{
+		return 1;
+	}
+
+	const AFGBuildable* Buildable = Cast<AFGBuildable>(Building);
+	const UWorld* World = Building->GetWorld();
+	if (!Buildable || !World)
+	{
+		return 1;
+	}
+
+	TSubclassOf<UFGRecipe> Recipe = Buildable->GetBuiltWithRecipe();
+	AFGResourceSinkSubsystem* Sink = AFGResourceSinkSubsystem::Get(Building->GetWorld());
+	if (!Recipe || !Sink)
+	{
+		// Batiment sans recette connue (pose par un mod, un cheat, une ancienne sauvegarde) : on
+		// facture le minimum plutot que de refuser la reparation. Un batiment irreparable serait
+		// pire que gratuit.
+		return 1;
+	}
+
+	// La VALEUR du batiment, en points du collecteur AWESOME. C'est la seule metrique que le jeu
+	// applique deja a tous les items, y compris ceux qu'il ajoutera demain — ecrire notre propre
+	// table de prix voudrait dire la maintenir a chaque mise a jour.
+	int32 TotalPoints = 0;
+	for (const FItemAmount& Ingredient : UFGRecipe::GetIngredients(Building, Recipe))
+	{
+		if (Ingredient.ItemClass)
+		{
+			TotalPoints += Sink->GetResourceSinkPointsForItem(Ingredient.ItemClass) * Ingredient.Amount;
+		}
+	}
+
+	const int32 KitPoints = FMath::Max(1, Sink->GetResourceSinkPointsForItem(
+		UHP_MaintenanceKitDescriptor::StaticClass()));
+
+	const int32 Kits = FMath::CeilToInt((TotalPoints * RepairCostFraction) / KitPoints);
+
+	// MINIMUM 1, toujours. Sinon 10 % d'une fondation arrondit a zero et toute la premiere moitie
+	// de la partie se repare gratuitement — c'est-a-dire au moment ou le cout doit justement
+	// pousser vers les defenses.
+	return FMath::Max(1, Kits);
+}
+
+int32 UHP_BuildingHealthComponent::GetRepairCostInKits() const
+{
+	const int32 Full = GetFullRepairCostInKits(GetOwner());
+
+	// Proportionnel a ce qui MANQUE : rafistoler une machine a peine ebrechee ne doit pas couter le
+	// prix d'une remise a neuf, sinon le joueur laisse pourrir ses batiments jusqu'a 0 % pour
+	// rentabiliser ses kits — exactement le comportement inverse de celui qu'on veut encourager.
+	const float Missing = 1.f - GetIntegrity();
+	return FMath::Max(1, FMath::CeilToInt(Full * Missing));
 }
 
 void UHP_BuildingHealthComponent::BeginPlay()

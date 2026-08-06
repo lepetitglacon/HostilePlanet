@@ -1,0 +1,50 @@
+#include "Integrity/HP_MaintenanceKitDescriptor.h"
+
+#include "Engine/Texture2D.h"
+#include "Engine/StaticMesh.h"
+#include "UObject/ConstructorHelpers.h"
+
+UHP_MaintenanceKitDescriptor::UHP_MaintenanceKitDescriptor()
+{
+	mDisplayName = FText::FromString(TEXT("Kit de maintenance"));
+	mDescription = FText::FromString(
+		TEXT("Remet en etat un batiment endommage. La quantite necessaire depend de ce qu'a coute le batiment."));
+	mAbbreviatedDisplayName = FText::FromString(TEXT("Kit"));
+
+	// ⚠️ Stack size COHERENT partout : c'est lui que le jeu utilise pour ses calculs de place
+	// restante. Un ecart entre stack size reel et taille de slot forcee a deja produit un
+	// « stackSize - nbItems » NEGATIF au dismantle, et un crash « resize TArray to -47 ».
+	mForm = EResourceForm::RF_SOLID;
+	mStackSize = EStackSize::SS_MEDIUM; // consommable qu'on emporte, pas un flux de convoyeur
+	mCanBeDiscarded = true;
+
+	// --- Assets empruntes au jeu. ⚠️ ConstructorHelpers UNIQUEMENT dans un constructeur : hors
+	// d'ici ca compile et ca crashe au chargement.
+
+	// MESH CONVOYEUR : indispensable meme pour un item qu'on porte. Sans lui, l'item est invisible
+	// ou instable sur un tapis, dans un coffre, et quand il tombe au sol (mort d'un batiment).
+	static ConstructorHelpers::FObjectFinder<UStaticMesh> KitMesh(
+		TEXT("/Game/FactoryGame/Resource/Parts/Rotor/Mesh/SM_Rotor.SM_Rotor"));
+	if (KitMesh.Succeeded())
+	{
+		mConveyorMesh = KitMesh.Object;
+	}
+
+	// ICONES : petite pour les slots, grande pour les tooltips. Sans elles, carre magenta.
+	static ConstructorHelpers::FObjectFinder<UTexture2D> SmallIcon(
+		TEXT("/Game/FactoryGame/Resource/Parts/Rotor/UI/IconDesc_Rotor_64.IconDesc_Rotor_64"));
+	if (SmallIcon.Succeeded())
+	{
+		mSmallIcon = SmallIcon.Object;
+	}
+
+	static ConstructorHelpers::FObjectFinder<UTexture2D> BigIcon(
+		TEXT("/Game/FactoryGame/Resource/Parts/Rotor/UI/IconDesc_Rotor_256.IconDesc_Rotor_256"));
+	if (BigIcon.Succeeded())
+	{
+		mPersistentBigIcon = BigIcon.Object;
+	}
+
+	// Valeur au collecteur AWESOME : non nulle, sinon l'item est refuse par le sink.
+	mResourceSinkPoints = 140;
+}

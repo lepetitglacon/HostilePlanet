@@ -91,6 +91,29 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "HostilePlanet")
 	void SetIntegrity(float NewIntegrity);
 
+	// --- Coût de réparation (#45, #46) ---------------------------------------
+
+	/**
+	 * Kits nécessaires pour remonter ce bâtiment de 0 à 100 %.
+	 *
+	 * COMMENT ON PRICE UN BÂTIMENT SANS ÉCRIRE UNE TABLE. Le jeu sait déjà ce que vaut chaque
+	 * item : les points du collecteur AWESOME. On additionne donc ceux des ingrédients de la
+	 * recette de construction, on en prend `RepairCostFraction`, et on divise par la valeur d'un
+	 * kit. Une raffinerie coûte plus qu'une fondation sans qu'on ait rien à décider, et un
+	 * matériau ajouté par une mise à jour du jeu est pris en compte tout seul.
+	 *
+	 * Minimum 1 kit, toujours : 10 % de huit plaques de fer arrondirait à zéro, et la réparation
+	 * serait gratuite sur toute la première moitié de la partie — là où elle doit justement
+	 * pousser le joueur vers les défenses.
+	 */
+	static int32 GetFullRepairCostInKits(const AActor* Building);
+
+	/** Kits pour ramener CE bâtiment à 100 % depuis son intégrité actuelle (minimum 1). */
+	int32 GetRepairCostInKits() const;
+
+	/** Part du coût de construction que représente une réparation complète. */
+	static constexpr float RepairCostFraction = 0.10f;
+
 	/** Diffusé au passage à 0 %. */
 	UPROPERTY(BlueprintAssignable, Category = "HostilePlanet")
 	FHPOnBuildingBroken OnBuildingBroken;

@@ -17,7 +17,7 @@
 AHP_NestCommand::AHP_NestCommand()
 {
 	CommandName = TEXT("nest");
-	Usage = FText::FromString(TEXT("/nest spawn [type] | list | force | clear | unlock | auto on|off | strength <n> [all] | faction <f> [all]"));
+	Usage = FText::FromString(TEXT("/nest spawn [type] | list | force | clear | unlock | attack | auto on|off | strength <n> [all] | faction <f> [all]"));
 	MinNumberOfArguments = 1;
 	bOnlyUsableByPlayer = true;
 
@@ -39,6 +39,7 @@ EExecutionStatus AHP_NestCommand::ExecuteCommand_Implementation(UCommandSender* 
 	if (SubCommand == TEXT("force")) return HandleForce(Sender);
 	if (SubCommand == TEXT("clear")) return HandleClear(Sender);
 	if (SubCommand == TEXT("unlock")) return HandleUnlock(Sender);
+	if (SubCommand == TEXT("attack")) return HandleAttack(Sender);
 	if (SubCommand == TEXT("auto"))
 	{
 		// Figer l'accumulation permet de poser une jauge a la main et de la voir RESTER la, le
@@ -169,6 +170,41 @@ EExecutionStatus AHP_NestCommand::HandleUnlock(UCommandSender* Sender)
 
 	Sender->SendChatMessage(
 		TEXT("Nid debloque. Menu de construction (Q) > Organisation > Tours."),
+		FLinearColor::Green);
+	return EExecutionStatus::COMPLETED;
+}
+
+EExecutionStatus AHP_NestCommand::HandleAttack(UCommandSender* Sender)
+{
+	// Force la decision sur le nid le plus proche, seuil ignore : on teste la CHAINE (choix de
+	// cible + spawn + marche) sans attendre que la jauge se remplisse.
+	AFGPlayerController* PlayerController = Sender->GetPlayer();
+	if (!PlayerController)
+	{
+		Sender->SendChatMessage(TEXT("Cette commande doit etre lancee par un joueur."), FLinearColor::Red);
+		return EExecutionStatus::UNCOMPLETED;
+	}
+
+	AHP_BuildableNest* Nest = AHP_BuildableNest::FindNearest(PlayerController->GetPawnLocation());
+	if (!Nest)
+	{
+		Sender->SendChatMessage(TEXT("Aucun nid pose."), FLinearColor::Yellow);
+		return EExecutionStatus::COMPLETED;
+	}
+
+	const int32 Sent = Nest->TryLaunchAssault(/*bForce=*/true);
+	if (Sent <= 0)
+	{
+		// Deux causes possibles, et les distinguer evite de chercher un bug la ou il n'y en a pas.
+		Sender->SendChatMessage(
+			TEXT("Aucun assaut : rien a attaquer a portee (construis quelque chose pres du nid), ou plafond de creatures atteint."),
+			FLinearColor::Yellow);
+		return EExecutionStatus::COMPLETED;
+	}
+
+	Sender->SendChatMessage(
+		FString::Printf(TEXT("Assaut lance : %d creature(s) vers la cellule (%d,%d). Force restante %.1f."),
+			Sent, Nest->LastTargetCell.X, Nest->LastTargetCell.Y, Nest->GetStrength()),
 		FLinearColor::Green);
 	return EExecutionStatus::COMPLETED;
 }

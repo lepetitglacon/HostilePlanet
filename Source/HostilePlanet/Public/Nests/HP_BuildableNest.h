@@ -127,6 +127,49 @@ public:
 	UPROPERTY(BlueprintReadOnly, Category = "HostilePlanet|Nest|Accumulation")
 	float LastThreatSample = 0.f;
 
+	// --- Décision d'attaque (#33) --------------------------------------------
+
+	/** Force nécessaire pour envisager un assaut. En dessous, le nid attend. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "HostilePlanet|Nest|Attack")
+	float AttackThreshold = 50.f;
+
+	/** Force dépensée par créature envoyée : c'est ce qui lie la taille du groupe au budget. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "HostilePlanet|Nest|Attack")
+	float StrengthPerCreature = 10.f;
+
+	/** Plafond d'effectif par assaut, quel que soit le budget. Garde-fou de perf et de jouabilité. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "HostilePlanet|Nest|Attack")
+	int32 MaxCreaturesPerAssault = 6;
+
+	/** Distance max (cm) à laquelle le nid va chercher une cellule à attaquer. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "HostilePlanet|Nest|Attack")
+	float AttackRange = 60000.f;
+
+	/** Dernière cellule visée et instant du dernier assaut — observabilité (HUD, `/nest list`). */
+	UPROPERTY(BlueprintReadOnly, Category = "HostilePlanet|Nest|Attack")
+	FIntPoint LastTargetCell = FIntPoint::ZeroValue;
+
+	UPROPERTY(SaveGame, BlueprintReadOnly, Category = "HostilePlanet|Nest|Attack")
+	int32 AssaultCount = 0;
+
+	/**
+	 * Choisit une cellule cible dans la grille de menace. Renvoie false s'il n'y a rien à attaquer.
+	 *
+	 * Score = empreinte de la cellule pondérée par la proximité. Ni « la plus proche » (le nid
+	 * irait taper le premier bout de convoyeur venu) ni « la plus grosse » (il traverserait la
+	 * carte pour la raffinerie principale, et les attaques n'auraient plus rien à voir avec la
+	 * géographie). C'est le compromis entre les deux qui rend une attaque lisible : ça vient
+	 * d'à côté, et ça vise ce qui compte à côté.
+	 */
+	bool ChooseTargetCell(FIntPoint& OutCell, FVector& OutLocation) const;
+
+	/**
+	 * Tente un assaut. `bForce` ignore le seuil (cheat `/nest attack`).
+	 * @return nombre de créatures envoyées, 0 si rien ne s'est passé.
+	 */
+	UFUNCTION(BlueprintCallable, Category = "HostilePlanet|Nest")
+	int32 TryLaunchAssault(bool bForce = false);
+
 	UFUNCTION(BlueprintCallable, Category = "HostilePlanet|Nest")
 	float GetStrength() const { return Strength; }
 

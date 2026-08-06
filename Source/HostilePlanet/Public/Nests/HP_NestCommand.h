@@ -22,6 +22,8 @@ class UCommandSender;
  * Et sur le BUILDABLE nid (AHP_BuildableNest), posé depuis le menu de construction — le nid le
  * plus proche par défaut, `all` pour tous :
  *
+ *   /nest attack               force un assaut du nid le plus proche, seuil ignore
+ *   /nest auto on|off          fige ou relance l'accumulation des jauges
  *   /nest strength <n> [all]   fixe la jauge de force (teste #32 sans attendre l'accumulation)
  *   /nest faction <f> [all]    neutre | foret | desert | grottes | marais
  */
@@ -62,6 +64,9 @@ private:
 
 	/** Filet de secours : AHP_DevUnlockSubsystem debloque normalement deja tout au chargement. */
 	EExecutionStatus HandleUnlock(UCommandSender* Sender);
+
+	/** `/nest attack` : force la decision d'assaut du nid le plus proche, seuil ignore. */
+	EExecutionStatus HandleAttack(UCommandSender* Sender);
 
 	/** `/nest strength <n> [all]` et `/nest faction <f> [all]` — nid le plus proche par défaut. */
 	EExecutionStatus HandleNestProperty(UCommandSender* Sender, const FString& Property, const TArray<FString>& Arguments);

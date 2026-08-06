@@ -67,6 +67,21 @@ public:
 	 */
 	void StartSiege(const FVector& Origin, int32 InCountPerWave);
 
+	/**
+	 * UN groupe, envoyé d'`Origin` vers `TargetLocation`. Pas de timer, pas de vague suivante.
+	 *
+	 * C'est la porte d'entrée des nids (#35) : `/siege` est un cheat qui pilonne en boucle depuis
+	 * le joueur, tandis qu'une attaque de nid est un ÉVÉNEMENT fini, parti d'un endroit précis
+	 * vers un autre. Les deux partagent tout le reste — spawn, chorégraphie, ciblage de bâtiment.
+	 *
+	 * La dissociation origine/cible est le vrai apport : jusqu'ici les créatures apparaissaient
+	 * autour du joueur ET visaient ce qu'il y avait autour de lui. Là elles sortent du nid et
+	 * marchent vers la cellule visée, ce qui donne enfin une DIRECTION à une attaque.
+	 *
+	 * @return nombre de créatures effectivement spawnées (0 si le plafond MaxAlive est atteint).
+	 */
+	int32 LaunchAssault(const FVector& Origin, const FVector& TargetLocation, int32 Count);
+
 	/** Arrête les vagues. Les créatures déjà en jeu gardent leur logique de siège. */
 	void StopSiege();
 

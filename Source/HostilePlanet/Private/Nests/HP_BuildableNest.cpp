@@ -3,6 +3,7 @@
 #include "Nests/HP_CreatureSpawner.h"
 #include "Debug/HP_DebugHud.h"
 #include "Threat/HP_ThreatSubsystem.h"
+#include "Siege/HP_SiegeSubsystem.h"
 #include "Creature/FGCreature.h"
 #include "Hologram/FGFactoryHologram.h"
 #include "Engine/World.h"
@@ -61,6 +62,120 @@ void AHP_BuildableNest::AccumulateStrength()
 	}
 
 	AddStrength(LastGainPerSecond * FMath::Max(AccumulateInterval, 0.05f));
+
+	// La decision se prend ici, au meme rythme que l'accumulation : c'est le seul moment ou la
+	// force a pu changer, donc le seul ou le seuil a pu etre franchi. Un timer separe ne ferait
+	// que verifier plus souvent une condition qui n'a pas bouge.
+	TryLaunchAssault(/*bForce=*/false);
+}
+
+bool AHP_BuildableNest::ChooseTargetCell(FIntPoint& OutCell, FVector& OutLocation) const
+{
+	const AHP_ThreatSubsystem* Threat = AHP_ThreatSubsystem::Get(this);
+	if (!Threat)
+	{
+		return false;
+	}
+
+	const FVector NestLocation = GetActorLocation();
+	const float RangeSq = FMath::Square(FMath::Max(AttackRange, 1.f));
+
+	const FHP_ThreatCell* BestCell = nullptr;
+	FIntPoint BestKey = FIntPoint::ZeroValue;
+	float BestScore = 0.f;
+
+	for (const TPair<FIntPoint, FHP_ThreatCell>& Pair : Threat->GetGrid().GetCells())
+	{
+		if (Pair.Value.IsEmpty() || Pair.Value.Footprint <= 0.f)
+		{
+			continue;
+		}
+
+		const FVector CellCenter = FHP_ThreatGrid::CellCenter(Pair.Key);
+		const float DistSq = FVector::DistSquared2D(CellCenter, NestLocation);
+		if (DistSq > RangeSq)
+		{
+			continue;
+		}
+
+		// Empreinte divisée par la distance (en cellules, +1 pour ne pas exploser à distance
+		// nulle). La décroissance est douce : à empreinte égale, deux fois plus loin = deux fois
+		// moins attirant, ce qui laisse une grosse usine lointaine l'emporter sur un hangar
+		// voisin — mais pas sur toute la carte.
+		const float DistanceInCells = FMath::Sqrt(DistSq) / FHP_ThreatGrid::CellSizeCm;
+		const float Score = Pair.Value.Footprint / (1.f + DistanceInCells);
+
+		if (Score > BestScore)
+		{
+			BestScore = Score;
+			BestCell = &Pair.Value;
+			BestKey = Pair.Key;
+		}
+	}
+
+	if (!BestCell)
+	{
+		return false;
+	}
+
+	OutCell = BestKey;
+
+	// Z de la cible : celui du nid. La grille est une grille XY — elle ne sait pas à quelle
+	// altitude se trouve l'usine, et de toute façon les créatures marchent au sol. Le vrai
+	// bâtiment visé sera choisi par le siège autour de ce point.
+	OutLocation = FHP_ThreatGrid::CellCenter(BestKey);
+	OutLocation.Z = GetActorLocation().Z;
+	return true;
+}
+
+int32 AHP_BuildableNest::TryLaunchAssault(bool bForce)
+{
+	if (!HasAuthority())
+	{
+		return 0;
+	}
+
+	if (!bForce && Strength < AttackThreshold)
+	{
+		return 0;
+	}
+
+	FIntPoint TargetCell;
+	FVector TargetLocation;
+	if (!ChooseTargetCell(TargetCell, TargetLocation))
+	{
+		// Rien à attaquer à portée : le nid GARDE sa force. Elle ne se perd pas, elle attend que
+		// le joueur s'installe dans le coin — c'est ce qui fait qu'une usine posée près d'un vieux
+		// nid déjà chargé se prend une attaque presque tout de suite.
+		return 0;
+	}
+
+	AHP_SiegeSubsystem* Siege = AHP_SiegeSubsystem::Get(this);
+	if (!Siege)
+	{
+		return 0;
+	}
+
+	// L'effectif découle de la force disponible : c'est ce qui fait qu'un gros nid frappe fort.
+	const int32 Wanted = FMath::Clamp(
+		FMath::FloorToInt(Strength / FMath::Max(StrengthPerCreature, 0.01f)),
+		1, FMath::Max(1, MaxCreaturesPerAssault));
+
+	const int32 Sent = Siege->LaunchAssault(GetActorLocation(), TargetLocation, Wanted);
+	if (Sent <= 0)
+	{
+		// Plafond MaxAlive atteint : on ne dépense RIEN. Sans ça, un nid se viderait à répétition
+		// en n'envoyant personne, et la carte se retrouverait avec des nids à zéro et aucune
+		// créature — un système qui a l'air cassé alors qu'il se protège.
+		return 0;
+	}
+
+	// On ne dépense que pour ce qui est réellement parti.
+	AddStrength(-Sent * StrengthPerCreature);
+	LastTargetCell = TargetCell;
+	++AssaultCount;
+
+	return Sent;
 }
 
 float AHP_BuildableNest::SetStrength(float NewStrength)
@@ -213,6 +328,12 @@ void AHP_BuildableNest::EnsureDebugHudSection()
 					Nest->LastGainPerSecond, Nest->LastThreatSample,
 					*FactionToString(Nest->Faction), Distance,
 					(bHasPlayer && Nest->IsInTerritory(PlayerLocation)) ? TEXT("  <- chez lui") : TEXT("")));
+
+				if (Nest->AssaultCount > 0)
+				{
+					Out.Add(FString::Printf(TEXT("      %d assaut(s), dernier vers (%d,%d)"),
+						Nest->AssaultCount, Nest->LastTargetCell.X, Nest->LastTargetCell.Y));
+				}
 			}
 
 			if (Sorted.Num() > MaxLines)

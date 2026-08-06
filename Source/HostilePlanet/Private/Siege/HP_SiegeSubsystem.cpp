@@ -185,44 +185,62 @@ void AHP_SiegeSubsystem::PostLoadGame_Implementation(int32 saveVersion, int32 ga
 
 void AHP_SiegeSubsystem::SpawnWave()
 {
+	// Le cheat /siege : origine ET cible au même endroit (le joueur). Le garde-fou MaxAlive, la
+	// purge des créatures mortes et la chorégraphie vivent maintenant dans LaunchAssault — une
+	// seule implémentation pour le cheat et pour les attaques de nids, donc pas de dérive entre
+	// « ce que fait /siege » et « ce que fait une vraie attaque ».
+	LaunchAssault(SiegeOrigin, SiegeOrigin, CountPerWave);
+}
+
+int32 AHP_SiegeSubsystem::LaunchAssault(const FVector& Origin, const FVector& TargetLocation, int32 Count)
+{
 	UWorld* World = GetWorld();
-	if (!World || !CreatureClass)
+	if (!World || !CreatureClass || !HasAuthority())
 	{
-		return;
+		return 0;
 	}
 
-	// Purge les créatures mortes, puis applique le garde-fou anti-surpopulation.
 	Spawned.RemoveAll([](const TWeakObjectPtr<AFGCreature>& C) { return !C.IsValid(); });
 	const int32 Budget = MaxAlive - Spawned.Num();
 	if (Budget <= 0)
 	{
-		return;
+		return 0;
 	}
-	const int32 ToSpawn = FMath::Min(CountPerWave, Budget);
+	const int32 ToSpawn = FMath::Min(FMath::Max(1, Count), Budget);
+
+	// Bâtiment visé calculé UNE fois, autour de la CIBLE et non autour de chaque créature : tout
+	// le groupe doit converger au même endroit. Le calculer par créature (ce que faisait l'ancien
+	// SpawnWave) les éparpillait sur des cibles différentes dès que le groupe était large — une
+	// nuée, pas un assaut. Sans conséquence tant que le siège partait du joueur et visait autour
+	// de lui ; visible dès qu'origine et cible sont distantes.
+	AActor* Building = FindNearestBuilding(TargetLocation);
+	const FVector MarchTarget = Building ? Building->GetActorLocation() : TargetLocation;
 
 	FActorSpawnParameters SpawnParams;
 	SpawnParams.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AdjustIfPossibleButAlwaysSpawn;
 
+	int32 SpawnedCount = 0;
 	for (int32 i = 0; i < ToSpawn; ++i)
 	{
 		const float Angle = (2.f * PI * i) / FMath::Max(1, ToSpawn);
 		const FVector Offset(FMath::Cos(Angle) * SpawnRadius, FMath::Sin(Angle) * SpawnRadius, 200.f);
 
-		AFGCreature* Creature = World->SpawnActor<AFGCreature>(CreatureClass, SiegeOrigin + Offset, FRotator::ZeroRotator, SpawnParams);
+		AFGCreature* Creature = World->SpawnActor<AFGCreature>(CreatureClass, Origin + Offset, FRotator::ZeroRotator, SpawnParams);
 		if (!Creature)
 		{
 			continue;
 		}
 
-		// Focus : la créature marche vers le bâtiment le plus proche et défonce ce qu'elle croise.
-		AActor* Building = FindNearestBuilding(Creature->GetActorLocation());
 		UHP_SiegeComponent* Siege = NewObject<UHP_SiegeComponent>(Creature);
-		Siege->SetMarchTarget(Building ? Building->GetActorLocation() : SiegeOrigin);
+		Siege->SetMarchTarget(MarchTarget);
 		Siege->bUseCirclingBehavior = bCirclingEnabled;
 		Siege->RegisterComponent();
 
 		Spawned.Add(Creature);
+		++SpawnedCount;
 	}
+
+	return SpawnedCount;
 }
 
 AActor* AHP_SiegeSubsystem::FindNearestBuilding(const FVector& Origin) const

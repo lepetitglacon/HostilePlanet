@@ -21,10 +21,26 @@ UHP_MaintenanceKitRecipe::UHP_MaintenanceKitRecipe()
 		mIngredients.Add(FItemAmount(ReinforcedPlate.Class, 2));
 	}
 
-	// Constructeur : une entree, une sortie — la machine la plus simple, et celle que le joueur a
-	// forcement quand le harcelement commence.
+	// TROIS ENDROITS DE FABRICATION, et ce n'est pas de la generosite.
+	//
+	// Le kit sert a REPARER, c'est-a-dire au pire moment : on rentre d'expedition, l'usine est
+	// abimee, et c'est exactement la qu'on n'a pas envie de decouvrir qu'il faut d'abord monter une
+	// chaine de production. Le jeu fait pareil pour ses propres consommables de depannage — la
+	// capsule d'ADN alien se fabrique au constructeur ET a l'etabli.
+	//
+	// L'etabli et l'etabli specialise coutent du temps et des clics au joueur ; le constructeur
+	// coute des machines. Le premier depanne, le second passe a l'echelle.
 	mProducedIn.Add(TSoftClassPtr<UObject>(
 		FSoftObjectPath(TEXT("/Game/FactoryGame/Buildable/Factory/ConstructorMk1/Build_ConstructorMk1.Build_ConstructorMk1_C"))));
+
+	// Etabli manuel.
+	mProducedIn.Add(TSoftClassPtr<UObject>(
+		FSoftObjectPath(TEXT("/Game/FactoryGame/Buildable/-Shared/WorkBench/BP_WorkBenchComponent.BP_WorkBenchComponent_C"))));
+
+	// Etabli specialise (celui de l'equipement) : c'est la que le joueur cherche naturellement un
+	// consommable de terrain, et c'est la que tu l'as cherche.
+	mProducedIn.Add(TSoftClassPtr<UObject>(
+		FSoftObjectPath(TEXT("/Game/FactoryGame/Buildable/-Shared/WorkBench/BP_WorkshopComponent.BP_WorkshopComponent_C"))));
 
 	mManufactoringDuration = 6.f;
 }

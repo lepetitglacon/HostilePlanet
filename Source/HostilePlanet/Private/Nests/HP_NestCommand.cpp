@@ -10,6 +10,7 @@
 #include "FGPlayerController.h"
 #include "FGCreatureSubsystem.h"
 #include "Creature/FGCreature.h"
+#include "Creature/FGCreatureSpawner.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
 #include "Kismet/GameplayStatics.h"
@@ -18,7 +19,7 @@
 AHP_NestCommand::AHP_NestCommand()
 {
 	CommandName = TEXT("nest");
-	Usage = FText::FromString(TEXT("/nest spawn [type] | list | force | clear | unlock | attack | director on|off | auto on|off | strength <n> [all] | faction <f> [all]"));
+	Usage = FText::FromString(TEXT("/nest spawn [type] | list | force | clear | unlock | attack | scan | director on|off | auto on|off | strength <n> [all] | faction <f> [all]"));
 	MinNumberOfArguments = 1;
 	bOnlyUsableByPlayer = true;
 
@@ -41,6 +42,7 @@ EExecutionStatus AHP_NestCommand::ExecuteCommand_Implementation(UCommandSender* 
 	if (SubCommand == TEXT("clear")) return HandleClear(Sender);
 	if (SubCommand == TEXT("unlock")) return HandleUnlock(Sender);
 	if (SubCommand == TEXT("attack")) return HandleAttack(Sender);
+	if (SubCommand == TEXT("scan")) return HandleScan(Sender, Arguments);
 	if (SubCommand == TEXT("director"))
 	{
 		AHP_NestDirector* Director = AHP_NestDirector::Get(this);
@@ -236,6 +238,115 @@ EExecutionStatus AHP_NestCommand::HandleAttack(UCommandSender* Sender)
 		FString::Printf(TEXT("Assaut lance : %d creature(s) vers la cellule (%d,%d). Force restante %.1f."),
 			Sent, Nest->LastTargetCell.X, Nest->LastTargetCell.Y, Nest->GetStrength()),
 		FLinearColor::Green);
+	return EExecutionStatus::COMPLETED;
+}
+
+EExecutionStatus AHP_NestCommand::HandleScan(UCommandSender* Sender, const TArray<FString>& Arguments)
+{
+	// Compte les spawners de creatures DEJA POSES PAR LE JEU sur la carte.
+	//
+	// A quoi ca sert : #31 doit decider si "tous les spawners vanilla deviennent des nids" est
+	// jouable et payable. A 80 spawners c'est trivial, a 800 il faut parler de plafonds et de
+	// cout CPU. Cette commande remplace la discussion par un nombre.
+	AFGPlayerController* PlayerController = Sender->GetPlayer();
+	UWorld* World = GetWorld();
+	if (!PlayerController || !World)
+	{
+		Sender->SendChatMessage(TEXT("Cette commande doit etre lancee par un joueur."), FLinearColor::Red);
+		return EExecutionStatus::UNCOMPLETED;
+	}
+
+	// Rayon optionnel en metres : "/nest scan 500" pour ne compter qu'autour de soi.
+	const float RadiusM = (Arguments.Num() >= 2) ? FCString::Atof(*Arguments[1]) : 0.f;
+	const float RadiusSq = FMath::Square(RadiusM * 100.f);
+	const FVector PlayerLocation = PlayerController->GetPawnLocation();
+
+	int32 Total = 0;
+	int32 Ours = 0;
+	int32 InRadius = 0;
+	int32 TotalCreatures = 0;
+	float NearestDistSq = TNumericLimits<float>::Max();
+
+	// Espece -> nombre de spawners. La repartition dit quelles factions la carte propose
+	// naturellement, ce qui est l'information qui manque a #31 pour attribuer les biomes.
+	TMap<FString, int32> BySpecies;
+
+	for (TActorIterator<AFGCreatureSpawner> It(World); It; ++It)
+	{
+		AFGCreatureSpawner* Spawner = *It;
+		if (!IsValid(Spawner))
+		{
+			continue;
+		}
+
+		// Les notres sont exclus du compte vanilla : sinon poser des nids fausserait la mesure.
+		if (Spawner->IsA<AHP_CreatureSpawner>())
+		{
+			++Ours;
+			continue;
+		}
+
+		++Total;
+		TotalCreatures += Spawner->GetTotalNumCreatures();
+
+		const float DistSq = FVector::DistSquared(PlayerLocation, Spawner->GetActorLocation());
+		NearestDistSq = FMath::Min(NearestDistSq, DistSq);
+		if (RadiusM > 0.f && DistSq <= RadiusSq)
+		{
+			++InRadius;
+		}
+
+		FString Species = TEXT("(inconnue)");
+		if (const UClass* CreatureClass = Spawner->GetCreatureToSpawn())
+		{
+			Species = CreatureClass->GetName();
+			// "Char_Hog_C" -> "Hog" : le prefixe et le suffixe sont du bruit a l'ecran.
+			Species.RemoveFromStart(TEXT("Char_"));
+			Species.RemoveFromEnd(TEXT("_C"));
+		}
+		BySpecies.FindOrAdd(Species) += 1;
+	}
+
+	if (Total == 0)
+	{
+		Sender->SendChatMessage(
+			TEXT("Aucun spawner vanilla trouve. Zone pas encore chargee ? (le streaming ne charge que ce qui est proche)"),
+			FLinearColor::Yellow);
+		return EExecutionStatus::COMPLETED;
+	}
+
+	Sender->SendChatMessage(
+		FString::Printf(TEXT("Spawners vanilla charges : %d  (%d creatures au total, %d nids HP)"),
+			Total, TotalCreatures, Ours),
+		FLinearColor::Green);
+
+	Sender->SendChatMessage(
+		FString::Printf(TEXT("Le plus proche a %.0f m%s"),
+			FMath::Sqrt(NearestDistSq) / 100.f,
+			(RadiusM > 0.f) ? *FString::Printf(TEXT("  |  %d dans %.0f m"), InRadius, RadiusM) : TEXT("")),
+		FLinearColor::Green);
+
+	// Especes triees par frequence : on veut savoir ce qui domine, pas tout lire.
+	BySpecies.ValueSort([](int32 A, int32 B) { return A > B; });
+	int32 Shown = 0;
+	for (const TPair<FString, int32>& Pair : BySpecies)
+	{
+		if (Shown++ >= 8)
+		{
+			break;
+		}
+		Sender->SendChatMessage(
+			FString::Printf(TEXT("  %-22s %d"), *Pair.Key, Pair.Value),
+			FLinearColor::Yellow);
+	}
+
+	// ⚠️ Avertissement volontaire : ce chiffre est un MINORANT. Le world partition ne charge que
+	// les cellules proches, donc scanner depuis sa base ne voit pas la carte entiere. Sans cette
+	// ligne, on prendrait un compte partiel pour le total et on dimensionnerait #31 dessus.
+	Sender->SendChatMessage(
+		TEXT("NB : seuls les spawners des zones CHARGEES sont comptes — c'est un minorant, pas le total de la carte."),
+		FLinearColor::Gray);
+
 	return EExecutionStatus::COMPLETED;
 }
 

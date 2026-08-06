@@ -23,6 +23,7 @@ class UCommandSender;
  * plus proche par défaut, `all` pour tous :
  *
  *   /nest attack               force un assaut du nid le plus proche, seuil ignore
+ *   /nest scan [rayon_m]       compte les spawners vanilla charges, par espece (mesure pour #31)
  *   /nest auto on|off          fige ou relance l'accumulation des jauges
  *   /nest strength <n> [all]   fixe la jauge de force (teste #32 sans attendre l'accumulation)
  *   /nest faction <f> [all]    neutre | foret | desert | grottes | marais
@@ -67,6 +68,9 @@ private:
 
 	/** `/nest attack` : force la decision d'assaut du nid le plus proche, seuil ignore. */
 	EExecutionStatus HandleAttack(UCommandSender* Sender);
+
+	/** `/nest scan [rayon_m]` : compte les spawners deja poses par le jeu, par espece. */
+	EExecutionStatus HandleScan(UCommandSender* Sender, const TArray<FString>& Arguments);
 
 	/** `/nest strength <n> [all]` et `/nest faction <f> [all]` — nid le plus proche par défaut. */
 	EExecutionStatus HandleNestProperty(UCommandSender* Sender, const FString& Property, const TArray<FString>& Arguments);

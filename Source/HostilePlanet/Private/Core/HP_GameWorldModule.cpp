@@ -12,6 +12,7 @@
 #include "Chat/HP_HistoryCommand.h"
 #include "Nests/HP_NestCommand.h"
 #include "Nests/HP_NestSchematic.h"
+#include "Debug/HP_HudCommand.h"
 
 UHP_GameWorldModule::UHP_GameWorldModule()
 {
@@ -27,6 +28,7 @@ UHP_GameWorldModule::UHP_GameWorldModule()
 	mChatCommands.Add(AHP_TurretCommand::StaticClass()); // /turret -> boucle tourelles étape 1 : un bâtiment existant tire sur les créatures
 	mChatCommands.Add(AHP_HistoryCommand::StaticClass()); // /hist -> outil de dev : inspecte l'historique du chat (UHP_ChatDevSubsystem)
 	mChatCommands.Add(AHP_NestCommand::StaticClass()); // /nest -> nids : spawner de créatures runtime (docs/nid-buildable-spawner.md)
+	mChatCommands.Add(AHP_HudCommand::StaticClass()); // /hud -> HUD de debug extensible : chaque système y déclare sa section
 
 	// Chaîne buildable du nid : SML remonte tout seul recette + descripteur depuis le schematic
 	// (AutoRegisterSchematicReferences) -> une ligne pour Schematic -> Recipe -> Descriptor -> Buildable.

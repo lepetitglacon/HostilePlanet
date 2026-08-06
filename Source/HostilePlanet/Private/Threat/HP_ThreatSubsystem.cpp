@@ -1,5 +1,7 @@
 #include "Threat/HP_ThreatSubsystem.h"
 
+#include "Debug/HP_DebugHud.h"
+
 #include "Engine/Engine.h"
 #include "Engine/World.h"
 #include "TimerManager.h"
@@ -654,6 +656,51 @@ void AHP_ThreatSubsystem::BeginPlay()
 			RecomputeInterval, /*bLoop=*/true, /*FirstDelay=*/RecomputeInterval);
 	}
 
+	// Section « threat » du HUD de debug (#22). Le subsystem se DÉCLARE au HUD ; le HUD ne
+	// connaît pas la menace. C'est ce qui permettra aux nids d'ajouter la leur sans toucher
+	// une ligne du HUD.
+	FHP_DebugHud::RegisterSection(TEXT("threat"), FHP_DebugSectionDelegate::CreateWeakLambda(
+		this, [this](TArray<FString>& Out)
+		{
+			Out.Add(FString::Printf(TEXT("global   %6.1f / %.0f   (auto %s)"),
+				CurrentThreat, MaxThreat, bAutoCompute ? TEXT("on") : TEXT("off")));
+
+			// Menace RESSENTIE là où est le joueur, avec ses deux termes : c'est le chiffre que
+			// les nids liront, donc celui qu'il faut pouvoir regarder monter en construisant.
+			FVector PlayerLocation = FVector::ZeroVector;
+			bool bHasPlayer = false;
+			if (const UWorld* World = GetWorld())
+			{
+				if (const APawn* Pawn = UGameplayStatics::GetPlayerPawn(World, 0))
+				{
+					PlayerLocation = Pawn->GetActorLocation();
+					bHasPlayer = true;
+				}
+			}
+
+			if (bHasPlayer)
+			{
+				const FIntPoint Cell = FHP_ThreatGrid::LocationToCell(PlayerLocation);
+				const float Local = GetLocalFootprint(PlayerLocation) * WeightLocalPressure;
+				Out.Add(FString::Printf(TEXT("ici      %6.1f   = global + local %.1f"),
+					GetThreatAtLocation(PlayerLocation), Local));
+
+				if (const FHP_ThreatCell* Data = Grid.Find(Cell))
+				{
+					Out.Add(FString::Printf(TEXT("cellule  (%d,%d)  %d bat  %.0f/%.0f MW  emp %.2f"),
+						Cell.X, Cell.Y, Data->NumBuildables,
+						Data->PowerActiveMW, Data->PowerNominalMW, Data->Footprint));
+				}
+				else
+				{
+					Out.Add(FString::Printf(TEXT("cellule  (%d,%d)  vide"), Cell.X, Cell.Y));
+				}
+			}
+
+			Out.Add(FString::Printf(TEXT("grille   %d cellules  |  file %d  |  rev %u"),
+				Grid.NumCells(), DirtyQueue.Num(), GridRevision));
+		}));
+
 	// Tourniquet de la grille : son propre timer, indépendant de celui de la menace globale.
 	const float Interval = FMath::Max(RefreshTickInterval, 0.05f);
 	GetWorld()->GetTimerManager().SetTimer(
@@ -672,5 +719,8 @@ void AHP_ThreatSubsystem::EndPlay(const EEndPlayReason::Type EndPlayReason)
 
 	// Les traits sont persistants : sans ce nettoyage ils survivraient au subsystem.
 	ClearGridDebugLines();
+
+	// Le HUD est statique et survit au monde : sans ça, son délégué pointerait sur un acteur mort.
+	FHP_DebugHud::UnregisterSection(TEXT("threat"));
 	Super::EndPlay(EndPlayReason);
 }

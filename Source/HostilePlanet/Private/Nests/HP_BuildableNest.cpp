@@ -188,7 +188,6 @@ void AHP_BuildableNest::BeginPlay()
 
 	ActiveNests.Add(this);
 	ActiveNests.RemoveAll([](const TWeakObjectPtr<AHP_BuildableNest>& Weak) { return !Weak.IsValid(); });
-	EnsureDebugHudSection();
 
 	if (!HasAuthority())
 	{

@@ -60,6 +60,9 @@ private:
 	EExecutionStatus HandleForce(UCommandSender* Sender);
 	EExecutionStatus HandleClear(UCommandSender* Sender);
 
+	/** Filet de secours : AHP_DevUnlockSubsystem debloque normalement deja tout au chargement. */
+	EExecutionStatus HandleUnlock(UCommandSender* Sender);
+
 	/** `/nest strength <n> [all]` et `/nest faction <f> [all]` — nid le plus proche par défaut. */
 	EExecutionStatus HandleNestProperty(UCommandSender* Sender, const FString& Property, const TArray<FString>& Arguments);
 };

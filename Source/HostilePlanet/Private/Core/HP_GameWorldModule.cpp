@@ -13,6 +13,7 @@
 #include "Nests/HP_NestCommand.h"
 #include "Nests/HP_NestSchematic.h"
 #include "Debug/HP_HudCommand.h"
+#include "Core/HP_DevUnlockSubsystem.h"
 
 UHP_GameWorldModule::UHP_GameWorldModule()
 {
@@ -44,4 +45,8 @@ UHP_GameWorldModule::UHP_GameWorldModule()
 	ModSubsystems.Add(AHP_ThreatSubsystem::StaticClass());
 	// Chef d'orchestre des vagues de siège, piloté par /siege (start/stop).
 	ModSubsystems.Add(AHP_SiegeSubsystem::StaticClass());
+	// Outil de dév : donne l'accès à tous les schematics du mod au chargement. Un schematic
+	// enregistré n'est PAS débloqué tout seul — sans lui, le contenu du mod reste introuvable
+	// dans le menu de construction. À couper quand la vraie progression arrivera (#58).
+	ModSubsystems.Add(AHP_DevUnlockSubsystem::StaticClass());
 }

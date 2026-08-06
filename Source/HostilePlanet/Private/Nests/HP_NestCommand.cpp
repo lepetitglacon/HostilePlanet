@@ -2,6 +2,9 @@
 
 #include "Nests/HP_CreatureSpawner.h"
 #include "Nests/HP_BuildableNest.h"
+#include "Nests/HP_NestSchematic.h"
+#include "FGSchematicManager.h"
+#include "FGCharacterPlayer.h"
 #include "Command/CommandSender.h"
 #include "FGPlayerController.h"
 #include "FGCreatureSubsystem.h"
@@ -14,7 +17,7 @@
 AHP_NestCommand::AHP_NestCommand()
 {
 	CommandName = TEXT("nest");
-	Usage = FText::FromString(TEXT("/nest spawn [type] | list | force | clear | strength <n> [all] | faction <f> [all]"));
+	Usage = FText::FromString(TEXT("/nest spawn [type] | list | force | clear | unlock | strength <n> [all] | faction <f> [all]"));
 	MinNumberOfArguments = 1;
 	bOnlyUsableByPlayer = true;
 
@@ -35,6 +38,7 @@ EExecutionStatus AHP_NestCommand::ExecuteCommand_Implementation(UCommandSender* 
 	if (SubCommand == TEXT("list"))  return HandleList(Sender);
 	if (SubCommand == TEXT("force")) return HandleForce(Sender);
 	if (SubCommand == TEXT("clear")) return HandleClear(Sender);
+	if (SubCommand == TEXT("unlock")) return HandleUnlock(Sender);
 	if (SubCommand == TEXT("strength") || SubCommand == TEXT("faction"))
 	{
 		return HandleNestProperty(Sender, SubCommand, Arguments);
@@ -119,6 +123,41 @@ EExecutionStatus AHP_NestCommand::HandleSpawn(UCommandSender* Sender, const TArr
 		TEXT("Nid '%s' pose a %.0f m (%d-%d creatures, rayon %.0f m). Subsystem : %s."),
 		*RequestedType, NestDistance / 100.f, MinCreatures, MaxCreatures, NestSpawnRadius / 100.f,
 		bAutoRegistered ? TEXT("auto-enregistre") : TEXT("enregistrement force")),
+		FLinearColor::Green);
+	return EExecutionStatus::COMPLETED;
+}
+
+EExecutionStatus AHP_NestCommand::HandleUnlock(UCommandSender* Sender)
+{
+	// Filet de secours : normalement AHP_DevUnlockSubsystem a déjà tout débloqué au chargement.
+	// Reste utile si l'auto-déblocage est coupé, ou pour re-tester la chaîne à la main.
+	AFGPlayerController* PlayerController = Sender->GetPlayer();
+	if (!PlayerController)
+	{
+		Sender->SendChatMessage(TEXT("Cette commande doit etre lancee par un joueur."), FLinearColor::Red);
+		return EExecutionStatus::UNCOMPLETED;
+	}
+
+	AFGSchematicManager* SchematicManager = AFGSchematicManager::Get(PlayerController->GetWorld());
+	if (!SchematicManager)
+	{
+		Sender->SendChatMessage(TEXT("Gestionnaire de schematics introuvable."), FLinearColor::Red);
+		return EExecutionStatus::UNCOMPLETED;
+	}
+
+	if (SchematicManager->IsSchematicPurchased(UHP_NestSchematic::StaticClass()))
+	{
+		Sender->SendChatMessage(
+			TEXT("Nid deja debloque. Menu de construction (Q) > Organisation > Tours."),
+			FLinearColor::Yellow);
+		return EExecutionStatus::COMPLETED;
+	}
+
+	AFGCharacterPlayer* AccessInstigator = Cast<AFGCharacterPlayer>(PlayerController->GetControlledCharacter());
+	SchematicManager->GiveAccessToSchematic(UHP_NestSchematic::StaticClass(), AccessInstigator);
+
+	Sender->SendChatMessage(
+		TEXT("Nid debloque. Menu de construction (Q) > Organisation > Tours."),
 		FLinearColor::Green);
 	return EExecutionStatus::COMPLETED;
 }

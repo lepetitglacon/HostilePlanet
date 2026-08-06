@@ -125,15 +125,21 @@ public:
 	/** Nid le plus proche de `Location`, ou nullptr. Cible par défaut des cheats. */
 	static AHP_BuildableNest* FindNearest(const FVector& Location);
 
+	/**
+	 * Déclare la section « nests » du HUD de debug. Idempotent.
+	 *
+	 * Appelée au DÉMARRAGE DU MODULE, pas au premier nid : sinon « je n'ai pas encore posé de
+	 * nid » et « le système de nids n'est pas chargé » donnent le même écran — c'est-à-dire rien.
+	 * Un HUD de debug doit savoir dire « zéro ».
+	 */
+	static void EnsureDebugHudSection();
+
 private:
 	/** Le spawner possédé. SaveGame : s'il survit à la save on ne le recrée pas ; sinon BeginPlay le refait. */
 	UPROPERTY(SaveGame)
 	TObjectPtr<AHP_CreatureSpawner> mSpawner;
 
 	void SpawnNestSpawner();
-
-	/** Déclare la section « nests » du HUD de debug. Idempotent : le premier nid qui arrive suffit. */
-	static void EnsureDebugHudSection();
 
 	static TArray<TWeakObjectPtr<AHP_BuildableNest>> ActiveNests;
 };

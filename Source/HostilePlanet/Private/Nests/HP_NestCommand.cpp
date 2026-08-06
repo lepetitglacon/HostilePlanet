@@ -1,6 +1,7 @@
 #include "Nests/HP_NestCommand.h"
 
 #include "Nests/HP_CreatureSpawner.h"
+#include "Nests/HP_BuildableNest.h"
 #include "Command/CommandSender.h"
 #include "FGPlayerController.h"
 #include "FGCreatureSubsystem.h"
@@ -13,7 +14,7 @@
 AHP_NestCommand::AHP_NestCommand()
 {
 	CommandName = TEXT("nest");
-	Usage = FText::FromString(TEXT("/nest spawn [type] | list | force | clear - pose et pilote des nids de creatures"));
+	Usage = FText::FromString(TEXT("/nest spawn [type] | list | force | clear | strength <n> [all] | faction <f> [all]"));
 	MinNumberOfArguments = 1;
 	bOnlyUsableByPlayer = true;
 
@@ -34,6 +35,10 @@ EExecutionStatus AHP_NestCommand::ExecuteCommand_Implementation(UCommandSender* 
 	if (SubCommand == TEXT("list"))  return HandleList(Sender);
 	if (SubCommand == TEXT("force")) return HandleForce(Sender);
 	if (SubCommand == TEXT("clear")) return HandleClear(Sender);
+	if (SubCommand == TEXT("strength") || SubCommand == TEXT("faction"))
+	{
+		return HandleNestProperty(Sender, SubCommand, Arguments);
+	}
 
 	Sender->SendChatMessage(FString::Printf(TEXT("Sous-commande inconnue '%s'. Usage : %s"),
 		*SubCommand, *Usage.ToString()), FLinearColor::Red);
@@ -114,6 +119,89 @@ EExecutionStatus AHP_NestCommand::HandleSpawn(UCommandSender* Sender, const TArr
 		TEXT("Nid '%s' pose a %.0f m (%d-%d creatures, rayon %.0f m). Subsystem : %s."),
 		*RequestedType, NestDistance / 100.f, MinCreatures, MaxCreatures, NestSpawnRadius / 100.f,
 		bAutoRegistered ? TEXT("auto-enregistre") : TEXT("enregistrement force")),
+		FLinearColor::Green);
+	return EExecutionStatus::COMPLETED;
+}
+
+EExecutionStatus AHP_NestCommand::HandleNestProperty(UCommandSender* Sender, const FString& Property, const TArray<FString>& Arguments)
+{
+	AFGPlayerController* PlayerController = Sender->GetPlayer();
+	if (!PlayerController)
+	{
+		Sender->SendChatMessage(TEXT("Cette commande doit etre lancee par un joueur."), FLinearColor::Red);
+		return EExecutionStatus::UNCOMPLETED;
+	}
+
+	if (Arguments.Num() < 2)
+	{
+		Sender->SendChatMessage(
+			FString::Printf(TEXT("Usage : /nest %s <valeur> [all]"), *Property),
+			FLinearColor::Red);
+		return EExecutionStatus::BAD_ARGUMENTS;
+	}
+
+	// Par défaut le nid LE PLUS PROCHE : on règle celui qu'on a sous les yeux. `all` pour tous,
+	// pratique pour amorcer une carte entière avant de tester les attaques concurrentes (#34).
+	const bool bAll = Arguments.Num() >= 3 && Arguments[2].ToLower() == TEXT("all");
+	const FVector PlayerLocation = PlayerController->GetPawnLocation();
+
+	TArray<AHP_BuildableNest*> Targets;
+	if (bAll)
+	{
+		for (const TWeakObjectPtr<AHP_BuildableNest>& Weak : AHP_BuildableNest::GetAllNests())
+		{
+			if (AHP_BuildableNest* Nest = Weak.Get())
+			{
+				Targets.Add(Nest);
+			}
+		}
+	}
+	else if (AHP_BuildableNest* Nearest = AHP_BuildableNest::FindNearest(PlayerLocation))
+	{
+		Targets.Add(Nearest);
+	}
+
+	if (Targets.Num() == 0)
+	{
+		Sender->SendChatMessage(TEXT("Aucun nid pose. Construis-en un (menu de construction)."), FLinearColor::Yellow);
+		return EExecutionStatus::COMPLETED;
+	}
+
+	if (Property == TEXT("strength"))
+	{
+		const float Value = FCString::Atof(*Arguments[1]);
+		for (AHP_BuildableNest* Nest : Targets)
+		{
+			Nest->SetStrength(Value);
+		}
+		Sender->SendChatMessage(
+			FString::Printf(TEXT("Force -> %.1f sur %d nid(s)."), Targets[0]->GetStrength(), Targets.Num()),
+			FLinearColor::Green);
+		return EExecutionStatus::COMPLETED;
+	}
+
+	// faction
+	const FString Wanted = Arguments[1].ToLower();
+	EHP_NestFaction NewFaction = EHP_NestFaction::Neutral;
+	if (Wanted == TEXT("foret") || Wanted == TEXT("forest")) NewFaction = EHP_NestFaction::Forest;
+	else if (Wanted == TEXT("desert"))                       NewFaction = EHP_NestFaction::Desert;
+	else if (Wanted == TEXT("grottes") || Wanted == TEXT("cave")) NewFaction = EHP_NestFaction::Cave;
+	else if (Wanted == TEXT("marais") || Wanted == TEXT("swamp")) NewFaction = EHP_NestFaction::Swamp;
+	else if (Wanted != TEXT("neutre") && Wanted != TEXT("neutral"))
+	{
+		Sender->SendChatMessage(
+			TEXT("Factions : neutre | foret | desert | grottes | marais"),
+			FLinearColor::Red);
+		return EExecutionStatus::BAD_ARGUMENTS;
+	}
+
+	for (AHP_BuildableNest* Nest : Targets)
+	{
+		Nest->Faction = NewFaction;
+	}
+	Sender->SendChatMessage(
+		FString::Printf(TEXT("Faction -> %s sur %d nid(s)."),
+			*AHP_BuildableNest::FactionToString(NewFaction), Targets.Num()),
 		FLinearColor::Green);
 	return EExecutionStatus::COMPLETED;
 }

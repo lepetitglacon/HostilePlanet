@@ -18,6 +18,12 @@ class UCommandSender;
  *                        et s'ils sont bien enregistrés au FGCreatureSubsystem
  *   /nest force          force les spawners à portée à spawner (debug, évite d'attendre)
  *   /nest clear          détruit tous les nids HP et leurs créatures
+ *
+ * Et sur le BUILDABLE nid (AHP_BuildableNest), posé depuis le menu de construction — le nid le
+ * plus proche par défaut, `all` pour tous :
+ *
+ *   /nest strength <n> [all]   fixe la jauge de force (teste #32 sans attendre l'accumulation)
+ *   /nest faction <f> [all]    neutre | foret | desert | grottes | marais
  */
 UCLASS()
 class HOSTILEPLANET_API AHP_NestCommand : public AChatCommandInstance
@@ -53,4 +59,7 @@ private:
 	EExecutionStatus HandleList(UCommandSender* Sender);
 	EExecutionStatus HandleForce(UCommandSender* Sender);
 	EExecutionStatus HandleClear(UCommandSender* Sender);
+
+	/** `/nest strength <n> [all]` et `/nest faction <f> [all]` — nid le plus proche par défaut. */
+	EExecutionStatus HandleNestProperty(UCommandSender* Sender, const FString& Property, const TArray<FString>& Arguments);
 };

@@ -24,8 +24,13 @@ UHP_MaintenanceKitDescriptor::UHP_MaintenanceKitDescriptor()
 
 	// MESH CONVOYEUR : indispensable meme pour un item qu'on porte. Sans lui, l'item est invisible
 	// ou instable sur un tapis, dans un coffre, et quand il tombe au sol (mort d'un batiment).
+	// ⚠️ CHEMIN VERIFIE CONTRE LE DISQUE, pas devine. Le premier jet visait
+	// « Rotor/Mesh/SM_Rotor » — un sous-dossier Mesh/ qui existe pour d'autres pieces mais PAS pour
+	// le rotor, dont le mesh est a la racine et s'appelle SM_Rotor_01. Le seul signe etait une
+	// ligne d'erreur au chargement (« CDO Constructor ... Failed to find »), et un item sans mesh
+	// convoyeur se comporte mal sans jamais dire pourquoi.
 	static ConstructorHelpers::FObjectFinder<UStaticMesh> KitMesh(
-		TEXT("/Game/FactoryGame/Resource/Parts/Rotor/Mesh/SM_Rotor.SM_Rotor"));
+		TEXT("/Game/FactoryGame/Resource/Parts/Rotor/SM_Rotor_01.SM_Rotor_01"));
 	if (KitMesh.Succeeded())
 	{
 		mConveyorMesh = KitMesh.Object;

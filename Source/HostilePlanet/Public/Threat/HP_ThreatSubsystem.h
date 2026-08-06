@@ -201,11 +201,29 @@ public:
 	// --- Menace ressentie à un endroit --------------------------------------
 
 	/**
-	 * Menace perçue à une position = global (+ pression locale des nids, à venir).
-	 * C'est CETTE méthode que le bracelet doit appeler. Aujourd'hui == GetThreat().
+	 * Menace perçue à une position = socle GLOBAL + pression LOCALE.
+	 *
+	 * C'est CETTE méthode que le bracelet et les nids doivent appeler — jamais `GetThreat()`,
+	 * qui ne connaît pas la géographie. Un nid planté au fond d'une forêt vierge doit se charger
+	 * lentement même en fin de partie ; un nid collé à une raffinerie doit se charger vite même
+	 * tôt. C'est la différence entre « le joueur est avancé » et « le joueur me marche dessus ».
 	 */
 	UFUNCTION(BlueprintCallable, Category = "HostilePlanet|Threat")
 	float GetThreatAtLocation(const FVector& Location) const;
+
+	/**
+	 * Empreinte locale lissée autour d'une position (noyau 3×3 pondéré 1-2-4).
+	 *
+	 * Le lissage n'est pas cosmétique : sans lui, deux points distants d'un mètre de part et
+	 * d'autre d'une frontière de cellule renverraient des valeurs franchement différentes, et un
+	 * nid changerait d'avis en boucle selon le côté où l'on se tient.
+	 */
+	UFUNCTION(BlueprintCallable, Category = "HostilePlanet|Threat")
+	float GetLocalFootprint(const FVector& Location) const;
+
+	/** Poids de la pression locale dans la menace ressentie (le global est le socle). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HostilePlanet|Threat|Coeffs")
+	float WeightLocalPressure = 1.f;
 
 	UPROPERTY(BlueprintAssignable, Category = "HostilePlanet|Threat")
 	FHPOnThreatChanged OnThreatChanged;
@@ -260,12 +278,6 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HostilePlanet|Threat|Coeffs")
 	float WeightPlaytimeHours = 0.5f;
 
-	/**
-	 * Sonde les IDs de circuit de 0 à cette borne pour agréger la conso élec.
-	 * Contournement : AFGCircuitSubsystem n'expose pas d'énumération publique des circuits.
-	 */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HostilePlanet|Threat|Coeffs")
-	int32 MaxCircuitProbe = 1024;
 
 protected:
 	// AModSubsystem exige d'appeler Super sur BeginPlay/EndPlay.

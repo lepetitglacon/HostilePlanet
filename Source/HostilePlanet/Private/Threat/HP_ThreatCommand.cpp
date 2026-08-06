@@ -241,8 +241,15 @@ EExecutionStatus AHP_ThreatCommand::ExecuteCommand_Implementation(UCommandSender
 		}
 
 		const FVector Location = PlayerController->GetPawnLocation();
+
+		// On montre les DEUX termes, pas seulement le total : « 42 » ne dit pas si c'est parce
+		// que le joueur est avancé (socle global) ou parce qu'il campe sur une raffinerie
+		// (pression locale) — et c'est toute la question que cette commande sert à trancher.
 		Sender->SendChatMessage(
-			FString::Printf(TEXT("Threat ressenti ici = %.1f"), Threat->GetThreatAtLocation(Location)),
+			FString::Printf(TEXT("Threat ici = %.1f  (global %.1f + local %.1f)"),
+				Threat->GetThreatAtLocation(Location),
+				Threat->GetThreat(),
+				Threat->GetLocalFootprint(Location) * Threat->WeightLocalPressure),
 			FLinearColor::Green);
 		return EExecutionStatus::COMPLETED;
 	}

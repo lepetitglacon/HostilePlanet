@@ -6,8 +6,6 @@
 #include "Subsystem/SubsystemActorManager.h"
 
 #include "FGBuildableSubsystem.h"
-#include "FGCircuitSubsystem.h"
-#include "FGPowerCircuit.h"
 #include "FGGameState.h"
 #include "Buildables/FGBuildable.h"
 #include "Buildables/FGBuildableFactory.h"
@@ -78,31 +76,21 @@ FHPThreatBreakdown AHP_ThreatSubsystem::ComputeBreakdown() const
 		return Out;
 	}
 
-	// 1) Nombre de bâtiments placés.
-	if (AFGBuildableSubsystem* BuildableSub = AFGBuildableSubsystem::Get(World))
+	// 1) et 2) LA GRILLE EST LA SOURCE, LE GLOBAL EN EST LA SOMME (décision de roadmap).
+	//
+	// Avant : un `GetAllBuildablesRef().Num()` complet plus une sonde des IDs de circuit de 0 à
+	// 1024 — deux parcours indépendants, refaits toutes les 2 s, qui pouvaient diverger de la
+	// grille sans que rien ne le signale. Maintenant on additionne des cellules déjà tenues à
+	// jour par le tourniquet (#18) : un seul système, et un coût qui suit le nombre de CELLULES
+	// (quelques centaines) au lieu du nombre de bâtiments (des dizaines de milliers).
+	for (const TPair<FIntPoint, FHP_ThreatCell>& Pair : Grid.GetCells())
 	{
-		Out.NumBuildings = BuildableSub->GetAllBuildablesRef().Num();
+		Out.NumBuildings += Pair.Value.NumBuildables;
+		Out.PowerConsumedMW += Pair.Value.PowerActiveMW;
 	}
 
-	// 2) Conso électrique du réseau entier.
-	//    Pas d'énumération publique des circuits -> on sonde les IDs séquentiels et on somme
-	//    la conso de chaque UFGPowerCircuit trouvé. FindCircuit renvoie null pour un ID absent.
-	if (AFGCircuitSubsystem* CircuitSub = AFGCircuitSubsystem::Get(World))
-	{
-		float TotalMW = 0.f;
-		for (int32 CircuitId = 0; CircuitId <= MaxCircuitProbe; ++CircuitId)
-		{
-			if (UFGPowerCircuit* PowerCircuit = CircuitSub->FindCircuit<UFGPowerCircuit>(CircuitId))
-			{
-				FPowerCircuitStats Stats;
-				PowerCircuit->GetStats(Stats);
-				TotalMW += Stats.PowerConsumed;
-			}
-		}
-		Out.PowerConsumedMW = TotalMW;
-	}
-
-	// 3) Durée de partie (secondes -> heures).
+	// 3) Durée de partie (secondes -> heures). SEUL terme qui reste purement global : le temps de
+	//    jeu n'appartient à aucun endroit de la carte, on ne peut pas l'imputer à une cellule.
 	if (AFGGameState* GameState = World->GetGameState<AFGGameState>())
 	{
 		Out.PlaytimeHours = GameState->GetTotalPlayDuration() / 3600.f;
@@ -579,11 +567,51 @@ void AHP_ThreatSubsystem::DrawGridDebug(const FIntPoint& Center, float Z)
 	bGridDebugHasDrawn = true;
 }
 
+float AHP_ThreatSubsystem::GetLocalFootprint(const FVector& Location) const
+{
+	const FIntPoint Center = FHP_ThreatGrid::LocationToCell(Location);
+
+	// Noyau 3×3 pondéré : le centre pèse 4, les côtés 2, les diagonales 1 (somme = 16). Une
+	// approximation de gaussienne, la plus simple qui ne privilégie pas les axes.
+	static constexpr int32 Kernel[3][3] = {
+		{ 1, 2, 1 },
+		{ 2, 4, 2 },
+		{ 1, 2, 1 }
+	};
+
+	float Weighted = 0.f;
+	float TotalWeight = 0.f;
+
+	for (int32 DX = -1; DX <= 1; ++DX)
+	{
+		for (int32 DY = -1; DY <= 1; ++DY)
+		{
+			const float Weight = static_cast<float>(Kernel[DX + 1][DY + 1]);
+			TotalWeight += Weight;
+
+			// On divise par le poids TOTAL, cellules absentes comprises. C'est voulu : une usine
+			// isolée voit sa valeur atténuée sur ses bords, et la pression décroît doucement en
+			// s'en éloignant au lieu de tomber d'un coup au premier pas hors de la cellule.
+			// Ne diviser que par le poids des cellules existantes annulerait exactement le
+			// lissage là où on en a besoin — à la frontière.
+			if (const FHP_ThreatCell* Cell = Grid.Find(FIntPoint(Center.X + DX, Center.Y + DY)))
+			{
+				Weighted += Weight * Cell->Footprint;
+			}
+		}
+	}
+
+	return (TotalWeight > 0.f) ? (Weighted / TotalWeight) : 0.f;
+}
+
 float AHP_ThreatSubsystem::GetThreatAtLocation(const FVector& Location) const
 {
-	// Modèle "Global + pression locale" : la grille existe (#15/#16) mais n'est pas encore lue
-	// ici — la menace locale (valeur de cellule + flou 3×3) est la carte #19.
-	return CurrentThreat;
+	// Modèle "Global + pression locale" de la roadmap, littéralement : le global est le SOCLE
+	// (l'avancement du joueur, ressenti partout) et la grille ajoute la SURCHARGE là où il pèse.
+	// Pas de double comptage à craindre : le global est une valeur inertielle bornée à MaxThreat,
+	// la locale une empreinte de cellule — deux grandeurs différentes, pas la même comptée deux fois.
+	const float Local = GetLocalFootprint(Location) * WeightLocalPressure;
+	return FMath::Clamp(CurrentThreat + Local, 0.f, MaxThreat);
 }
 
 void AHP_ThreatSubsystem::RecomputeThreat()

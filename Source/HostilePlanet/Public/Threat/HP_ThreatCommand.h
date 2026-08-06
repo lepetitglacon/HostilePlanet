@@ -11,7 +11,7 @@
  *   /threat get         -> affiche la valeur globale actuelle
  *   /threat set <n>     -> force la valeur globale (clampée) ET met le calcul auto en pause
  *   /threat add <n>     -> ajoute n (peut être négatif), met l'auto en pause
- *   /threat here        -> menace ressentie à ta position (global + pression locale à venir)
+ *   /threat here        -> menace ressentie ici = socle global + pression locale (détaillée)
  *   /threat auto on|off -> (ré)active ou fige le calcul auto de l'empreinte
  *   /threat breakdown   -> détaille l'empreinte terme par terme (pour régler les coefficients)
  *   /threat grid        -> les 8 cellules qui pèsent le plus (coords, bâtiments, MW, empreinte)

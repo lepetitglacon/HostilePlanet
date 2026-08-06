@@ -115,8 +115,9 @@ EExecutionStatus AHP_ThreatCommand::ExecuteCommand_Implementation(UCommandSender
 			Threat->SetGridDebugDraw(bEnable);
 			Sender->SendChatMessage(
 				bEnable
-					? FString::Printf(TEXT("Calque grille ON (%d cellules autour de toi) : vert = ta cellule, jaune = occupee, gris = vide."),
-						(2 * Threat->GridDebugRadiusCells + 1) * (2 * Threat->GridDebugRadiusCells + 1))
+					? FString::Printf(TEXT("Calque grille ON (%d cellules) : gris = pas de donnees, vert -> jaune -> rouge = menace (rouge a %.0f). Ta cellule = celle avec des parois."),
+						(2 * Threat->GridDebugRadiusCells + 1) * (2 * Threat->GridDebugRadiusCells + 1),
+						Threat->GridDebugFootprintForRed)
 					: FString(TEXT("Calque grille OFF.")),
 				FLinearColor::Green);
 			return EExecutionStatus::COMPLETED;

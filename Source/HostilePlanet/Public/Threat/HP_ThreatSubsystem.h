@@ -186,6 +186,18 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HostilePlanet|Threat|Debug")
 	float GridDebugThickness = 6.f;
 
+	/**
+	 * Empreinte de cellule à partir de laquelle le calque affiche du ROUGE (l'échelle va de vert
+	 * à rouge en passant par jaune). Ce n'est pas un seuil de gameplay : rien dans le mod ne lit
+	 * cette valeur, elle ne règle que la lisibilité du calque. À retoucher à l'œil quand les
+	 * coefficients d'empreinte bougeront.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HostilePlanet|Threat|Debug")
+	float GridDebugFootprintForRed = 10.f;
+
+	/** Couleur d'une cellule sur le calque : gris = pas de données, puis vert -> jaune -> rouge. */
+	FLinearColor GridDebugColorFor(const FHP_ThreatCell* Data) const;
+
 	// --- Menace ressentie à un endroit --------------------------------------
 
 	/**
@@ -309,12 +321,16 @@ private:
 	bool bGridDebugHasDrawn = false;
 
 	/**
-	 * Nombre de cellules au moment du dernier tracé. Sert de détecteur de changement à moindre
-	 * coût : si le joueur pose une machine dans une cellule vierge, la couleur doit suivre sans
-	 * attendre qu'il franchisse une frontière. Comparer un entier évite de repeindre à chaque
-	 * recalcul (toutes les 2 s), ce qui annulerait tout l'intérêt des traits persistants.
+	 * Compteur incrémenté à chaque fois que le CONTENU de la grille change (empreinte recalculée,
+	 * rescan). Détecteur de changement à moindre coût pour le calque : maintenant que la couleur
+	 * dépend de l'empreinte, ajouter une machine à une cellule déjà occupée doit repeindre —
+	 * comparer le nombre de cellules ne l'aurait pas vu. Comparer un entier évite en même temps
+	 * de repeindre toutes les 2 s pour rien, ce qui annulerait l'intérêt des traits persistants.
 	 */
-	int32 GridDebugLastCellCount = -1;
+	uint32 GridRevision = 0;
+
+	/** Révision de la grille au moment du dernier tracé du calque. */
+	uint32 GridDebugLastRevision = 0;
 
 	/**
 	 * Calque de debug actif ? NON persisté et hors `UPROPERTY(SaveGame)` : recharger une partie

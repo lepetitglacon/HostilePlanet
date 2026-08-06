@@ -18,7 +18,8 @@
  *   /threat grid all    -> idem, plafonné à 20 lignes
  *   /threat grid here   -> détail de la cellule où tu te trouves, étendue verticale comprise
  *   /threat grid show [on|off] -> calque 3D : dessine les limites des cellules autour de toi
- *                          (sans argument : bascule). Vert = ta cellule, jaune = occupée, gris = vide.
+ *                          (sans argument : bascule). Gris = pas de données, vert -> jaune -> rouge
+ *                          = menace de la cellule. Ta cellule est celle habillée de parois.
  *   /threat grid rebuild -> force un rescan complet du monde (filet de secours)
  *
  * Permet de piloter/observer le Threat à la main. Lit/écrit AHP_ThreatSubsystem.

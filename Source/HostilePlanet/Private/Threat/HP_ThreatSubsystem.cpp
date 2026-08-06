@@ -165,6 +165,9 @@ void AHP_ThreatSubsystem::RebuildGrid()
 		Cell.Footprint = Cell.NumBuildables * WeightBuildings + Cell.PowerNominalMW * WeightPowerMW;
 		Cell.bDirty = false;
 	}
+
+	// Un rescan repart de zéro : tout a potentiellement changé, le calque doit se repeindre.
+	++GridRevision;
 }
 
 float AHP_ThreatSubsystem::GetBuildableNominalPowerMW(const AFGBuildable* Buildable)
@@ -247,6 +250,7 @@ void AHP_ThreatSubsystem::RefreshDirtyCells()
 	if (NumRefreshed > 0)
 	{
 		Grid.PruneEmptyCells();
+		++GridRevision;
 	}
 }
 
@@ -276,6 +280,26 @@ void AHP_ThreatSubsystem::SetGridDebugDraw(bool bEnabled)
 	World->GetTimerManager().SetTimer(
 		GridDebugTimerHandle, this, &AHP_ThreatSubsystem::GridDebugTick,
 		FMath::Max(GridDebugCheckInterval, 0.05f), /*bLoop=*/true);
+}
+
+FLinearColor AHP_ThreatSubsystem::GridDebugColorFor(const FHP_ThreatCell* Data) const
+{
+	// Pas de données = pas de couleur. Distinguer « je n'ai rien mesuré ici » de « j'ai mesuré
+	// zéro » compte : le stockage est creux, la plupart des cellules du monde n'existent tout
+	// simplement pas, et une cellule verte voudrait dire « vérifiée, calme » — ce serait faux.
+	if (!Data || Data->IsEmpty())
+	{
+		return FLinearColor(0.25f, 0.25f, 0.25f);
+	}
+
+	const float Scale = FMath::Max(GridDebugFootprintForRed, KINDA_SMALL_NUMBER);
+	const float T = FMath::Clamp(Data->Footprint / Scale, 0.f, 1.f);
+
+	// Vert -> jaune -> rouge. Deux interpolations et pas une seule vert->rouge : une lerp directe
+	// passe par un brun terne au milieu, exactement là où se trouvent la plupart des cellules.
+	return (T < 0.5f)
+		? FMath::Lerp(FLinearColor::Green, FLinearColor::Yellow, T * 2.f)
+		: FMath::Lerp(FLinearColor::Yellow, FLinearColor::Red, (T - 0.5f) * 2.f);
 }
 
 void AHP_ThreatSubsystem::ClearGridDebugLines()
@@ -318,7 +342,7 @@ void AHP_ThreatSubsystem::GridDebugTick()
 	if (bGridDebugHasDrawn
 		&& PlayerCell == GridDebugCenter
 		&& FMath::Abs(WantedZ - GridDebugLastZ) < GridDebugRedrawZDelta
-		&& Grid.NumCells() == GridDebugLastCellCount)
+		&& GridRevision == GridDebugLastRevision)
 	{
 		return;
 	}
@@ -368,17 +392,10 @@ void AHP_ThreatSubsystem::DrawGridDebug(const FIntPoint& Center, float Z)
 			const float MaxX = MinX + FHP_ThreatGrid::CellSizeCm;
 			const float MaxY = MinY + FHP_ThreatGrid::CellSizeCm;
 
-			// Trois états lisibles d'un coup d'œil : où je suis, où je pèse, où il n'y a rien.
+			// La couleur porte UNE information : la menace de la cellule. Elle ne sert plus à
+			// repérer le joueur — ses parois pleine hauteur le font déjà, et de plus loin.
 			const FHP_ThreatCell* Data = Grid.Find(Cell);
-			FLinearColor Color = FLinearColor(0.25f, 0.25f, 0.25f); // cellule vide
-			if (Cell == PlayerCell)
-			{
-				Color = FLinearColor::Green;
-			}
-			else if (Data && !Data->IsEmpty())
-			{
-				Color = FLinearColor::Yellow;
-			}
+			const FLinearColor Color = GridDebugColorFor(Data);
 
 			// Anneau horizontal de la cellule, à une altitude donnée.
 			auto DrawRing = [&](float RingZ)
@@ -443,7 +460,7 @@ void AHP_ThreatSubsystem::DrawGridDebug(const FIntPoint& Center, float Z)
 
 	GridDebugCenter = Center;
 	GridDebugLastZ = Z;
-	GridDebugLastCellCount = Grid.NumCells();
+	GridDebugLastRevision = GridRevision;
 	bGridDebugHasDrawn = true;
 }
 

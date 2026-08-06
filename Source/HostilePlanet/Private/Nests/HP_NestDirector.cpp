@@ -7,6 +7,8 @@
 #include "FGCreatureSubsystem.h"
 #include "FGAtmosphereVolume.h"
 #include "Atmosphere/UFGBiome.h"
+#include "FGGamePhaseManager.h"
+#include "FGGamePhase.h"
 
 #include "Components/LineBatchComponent.h"
 #include "EngineUtils.h"
@@ -95,8 +97,8 @@ void AHP_NestDirector::BeginPlay()
 					GetActiveAssaultCount(), MaxConcurrentAssaults, GetCooldownRemaining()));
 			}
 
-			NestHudCache.Add(FString::Printf(TEXT("nids %d charges  (dont %d promus)  |  %d en memoire"),
-				UHP_NestComponent::GetAll().Num(), PromotedCount, GetRememberedNestCount()));
+			NestHudCache.Add(FString::Printf(TEXT("nids %d charges  (dont %d promus, %d renforces)  |  %d en memoire"),
+				UHP_NestComponent::GetAll().Num(), PromotedCount, ReinforcedCount, GetRememberedNestCount()));
 
 			// Le soulagement ne se voit nulle part ailleurs : un nid qui n'accumule plus ressemble
 			// a un nid casse. Cette ligne est la difference entre « ca marche » et « c'est buggue ».
@@ -480,6 +482,88 @@ FString AHP_NestDirector::GetBiomeNameAt(const FVector& Location)
 	return DebugName.IsNone() ? Best->mBiome->GetName() : DebugName.ToString();
 }
 
+int32 AHP_NestDirector::GetGamePhaseIndex() const
+{
+	AFGGamePhaseManager* PhaseManager = AFGGamePhaseManager::Get(GetWorld());
+	if (!PhaseManager)
+	{
+		return -1;
+	}
+
+	UFGGamePhase* Phase = PhaseManager->GetCurrentGamePhase();
+	return Phase ? PhaseManager->GetGamePhaseIndexFromGamePhase(Phase) : -1;
+}
+
+FInt32Interval AHP_NestDirector::GetTargetPopulation() const
+{
+	if (PopulationByPhase.Num() == 0)
+	{
+		return FInt32Interval(1, 1);
+	}
+
+	// Phase inconnue (gestionnaire pas encore la, tres tot au chargement) : on prend la premiere
+	// entree. Sous-estimer est le bon defaut — on ne veut pas d'une carte de fin de partie posee
+	// sur un joueur qui vient d'atterrir parce que la lecture a echoue une fois.
+	const int32 PhaseIndex = GetGamePhaseIndex();
+	const int32 Clamped = FMath::Clamp(PhaseIndex, 0, PopulationByPhase.Num() - 1);
+	return PopulationByPhase[Clamped];
+}
+
+bool AHP_NestDirector::ReinforceSpawner(AFGCreatureSpawner* Spawner)
+{
+	if (!IsValid(Spawner) || !bReinforceSpawners)
+	{
+		return false;
+	}
+
+	const FInt32Interval Target = GetTargetPopulation();
+	const int32 WantedMin = FMath::Max(1, Target.Min);
+	const int32 WantedMax = FMath::Max(WantedMin, Target.Max);
+
+	// La propriete est PROTECTED : inaccessible en C++ depuis ici, et un spawner etant un acteur du
+	// niveau, ni le sous-classement ni l'heritage ne sont sur la table. Le systeme de proprietes,
+	// lui, adresse la memoire par le nom declare dans l'UPROPERTY — il ignore public/protected.
+	// Resolue UNE fois : c'est la meme classe pour tous les spawners de la carte.
+	static FStructProperty* NumberProperty = nullptr;
+	static bool bPropertyResolved = false;
+	if (!bPropertyResolved)
+	{
+		bPropertyResolved = true;
+		NumberProperty = FindFProperty<FStructProperty>(
+			AFGCreatureSpawner::StaticClass(), TEXT("mNumberOfCreatures"));
+	}
+
+	if (!NumberProperty || NumberProperty->Struct != TBaseStructure<FInt32Interval>::Get())
+	{
+		// Le jeu a renomme ou retype la propriete : on ne renforce plus, et on ne casse rien.
+		// Le mod continue de tourner avec les populations d'origine.
+		return false;
+	}
+
+	FInt32Interval* Number = NumberProperty->ContainerPtrToValuePtr<FInt32Interval>(Spawner);
+	if (!Number)
+	{
+		return false;
+	}
+
+	// ON NE REDUIT JAMAIS. Certains spawners du jeu sont deja genereux (une meute dans une grotte) ;
+	// les ramener a notre intervalle serait AFFAIBLIR la carte au nom de la durcir.
+	if (Number->Min >= WantedMin && Number->Max >= WantedMax)
+	{
+		return false;
+	}
+
+	Number->Min = FMath::Max(Number->Min, WantedMin);
+	Number->Max = FMath::Max(Number->Max, WantedMax);
+
+	// PopulateSpawnData redimensionne la liste interne : sans cet appel, la nouvelle valeur ne
+	// serait lue qu'a la prochaine initialisation du spawner, c'est-a-dire peut-etre jamais.
+	Spawner->PopulateSpawnData();
+
+	++ReinforcedCount;
+	return true;
+}
+
 EHP_NestFaction AHP_NestDirector::ResolveFaction(const FVector& Location, const TSubclassOf<AFGCreature>& CreatureClass)
 {
 	// 1. Le biome. On teste par mot-cle sur le nom : les assets s'appellent Biome_Atmosphere_Swamp,
@@ -567,6 +651,28 @@ void AHP_NestDirector::PromoteWorldSpawners()
 		return;
 	}
 
+	// LE JOUEUR VIENT DE FRANCHIR UNE PHASE : la carte se durcit derriere lui, y compris la ou il
+	// est deja passe. On repasse donc sur les spawners DEJA promus, que la promotion ignore par
+	// construction (elle ne voit que les nouveaux).
+	//
+	// Compare a un delegue sur mOnCurrentGamePhaseUpdated : ce sondage-ci tourne toutes les 5 s,
+	// coute une comparaison d'entiers, et surtout il ne peut pas rater l'evenement — un delegue
+	// branche apres le franchissement, ou perdu au chargement d'une sauvegarde, laisserait la
+	// carte figee a l'ancienne phase sans que rien ne le signale.
+	const int32 CurrentPhase = GetGamePhaseIndex();
+	if (bReinforceSpawners && CurrentPhase != LastAppliedPhase)
+	{
+		LastAppliedPhase = CurrentPhase;
+
+		for (const TWeakObjectPtr<UHP_NestComponent>& Weak : UHP_NestComponent::GetAll())
+		{
+			if (UHP_NestComponent* Nest = Weak.Get())
+			{
+				ReinforceSpawner(Nest->GetLinkedSpawner());
+			}
+		}
+	}
+
 	int32 Promoted = 0;
 	for (const FSpawnerInfo& Info : CreatureSubsystem->GetAllSpawners())
 	{
@@ -604,6 +710,11 @@ void AHP_NestDirector::PromoteWorldSpawners()
 		if (UHP_NestComponent* Nest = UHP_NestComponent::FindOrAdd(Spawner))
 		{
 			++Promoted;
+
+			// La population se regle A LA PROMOTION, donc une fois par spawner et par session :
+			// c'est le seul moment ou l'on tient le spawner juste apres son chargement et avant
+			// qu'il ait fait apparaitre quoi que ce soit.
+			ReinforceSpawner(Spawner);
 
 			// La faction est posee A LA PROMOTION et pas relue ensuite : un nid ne change pas de
 			// biome. RestoreNestState (appele dans le BeginPlay du composant, donc DEJA passe ici)

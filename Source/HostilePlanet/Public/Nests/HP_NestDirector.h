@@ -294,6 +294,61 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HostilePlanet|Nests|Director")
 	bool bPromoteWorldSpawners = true;
 
+	// --- Renforcement des spawners de la carte -------------------------------
+	// Coffee Stain pose un ou deux hogs sur un gisement : de quoi signaler « attention » sans
+	// jamais interdire l'accès. Or ici une ressource gardée doit se MÉRITER — poser un mineur en
+	// zone hostile, c'est prendre le lieu à quelqu'un. Deux bestioles ne racontent pas ça.
+	//
+	// On modifie le spawner DU JEU plutôt que d'ajouter les nôtres à côté : lui seul sait faire
+	// apparaître et disparaître ses créatures avec la distance et les faire revenir après N jours.
+	// Doubler ce travail donnerait deux populations qui s'ignorent au même endroit.
+
+	/** Renforcer la population des spawners promus ? */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HostilePlanet|Nests|Population")
+	bool bReinforceSpawners = true;
+
+	/**
+	 * Population visée par spawner, UNE ENTRÉE PAR PHASE du Space Elevator.
+	 *
+	 * LA PHASE MESURE L'ÉQUIPEMENT DU JOUEUR, et c'est pour ça qu'elle sert d'échelle. Un joueur
+	 * qui monte dans les tiers a des armes, de l'énergie, des murs : la carte peut se durcir sans
+	 * devenir injuste. Et celui qui traîne en phase 1 n'est jamais puni de jouer lentement — ce
+	 * qu'une échelle par temps écoulé ou par taille de base ferait inévitablement.
+	 *
+	 * On LIT la phase, on ne l'écrit jamais : `SetGamePhaseFromGamePhaseIndex()` ferait réellement
+	 * avancer le Space Elevator du joueur, déblocages et messages narratifs compris.
+	 *
+	 * Au-delà de la dernière entrée, c'est la dernière qui s'applique — le tableau n'a donc pas
+	 * besoin de suivre le jeu s'il ajoute une phase.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HostilePlanet|Nests|Population")
+	TArray<FInt32Interval> PopulationByPhase = {
+		FInt32Interval(5, 10),   // phase 1 — le joueur a un fusil à clous et trois plaques
+		FInt32Interval(7, 13),   // phase 2
+		FInt32Interval(9, 17),   // phase 3
+		FInt32Interval(12, 22),  // phase 4
+		FInt32Interval(15, 28)   // phase 5 et au-delà
+	};
+
+	/** Population visée à la phase courante. */
+	FInt32Interval GetTargetPopulation() const;
+
+	/** Indice de phase du jeu (0 = première), -1 si le gestionnaire est introuvable. */
+	int32 GetGamePhaseIndex() const;
+
+	/**
+	 * Porte la population d'un spawner à l'intervalle voulu. False s'il n'y avait rien à faire.
+	 *
+	 * ⚠️ `mNumberOfCreatures` est PROTECTED sur `AFGCreatureSpawner`, et un spawner est un acteur
+	 * du NIVEAU : on ne peut ni le sous-classer ni en hériter, les deux échappatoires habituelles.
+	 * On passe donc par le système de propriétés d'Unreal, qui adresse la mémoire par le nom de
+	 * l'UPROPERTY et ignore la notion d'accès C++. Même mur que `mRecipes` sur les recettes.
+	 */
+	bool ReinforceSpawner(class AFGCreatureSpawner* Spawner);
+
+	/** Spawners renforcés depuis le début de la partie (observabilité). */
+	int32 GetReinforcedCount() const { return ReinforcedCount; }
+
 
 	/** Secondes restantes avant qu'un nouvel assaut soit autorisé (0 = tout de suite). */
 	float GetCooldownRemaining() const;
@@ -411,6 +466,11 @@ private:
 
 	/** Nombre de spawners promus depuis le début de la partie (observabilité). */
 	int32 PromotedCount = 0;
+
+	int32 ReinforcedCount = 0;
+
+	/** Phase appliquée au dernier passage, pour repérer un changement sans y brancher un délégué. */
+	int32 LastAppliedPhase = -1;
 
 	/** Où en est le tourniquet dans le registre des nids. */
 	int32 AccumulateCursor = 0;

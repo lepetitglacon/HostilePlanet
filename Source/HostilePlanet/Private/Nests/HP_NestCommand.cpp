@@ -20,7 +20,7 @@
 AHP_NestCommand::AHP_NestCommand()
 {
 	CommandName = TEXT("nest");
-	Usage = FText::FromString(TEXT("/nest spawn [type] | list | force | clear | unlock | attack | kill | biome | grudge [n] | scan | debug show | director on|off | auto on|off | strength <n> [all] | faction <f> [all]"));
+	Usage = FText::FromString(TEXT("/nest spawn [type] | list | force | clear | unlock | attack | kill | biome | grudge [n] | pop [min] [max] | scan | debug show | director on|off | auto on|off | strength <n> [all] | faction <f> [all]"));
 	MinNumberOfArguments = 1;
 	bOnlyUsableByPlayer = true;
 
@@ -46,6 +46,7 @@ EExecutionStatus AHP_NestCommand::ExecuteCommand_Implementation(UCommandSender* 
 	if (SubCommand == TEXT("kill"))  return HandleKill(Sender);
 	if (SubCommand == TEXT("biome")) return HandleBiome(Sender);
 	if (SubCommand == TEXT("grudge")) return HandleGrudge(Sender, Arguments);
+	if (SubCommand == TEXT("pop")) return HandlePopulation(Sender, Arguments);
 	if (SubCommand == TEXT("scan")) return HandleScan(Sender, Arguments);
 	if (SubCommand == TEXT("debug"))
 	{
@@ -264,6 +265,71 @@ EExecutionStatus AHP_NestCommand::HandleAttack(UCommandSender* Sender)
 		FString::Printf(TEXT("Assaut lance : %d creature(s) vers la cellule (%d,%d). Force restante %.1f."),
 			Sent, Nest->LastTargetCell.X, Nest->LastTargetCell.Y, Nest->GetStrength()),
 		FLinearColor::Green);
+	return EExecutionStatus::COMPLETED;
+}
+
+EExecutionStatus AHP_NestCommand::HandlePopulation(UCommandSender* Sender, const TArray<FString>& Arguments)
+{
+	// `/nest pop` : etat. `/nest pop <min> [max]` : regle et REAPPLIQUE tout de suite a tous les
+	// nids charges. Regler sans reappliquer obligerait a recharger la partie entre deux essais,
+	// c'est-a-dire a ne jamais comparer deux valeurs dans la meme session.
+	AHP_NestDirector* Director = AHP_NestDirector::Get(this);
+	if (!Director)
+	{
+		Sender->SendChatMessage(TEXT("Director introuvable."), FLinearColor::Red);
+		return EExecutionStatus::UNCOMPLETED;
+	}
+
+	if (Arguments.Num() >= 2)
+	{
+		const int32 NewMin = FMath::Max(1, FCString::Atoi(*Arguments[1]));
+		const int32 NewMax = (Arguments.Num() >= 3) ? FMath::Max(NewMin, FCString::Atoi(*Arguments[2])) : NewMin;
+
+		// On ecrase l'entree de la phase COURANTE, pas tout le tableau : c'est celle qu'on est en
+		// train d'observer en jeu, et les autres phases restent reglables independamment.
+		const int32 PhaseIndex = FMath::Clamp(Director->GetGamePhaseIndex(), 0,
+			FMath::Max(0, Director->PopulationByPhase.Num() - 1));
+		if (Director->PopulationByPhase.IsValidIndex(PhaseIndex))
+		{
+			Director->PopulationByPhase[PhaseIndex] = FInt32Interval(NewMin, NewMax);
+		}
+		Director->bReinforceSpawners = true;
+
+		int32 Applied = 0;
+		for (const TWeakObjectPtr<UHP_NestComponent>& Weak : UHP_NestComponent::GetAll())
+		{
+			UHP_NestComponent* Nest = Weak.Get();
+			if (IsValid(Nest) && Director->ReinforceSpawner(Nest->GetLinkedSpawner()))
+			{
+				++Applied;
+			}
+		}
+
+		Sender->SendChatMessage(
+			FString::Printf(TEXT("Population %d-%d pour la phase %d. Applique a %d nid(s) charge(s) sur %d."),
+				NewMin, NewMax, PhaseIndex + 1, Applied, UHP_NestComponent::GetAll().Num()),
+			FLinearColor::Green);
+		Sender->SendChatMessage(
+			TEXT("  Les creatures deja apparues ne se dedoublent pas : le renfort se voit au prochain spawn du lieu."),
+			FLinearColor::White);
+		return EExecutionStatus::COMPLETED;
+	}
+
+	const FInt32Interval Target = Director->GetTargetPopulation();
+	Sender->SendChatMessage(
+		FString::Printf(TEXT("Phase %d -> population %d-%d par spawner | %d renforce(s) cette session | renfort %s"),
+			Director->GetGamePhaseIndex() + 1, Target.Min, Target.Max,
+			Director->GetReinforcedCount(), Director->bReinforceSpawners ? TEXT("ON") : TEXT("OFF")),
+		FLinearColor::White);
+
+	// La table entiere : c'est elle qu'on regle, autant la voir d'un coup d'oeil.
+	for (int32 i = 0; i < Director->PopulationByPhase.Num(); ++i)
+	{
+		Sender->SendChatMessage(
+			FString::Printf(TEXT("  phase %d : %d-%d"), i + 1,
+				Director->PopulationByPhase[i].Min, Director->PopulationByPhase[i].Max),
+			FLinearColor::White);
+	}
 	return EExecutionStatus::COMPLETED;
 }
 

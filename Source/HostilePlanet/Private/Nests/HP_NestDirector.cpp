@@ -103,9 +103,21 @@ void AHP_NestDirector::BeginPlay()
 			if (Reliefs.Num() > 0)
 			{
 				const APawn* ReliefPawn = World ? UGameplayStatics::GetPlayerPawn(World, 0) : nullptr;
-				const float Here = ReliefPawn ? GetAccumulationMultiplierAt(ReliefPawn->GetActorLocation()) : 1.f;
+				const float Here = ReliefPawn ? GetReliefMultiplierAt(ReliefPawn->GetActorLocation()) : 1.f;
 				NestHudCache.Add(FString::Printf(TEXT("soulagement %d zone(s)  |  ici accumulation x%.2f"),
 					Reliefs.Num(), Here));
+			}
+
+			// La rancune est INVISIBLE sur le terrain : rien ne distingue a l'oeil un nid qui monte
+			// deux fois plus vite. Sans cette ligne, l'escalade passerait pour un dereglement.
+			for (const FHP_FactionGrievance& Grievance : Grievances)
+			{
+				if (Grievance.NestsLost > 0)
+				{
+					NestHudCache.Add(FString::Printf(TEXT("rancune %-7s %d nid(s) perdu(s) -> x%.2f"),
+						*UHP_NestComponent::FactionToString(Grievance.Faction),
+						Grievance.NestsLost, GetGrievanceMultiplier(Grievance.Faction)));
+				}
 			}
 
 			const APawn* Pawn = World ? UGameplayStatics::GetPlayerPawn(World, 0) : nullptr;
@@ -310,7 +322,12 @@ void AHP_NestDirector::DestroyNest(UHP_NestComponent* Nest)
 	State.bDestroyed = true;
 	State.Strength = 0.f;
 
-	// 2. Le soulagement regional. Son rayon depasse le territoire du nid mort : ses voisins
+	// 2. La faction retient le coup (#37, envers du soulagement). C'est ici, dans la destruction,
+	//    que se decide l'escalade : les nids RESTANTS du meme biome monteront plus vite. Detruire
+	//    un nid n'est donc pas un grignotage gratuit — c'est le debut d'un travail a finir.
+	SetNestsLost(Nest->Faction, GetNestsLost(Nest->Faction) + 1);
+
+	// 3. Le soulagement regional. Son rayon depasse le territoire du nid mort : ses voisins
 	//    immediats faisaient partie du meme ensemble, et c'est la region entiere qui doit se
 	//    ressentir de la perte — sinon detruire un nid parmi cinq ne se remarque pas.
 	if (ReliefDuration > 0.f && TerritoryRadius > 0.f)
@@ -324,7 +341,7 @@ void AHP_NestDirector::DestroyNest(UHP_NestComponent* Nest)
 		Reliefs.Add(Relief);
 	}
 
-	// 3. Retour immediat : les creatures du nid disparaissent. Le spawner vanilla, lui, reste et
+	// 4. Retour immediat : les creatures du nid disparaissent. Le spawner vanilla, lui, reste et
 	//    refera de la faune plus tard — c'est voulu. Ce que le joueur vient de tuer, c'est
 	//    l'organisation d'un lieu, pas les animaux de la region.
 	if (AFGCreatureSpawner* Spawner = Nest->GetLinkedSpawner())
@@ -332,14 +349,57 @@ void AHP_NestDirector::DestroyNest(UHP_NestComponent* Nest)
 		Spawner->DestroyCreatures();
 	}
 
-	// 4. L'acteur cesse d'etre un nid.
+	// 5. L'acteur cesse d'etre un nid.
 	Nest->DestroyComponent();
 
 	// Un nid POSE par le joueur (buildable) n'a rien a faire de plus : le demantelement du
 	// batiment suit son propre chemin. On ne detruit donc pas l'acteur ici.
 }
 
-float AHP_NestDirector::GetAccumulationMultiplierAt(const FVector& Location) const
+int32 AHP_NestDirector::GetNestsLost(EHP_NestFaction Faction) const
+{
+	for (const FHP_FactionGrievance& Grievance : Grievances)
+	{
+		if (Grievance.Faction == Faction)
+		{
+			return Grievance.NestsLost;
+		}
+	}
+	return 0;
+}
+
+void AHP_NestDirector::SetNestsLost(EHP_NestFaction Faction, int32 Count)
+{
+	for (FHP_FactionGrievance& Grievance : Grievances)
+	{
+		if (Grievance.Faction == Faction)
+		{
+			Grievance.NestsLost = FMath::Max(0, Count);
+			return;
+		}
+	}
+
+	FHP_FactionGrievance New;
+	New.Faction = Faction;
+	New.NestsLost = FMath::Max(0, Count);
+	Grievances.Add(New);
+}
+
+float AHP_NestDirector::GetGrievanceMultiplier(EHP_NestFaction Faction) const
+{
+	const int32 Lost = GetNestsLost(Faction);
+	if (Lost <= 0)
+	{
+		return 1.f;
+	}
+
+	// Lineaire et plafonnee. Une progression geometrique donnerait, au dixieme nid detruit, des
+	// jauges qui se remplissent en quelques secondes — le joueur ne verrait plus la difference
+	// entre « la faction se rebelle » et « le mod est casse ».
+	return 1.f + FMath::Min(GrievancePerNestLost * Lost, FMath::Max(MaxGrievance, 0.f));
+}
+
+float AHP_NestDirector::GetReliefMultiplierAt(const FVector& Location) const
 {
 	// LE PLUS FORT, et pas la somme : trois nids detruits cote a cote donneraient une somme
 	// superieure a 1, donc un arret total la ou l'on n'a fait qu'un peu mieux qu'une destruction

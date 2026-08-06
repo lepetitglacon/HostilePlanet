@@ -77,6 +77,9 @@ private:
 	/** `/nest biome` : quel biome le mod lit ici, et quelle faction il en tire (#31). */
 	EExecutionStatus HandleBiome(UCommandSender* Sender);
 
+	/** `/nest grudge [n] [faction]` : lit ou pose la rancune d'une faction (#37). */
+	EExecutionStatus HandleGrudge(UCommandSender* Sender, const TArray<FString>& Arguments);
+
 	/** `/nest scan [rayon_m]` : compte les spawners deja poses par le jeu, par espece. */
 	EExecutionStatus HandleScan(UCommandSender* Sender, const TArray<FString>& Arguments);
 

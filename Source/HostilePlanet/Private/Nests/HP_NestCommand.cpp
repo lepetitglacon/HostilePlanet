@@ -20,7 +20,7 @@
 AHP_NestCommand::AHP_NestCommand()
 {
 	CommandName = TEXT("nest");
-	Usage = FText::FromString(TEXT("/nest spawn [type] | list | force | clear | unlock | attack | kill | biome | scan | debug show | director on|off | auto on|off | strength <n> [all] | faction <f> [all]"));
+	Usage = FText::FromString(TEXT("/nest spawn [type] | list | force | clear | unlock | attack | kill | biome | grudge [n] | scan | debug show | director on|off | auto on|off | strength <n> [all] | faction <f> [all]"));
 	MinNumberOfArguments = 1;
 	bOnlyUsableByPlayer = true;
 
@@ -45,6 +45,7 @@ EExecutionStatus AHP_NestCommand::ExecuteCommand_Implementation(UCommandSender* 
 	if (SubCommand == TEXT("attack")) return HandleAttack(Sender);
 	if (SubCommand == TEXT("kill"))  return HandleKill(Sender);
 	if (SubCommand == TEXT("biome")) return HandleBiome(Sender);
+	if (SubCommand == TEXT("grudge")) return HandleGrudge(Sender, Arguments);
 	if (SubCommand == TEXT("scan")) return HandleScan(Sender, Arguments);
 	if (SubCommand == TEXT("debug"))
 	{
@@ -266,6 +267,69 @@ EExecutionStatus AHP_NestCommand::HandleAttack(UCommandSender* Sender)
 	return EExecutionStatus::COMPLETED;
 }
 
+EExecutionStatus AHP_NestCommand::HandleGrudge(UCommandSender* Sender, const TArray<FString>& Arguments)
+{
+	// `/nest grudge` seul : etat des rancunes. `/nest grudge <n> [faction]` : en poser une.
+	//
+	// Le deuxieme est indispensable pour regler GrievancePerNestLost : sans lui, verifier ce que
+	// donnent cinq nids perdus demanderait de detruire cinq nids et d'attendre — et une fois
+	// detruits, on ne peut plus revenir en arriere pour comparer.
+	AHP_NestDirector* Director = AHP_NestDirector::Get(this);
+	if (!Director)
+	{
+		Sender->SendChatMessage(TEXT("Director introuvable."), FLinearColor::Red);
+		return EExecutionStatus::UNCOMPLETED;
+	}
+
+	static const EHP_NestFaction AllFactions[] = {
+		EHP_NestFaction::Neutral, EHP_NestFaction::Forest, EHP_NestFaction::Desert,
+		EHP_NestFaction::Cave, EHP_NestFaction::Swamp
+	};
+
+	if (Arguments.Num() < 2)
+	{
+		for (const EHP_NestFaction Faction : AllFactions)
+		{
+			Sender->SendChatMessage(
+				FString::Printf(TEXT("%-7s : %d nid(s) perdu(s) -> accumulation x%.2f"),
+					*UHP_NestComponent::FactionToString(Faction),
+					Director->GetNestsLost(Faction), Director->GetGrievanceMultiplier(Faction)),
+				FLinearColor::White);
+		}
+		return EExecutionStatus::COMPLETED;
+	}
+
+	const int32 Count = FCString::Atoi(*Arguments[1]);
+
+	// Sans faction precisee, celle du biome ou l'on se tient : c'est presque toujours celle qu'on
+	// veut regler, et ca evite d'avoir a savoir comment le mod a nomme le coin ou l'on est.
+	EHP_NestFaction Target = EHP_NestFaction::Neutral;
+	if (Arguments.Num() >= 3)
+	{
+		const FString Wanted = Arguments[2].ToLower();
+		if (Wanted == TEXT("foret") || Wanted == TEXT("forest"))      Target = EHP_NestFaction::Forest;
+		else if (Wanted == TEXT("desert"))                            Target = EHP_NestFaction::Desert;
+		else if (Wanted == TEXT("grottes") || Wanted == TEXT("cave")) Target = EHP_NestFaction::Cave;
+		else if (Wanted == TEXT("marais") || Wanted == TEXT("swamp")) Target = EHP_NestFaction::Swamp;
+		else if (Wanted != TEXT("neutre") && Wanted != TEXT("neutral"))
+		{
+			Sender->SendChatMessage(TEXT("Factions : neutre | foret | desert | grottes | marais"), FLinearColor::Red);
+			return EExecutionStatus::BAD_ARGUMENTS;
+		}
+	}
+	else if (AFGPlayerController* PlayerController = Sender->GetPlayer())
+	{
+		Target = Director->ResolveFaction(PlayerController->GetPawnLocation(), nullptr);
+	}
+
+	Director->SetNestsLost(Target, Count);
+	Sender->SendChatMessage(
+		FString::Printf(TEXT("Rancune %s : %d nid(s) perdu(s) -> accumulation x%.2f sur les nids restants."),
+			*UHP_NestComponent::FactionToString(Target), Count, Director->GetGrievanceMultiplier(Target)),
+		FLinearColor::Green);
+	return EExecutionStatus::COMPLETED;
+}
+
 EExecutionStatus AHP_NestCommand::HandleBiome(UCommandSender* Sender)
 {
 	// Le cheat de verification de #31 : se planter quelque part et lire ce que le mod croit voir.
@@ -328,14 +392,26 @@ EExecutionStatus AHP_NestCommand::HandleKill(UCommandSender* Sender)
 	const float Distance = FVector::Dist(PlayerController->GetPawnLocation(), Nest->GetNestLocation()) / 100.f;
 	const float ReliefRadius = Nest->TerritoryRadius * Director->ReliefRadiusScale / 100.f;
 	const bool bFromWorld = Nest->bFromWorldSpawner;
+	const EHP_NestFaction Faction = Nest->Faction;
 
 	Director->DestroyNest(Nest);
 
 	Sender->SendChatMessage(
-		FString::Printf(TEXT("Nid %s detruit a %.0f m. Soulagement : %.0f m pendant %.0f min. Il ne sera pas re-promu."),
+		FString::Printf(TEXT("Nid %s (%s) detruit a %.0f m. Il ne sera pas re-promu."),
 			bFromWorld ? TEXT("(spawner de la carte)") : TEXT("(pose)"),
-			Distance, ReliefRadius, Director->ReliefDuration / 60.f),
+			*UHP_NestComponent::FactionToString(Faction), Distance),
 		FLinearColor::Green);
+
+	// Deux lignes, parce que ce sont deux effets OPPOSES et qu'ils doivent etre lus comme tels.
+	Sender->SendChatMessage(
+		FString::Printf(TEXT("  ici : calme sur %.0f m pendant %.0f min."),
+			ReliefRadius, Director->ReliefDuration / 60.f),
+		FLinearColor::Green);
+	Sender->SendChatMessage(
+		FString::Printf(TEXT("  faction %s : %d nid(s) perdu(s), les nids restants du biome accumulent x%.2f."),
+			*UHP_NestComponent::FactionToString(Faction),
+			Director->GetNestsLost(Faction), Director->GetGrievanceMultiplier(Faction)),
+		FLinearColor::Yellow);
 	return EExecutionStatus::COMPLETED;
 }
 

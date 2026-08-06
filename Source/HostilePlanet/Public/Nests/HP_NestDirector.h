@@ -48,6 +48,35 @@ struct FHP_NestRelief
 };
 
 /**
+ * Ce que la faction d'un biome retient des nids qu'on lui a pris (#37).
+ *
+ * L'ENVERS DU SOULAGEMENT, et à une autre échelle. Détruire un nid calme l'ENDROIT — mais le
+ * biome, lui, encaisse une perte, et ses nids restants montent en force plus vite. La faction se
+ * rebelle : on ne grignote pas un territoire impunément.
+ *
+ * Les deux ne se contredisent pas parce qu'ils ne parlent pas de la même chose. Le soulagement est
+ * un cercle sur la carte : il rend un secteur habitable, ce qui reste la récompense du nettoyage.
+ * La rancune est une propriété de la FACTION, sans géographie : elle dit que le travail commencé
+ * doit être fini. Un joueur qui détruit trois nids sur dix dans le marais a une clairière tranquille
+ * et sept nids qui chargent deux fois plus vite.
+ *
+ * Elle ne s'oublie pas avec le temps — c'est une dette, pas une humeur. Elle disparaît quand il ne
+ * reste plus un nid de la faction pour la porter : le biome est alors pacifié pour de bon.
+ */
+USTRUCT()
+struct FHP_FactionGrievance
+{
+	GENERATED_BODY()
+
+	UPROPERTY(SaveGame)
+	EHP_NestFaction Faction = EHP_NestFaction::Neutral;
+
+	/** Nids de cette faction détruits depuis le début de la partie. */
+	UPROPERTY(SaveGame)
+	int32 NestsLost = 0;
+};
+
+/**
  * Ce qu'un nid laisse derrière lui quand son composant disparaît — et ce qu'il retrouve en
  * revenant. Indexé par une clé stable (voir `AHP_NestDirector::MakeNestKey`), pas par un pointeur :
  * l'acteur porteur n'existe plus au moment où l'on relit.
@@ -174,8 +203,25 @@ public:
 	 */
 	void DestroyNest(UHP_NestComponent* Nest);
 
-	/** Facteur appliqué à l'accumulation en ce point : 1 = normal, 0 = plus rien ne monte. */
-	float GetAccumulationMultiplierAt(const FVector& Location) const;
+	/** Soulagement local : 1 = normal, 0 = plus rien ne monte ici. */
+	float GetReliefMultiplierAt(const FVector& Location) const;
+
+	/** Rancune de faction : 1 = normal, au-delà les nids de ce biome montent plus vite. */
+	float GetGrievanceMultiplier(EHP_NestFaction Faction) const;
+
+	/** Nids perdus par cette faction (HUD, cheats). */
+	int32 GetNestsLost(EHP_NestFaction Faction) const;
+
+	/** Rancune posée à la main, pour tester les seuils sans détruire dix nids (`/nest grudge`). */
+	void SetNestsLost(EHP_NestFaction Faction, int32 Count);
+
+	/** Gain d'accumulation par nid perdu, en fraction (0.25 = +25 % par nid). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HostilePlanet|Nests|Relief")
+	float GrievancePerNestLost = 0.25f;
+
+	/** Plafond de la rancune (2 = accumulation triplée au pire). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HostilePlanet|Nests|Relief")
+	float MaxGrievance = 2.f;
 
 	// --- Faction des nids promus (#31) ---------------------------------------
 
@@ -327,6 +373,10 @@ private:
 	/** Soulagements en cours. Résorbés dans le tourniquet d'accumulation, purgés à zéro. */
 	UPROPERTY(SaveGame)
 	TArray<FHP_NestRelief> Reliefs;
+
+	/** Une entrée par faction ayant perdu au moins un nid. Cinq lignes au maximum : un TArray suffit. */
+	UPROPERTY(SaveGame)
+	TArray<FHP_FactionGrievance> Grievances;
 
 	/**
 	 * Volumes d'atmosphère de la carte, mis en cache.

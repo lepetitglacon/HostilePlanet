@@ -184,12 +184,21 @@ void UHP_NestComponent::AccumulateStrength(float DeltaSeconds)
 
 	LastGainPerSecond = StrengthPerSecond + StrengthPerThreatPerSecond * LastThreatSample;
 
-	// Un nid voisin a été détruit : la région met du temps à s'en remettre (#37). Le facteur est
-	// appliqué au GAIN AFFICHÉ et pas seulement à la jauge — le HUD doit montrer un nid qui ne
-	// monte plus, sinon le joueur ne fait pas le lien entre ce qu'il a détruit et ce qui se calme.
+	// LES DEUX FACES DE LA DESTRUCTION (#37), et elles ne parlent pas de la même chose.
+	//
+	// Le SOULAGEMENT est local : autour d'un nid mort, la vie reprend lentement. C'est ce qui rend
+	// un secteur nettoyé habitable, sinon détruire n'aurait aucune récompense.
+	//
+	// La RANCUNE est celle de la faction, sans géographie : chaque nid perdu fait monter les nids
+	// RESTANTS du même biome. C'est ce qui interdit de grignoter — un marais entamé et laissé en
+	// l'état devient plus dangereux qu'un marais intact.
+	//
+	// Les deux s'appliquent au gain AFFICHÉ et pas seulement à la jauge : le HUD doit montrer un
+	// nid qui s'emballe ou qui s'endort, sinon le joueur ne fait pas le lien avec ce qu'il a fait.
 	if (const AHP_NestDirector* Director = AHP_NestDirector::Get(this))
 	{
-		LastGainPerSecond *= Director->GetAccumulationMultiplierAt(GetNestLocation());
+		LastGainPerSecond *= Director->GetReliefMultiplierAt(GetNestLocation());
+		LastGainPerSecond *= Director->GetGrievanceMultiplier(Faction);
 	}
 
 	// Le gain reste calculé quand l'accumulation est coupée : le HUD montre ce que le nid

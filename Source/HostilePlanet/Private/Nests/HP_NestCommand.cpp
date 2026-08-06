@@ -20,7 +20,7 @@
 AHP_NestCommand::AHP_NestCommand()
 {
 	CommandName = TEXT("nest");
-	Usage = FText::FromString(TEXT("/nest spawn [type] | list | force | clear | unlock | attack | kill | biome | grudge [n] | scan | debug show | director on|off | auto on|off | strength <n> [all] | faction <f> [all]"));
+	Usage = FText::FromString(TEXT("/nest spawn [type] | list | force | clear | unlock | attack | kill | biome | grudge [n] | pop [min] [max] | scan | debug show | director on|off | auto on|off | strength <n> [all] | faction <f> [all]"));
 	MinNumberOfArguments = 1;
 	bOnlyUsableByPlayer = true;
 
@@ -46,6 +46,7 @@ EExecutionStatus AHP_NestCommand::ExecuteCommand_Implementation(UCommandSender* 
 	if (SubCommand == TEXT("kill"))  return HandleKill(Sender);
 	if (SubCommand == TEXT("biome")) return HandleBiome(Sender);
 	if (SubCommand == TEXT("grudge")) return HandleGrudge(Sender, Arguments);
+	if (SubCommand == TEXT("pop")) return HandlePopulation(Sender, Arguments);
 	if (SubCommand == TEXT("scan")) return HandleScan(Sender, Arguments);
 	if (SubCommand == TEXT("debug"))
 	{
@@ -264,6 +265,55 @@ EExecutionStatus AHP_NestCommand::HandleAttack(UCommandSender* Sender)
 		FString::Printf(TEXT("Assaut lance : %d creature(s) vers la cellule (%d,%d). Force restante %.1f."),
 			Sent, Nest->LastTargetCell.X, Nest->LastTargetCell.Y, Nest->GetStrength()),
 		FLinearColor::Green);
+	return EExecutionStatus::COMPLETED;
+}
+
+EExecutionStatus AHP_NestCommand::HandlePopulation(UCommandSender* Sender, const TArray<FString>& Arguments)
+{
+	// `/nest pop` : etat. `/nest pop <min> [max]` : regle et REAPPLIQUE tout de suite a tous les
+	// nids charges. Regler sans reappliquer obligerait a recharger la partie entre deux essais,
+	// c'est-a-dire a ne jamais comparer deux valeurs dans la meme session.
+	AHP_NestDirector* Director = AHP_NestDirector::Get(this);
+	if (!Director)
+	{
+		Sender->SendChatMessage(TEXT("Director introuvable."), FLinearColor::Red);
+		return EExecutionStatus::UNCOMPLETED;
+	}
+
+	if (Arguments.Num() >= 2)
+	{
+		const int32 NewMin = FMath::Max(1, FCString::Atoi(*Arguments[1]));
+		const int32 NewMax = (Arguments.Num() >= 3) ? FMath::Max(NewMin, FCString::Atoi(*Arguments[2])) : NewMin;
+
+		Director->MinCreaturesPerSpawner = NewMin;
+		Director->MaxCreaturesPerSpawner = NewMax;
+		Director->bReinforceSpawners = true;
+
+		int32 Applied = 0;
+		for (const TWeakObjectPtr<UHP_NestComponent>& Weak : UHP_NestComponent::GetAll())
+		{
+			UHP_NestComponent* Nest = Weak.Get();
+			if (IsValid(Nest) && Director->ReinforceSpawner(Nest->GetLinkedSpawner()))
+			{
+				++Applied;
+			}
+		}
+
+		Sender->SendChatMessage(
+			FString::Printf(TEXT("Population %d-%d par spawner. Applique a %d nid(s) charge(s) sur %d."),
+				NewMin, NewMax, Applied, UHP_NestComponent::GetAll().Num()),
+			FLinearColor::Green);
+		Sender->SendChatMessage(
+			TEXT("  Les creatures deja apparues ne se dedoublent pas : le renfort se voit au prochain spawn du lieu."),
+			FLinearColor::White);
+		return EExecutionStatus::COMPLETED;
+	}
+
+	Sender->SendChatMessage(
+		FString::Printf(TEXT("Population visee %d-%d par spawner | %d renforce(s) cette session | renfort %s"),
+			Director->MinCreaturesPerSpawner, Director->MaxCreaturesPerSpawner,
+			Director->GetReinforcedCount(), Director->bReinforceSpawners ? TEXT("ON") : TEXT("OFF")),
+		FLinearColor::White);
 	return EExecutionStatus::COMPLETED;
 }
 

@@ -294,6 +294,39 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HostilePlanet|Nests|Director")
 	bool bPromoteWorldSpawners = true;
 
+	// --- Renforcement des spawners de la carte -------------------------------
+	// Coffee Stain pose un ou deux hogs sur un gisement : de quoi signaler « attention » sans
+	// jamais interdire l'accès. Or ici une ressource gardée doit se MÉRITER — poser un mineur en
+	// zone hostile, c'est prendre le lieu à quelqu'un. Deux bestioles ne racontent pas ça.
+	//
+	// On modifie le spawner DU JEU plutôt que d'ajouter les nôtres à côté : lui seul sait faire
+	// apparaître et disparaître ses créatures avec la distance et les faire revenir après N jours.
+	// Doubler ce travail donnerait deux populations qui s'ignorent au même endroit.
+
+	/** Renforcer la population des spawners promus ? */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HostilePlanet|Nests|Population")
+	bool bReinforceSpawners = true;
+
+	/** Population visée d'un spawner promu (min/max, le spawner tire au sort dans l'intervalle). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HostilePlanet|Nests|Population")
+	int32 MinCreaturesPerSpawner = 5;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HostilePlanet|Nests|Population")
+	int32 MaxCreaturesPerSpawner = 10;
+
+	/**
+	 * Porte la population d'un spawner à l'intervalle voulu. False s'il n'y avait rien à faire.
+	 *
+	 * ⚠️ `mNumberOfCreatures` est PROTECTED sur `AFGCreatureSpawner`, et un spawner est un acteur
+	 * du NIVEAU : on ne peut ni le sous-classer ni en hériter, les deux échappatoires habituelles.
+	 * On passe donc par le système de propriétés d'Unreal, qui adresse la mémoire par le nom de
+	 * l'UPROPERTY et ignore la notion d'accès C++. Même mur que `mRecipes` sur les recettes.
+	 */
+	bool ReinforceSpawner(class AFGCreatureSpawner* Spawner);
+
+	/** Spawners renforcés depuis le début de la partie (observabilité). */
+	int32 GetReinforcedCount() const { return ReinforcedCount; }
+
 
 	/** Secondes restantes avant qu'un nouvel assaut soit autorisé (0 = tout de suite). */
 	float GetCooldownRemaining() const;
@@ -411,6 +444,8 @@ private:
 
 	/** Nombre de spawners promus depuis le début de la partie (observabilité). */
 	int32 PromotedCount = 0;
+
+	int32 ReinforcedCount = 0;
 
 	/** Où en est le tourniquet dans le registre des nids. */
 	int32 AccumulateCursor = 0;

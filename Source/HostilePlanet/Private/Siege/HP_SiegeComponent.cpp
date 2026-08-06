@@ -236,7 +236,10 @@ void UHP_SiegeComponent::UpdateSiege()
 			UHP_BuildingHealthComponent* Health = UHP_BuildingHealthComponent::FindOrAdd(Target);
 			if (Health && Health->ApplyDamage(AttackDamage))
 			{
-				CurrentTarget = nullptr; // détruit -> cible suivante au prochain tour
+				// HORS SERVICE, et non détruit (#41) : le bâtiment reste là. Il n'y a simplement
+				// plus rien à lui casser, donc la créature passe au suivant — `IsValidTarget`
+				// écarte déjà les bâtiments à 0 %, elle ne le reprendra pas au prochain tour.
+				CurrentTarget = nullptr;
 				SetPhase(EHPSiegePhase::Approach, Now);
 				return;
 			}
@@ -417,9 +420,13 @@ bool UHP_SiegeComponent::IsValidTarget(AActor* Building)
 		return false;
 	}
 
-	if (const UHP_BuildingHealthComponent* Health = Building->FindComponentByClass<UHP_BuildingHealthComponent>())
+	// UN BATIMENT DEJA HORS SERVICE N'EST PLUS UNE CIBLE. Depuis #41 il ne disparait plus : sans ce
+	// test, la horde s'acharnerait indefiniment sur une carcasse a 0 % pendant que le reste de
+	// l'usine tourne. On lit sans creer — sonder l'integrite ne doit pas attacher un composant a
+	// chacun des batiments croises.
+	if (const UHP_BuildingHealthComponent* Health = UHP_BuildingHealthComponent::Find(Building))
 	{
-		if (Health->GetHealth() <= 0.f)
+		if (Health->IsBroken())
 		{
 			return false;
 		}

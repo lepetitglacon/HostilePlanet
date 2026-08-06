@@ -175,6 +175,10 @@ private:
 	FTimerHandle AccumulateTimerHandle;
 	FTimerHandle PromoteTimerHandle;
 
+	/** Texte du HUD, recalcule a 4 Hz : le fournisseur Slate, lui, est appele a chaque frame. */
+	TArray<FString> NestHudCache;
+	float NestHudCacheTime = -100.f;
+
 	bool bNestDebugDraw = false;
 	bool bNestDebugHasDrawn = false;
 	FVector NestDebugLastLocation = FVector::ZeroVector;

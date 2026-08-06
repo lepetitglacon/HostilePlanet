@@ -153,8 +153,17 @@ public:
 	/** Position du nid = celle de son acteur porteur. */
 	FVector GetNestLocation() const;
 
-	/** Choisit une cellule cible dans la grille de menace. False s'il n'y a rien à attaquer. */
-	bool ChooseTargetCell(FIntPoint& OutCell, FVector& OutLocation) const;
+	/**
+	 * Choisit une cellule cible dans la grille de menace. False s'il n'y a rien à attaquer.
+	 *
+	 * `OutScore` est l'OPPORTUNITÉ de ce nid : empreinte de la cible divisée par la distance. Elle
+	 * sort d'ici parce que le director en a besoin pour arbitrer — sans elle il ne peut trier que
+	 * par force, et quand tous les nids plafonnent, « le plus fort » ne veut plus rien dire.
+	 */
+	bool ChooseTargetCell(FIntPoint& OutCell, FVector& OutLocation, float& OutScore) const;
+
+	/** Meilleur score d'opportunité, 0 si le nid n'a rien à attaquer à portée. */
+	float GetBestTargetScore() const;
 
 	/** Tente un assaut ; `bForce` ignore le seuil. Renvoie l'effectif envoyé. */
 	int32 TryLaunchAssault(bool bForce = false);

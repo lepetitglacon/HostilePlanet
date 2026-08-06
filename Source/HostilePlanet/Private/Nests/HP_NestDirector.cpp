@@ -4,6 +4,7 @@
 #include "Debug/HP_DebugHud.h"
 #include "Nests/HP_CreatureSpawner.h"
 #include "Creature/FGCreatureSpawner.h"
+#include "FGCreatureSubsystem.h"
 
 #include "Components/LineBatchComponent.h"
 #include "EngineUtils.h"
@@ -62,56 +63,100 @@ void AHP_NestDirector::BeginPlay()
 
 	// Section HUD : sans elle, un joueur qui ne voit pas d'attaque ne peut pas distinguer
 	// « aucun nid n'est prêt » de « le director les retient ». Deux situations opposées.
+	// ⚠️ CE FOURNISSEUR EST APPELE A CHAQUE FRAME (c'est un attribut Slate). Il doit donc etre
+	// BON MARCHE. Avec 86 nids, reconstruire et TRIER la liste 60 fois par seconde pour afficher
+	// quatre lignes coutait plus cher que tout le reste du systeme de nids reuni. On recalcule
+	// donc a 4 Hz et on ressert le texte entre-temps : l'oeil ne fait pas la difference, le
+	// profileur si.
 	FHP_DebugHud::RegisterSection(TEXT("nests"), FHP_DebugSectionDelegate::CreateWeakLambda(
 		this, [this](TArray<FString>& Out)
 		{
-			if (!bEnabled)
+			const UWorld* World = GetWorld();
+			const float Now = World ? World->GetTimeSeconds() : 0.f;
+
+			if (Now - NestHudCacheTime < 0.25f && NestHudCache.Num() > 0)
 			{
-				Out.Add(TEXT("arbitrage COUPE (/nest director on)"));
+				Out.Append(NestHudCache);
 				return;
 			}
 
-			const float Cooldown = GetCooldownRemaining();
-			Out.Add(FString::Printf(TEXT("assauts en cours %d/%d  |  prochain dans %.0fs"),
-				GetActiveAssaultCount(), MaxConcurrentAssaults, Cooldown));
-			Out.Add(FString::Printf(TEXT("nids %d  (dont %d promus depuis la carte)"),
+			NestHudCacheTime = Now;
+			NestHudCache.Reset();
+
+			if (!bEnabled)
+			{
+				NestHudCache.Add(TEXT("arbitrage COUPE (/nest director on)"));
+			}
+			else
+			{
+				NestHudCache.Add(FString::Printf(TEXT("assauts en cours %d/%d  |  prochain dans %.0fs"),
+					GetActiveAssaultCount(), MaxConcurrentAssaults, GetCooldownRemaining()));
+			}
+
+			NestHudCache.Add(FString::Printf(TEXT("nids %d  (dont %d promus depuis la carte)"),
 				UHP_NestComponent::GetAll().Num(), PromotedCount));
 
-			// Les nids les plus proches, jauge en barre : c'est sur eux qu'on teste.
-			const FVector ViewLocation = bNestDebugHasDrawn ? NestDebugLastLocation : FVector::ZeroVector;
-			TArray<UHP_NestComponent*> Sorted;
+			const APawn* Pawn = World ? UGameplayStatics::GetPlayerPawn(World, 0) : nullptr;
+			if (!Pawn)
+			{
+				Out.Append(NestHudCache);
+				return;
+			}
+
+			const FVector PlayerLocation = Pawn->GetActorLocation();
+
+			// On ne trie PAS les 86 nids pour en montrer 4 : une simple selection des N plus
+			// proches en un passage suffit, et evite l'allocation d'un tableau complet.
+			constexpr int32 MaxLines = 4;
+			TArray<UHP_NestComponent*> Nearest;
+			TArray<float> NearestDistSq;
+			Nearest.Reserve(MaxLines);
+			NearestDistSq.Reserve(MaxLines);
+
 			for (const TWeakObjectPtr<UHP_NestComponent>& Weak : UHP_NestComponent::GetAll())
 			{
-				if (UHP_NestComponent* Nest = Weak.Get())
+				UHP_NestComponent* Nest = Weak.Get();
+				if (!IsValid(Nest))
 				{
-					Sorted.Add(Nest);
+					continue;
+				}
+
+				const float DistSq = FVector::DistSquared(PlayerLocation, Nest->GetNestLocation());
+				int32 Slot = Nearest.Num();
+				while (Slot > 0 && NearestDistSq[Slot - 1] > DistSq)
+				{
+					--Slot;
+				}
+				if (Slot >= MaxLines)
+				{
+					continue;
+				}
+
+				Nearest.Insert(Nest, Slot);
+				NearestDistSq.Insert(DistSq, Slot);
+				if (Nearest.Num() > MaxLines)
+				{
+					Nearest.Pop(EAllowShrinking::No);
+					NearestDistSq.Pop(EAllowShrinking::No);
 				}
 			}
-			if (const APawn* Pawn = UGameplayStatics::GetPlayerPawn(GetWorld(), 0))
+
+			for (int32 Index = 0; Index < Nearest.Num(); ++Index)
 			{
-				const FVector PlayerLocation = Pawn->GetActorLocation();
-				Sorted.Sort([&PlayerLocation](const UHP_NestComponent& A, const UHP_NestComponent& B)
-				{
-					return FVector::DistSquared(PlayerLocation, A.GetNestLocation())
-						 < FVector::DistSquared(PlayerLocation, B.GetNestLocation());
-				});
+				const UHP_NestComponent* Nest = Nearest[Index];
+				const int32 Filled = FMath::RoundToInt(Nest->GetStrengthFraction() * 10.f);
+				const FString Bar = FString::ChrN(Filled, TEXT('#')) + FString::ChrN(10 - Filled, TEXT('-'));
 
-				const int32 MaxLines = FMath::Min(4, Sorted.Num());
-				for (int32 Index = 0; Index < MaxLines; ++Index)
-				{
-					const UHP_NestComponent* Nest = Sorted[Index];
-					const int32 Filled = FMath::RoundToInt(Nest->GetStrengthFraction() * 10.f);
-					const FString Bar = FString::ChrN(Filled, TEXT('#')) + FString::ChrN(10 - Filled, TEXT('-'));
-
-					Out.Add(FString::Printf(TEXT("  %s %5.1f/%.0f %+.3f/s (menace %.1f) %dmob %-7s %5.0fm%s"),
-						*Bar, Nest->Strength, Nest->MaxStrength,
-						Nest->LastGainPerSecond, Nest->LastThreatSample,
-						Nest->GetAliveCreatureCount(),
-						*UHP_NestComponent::FactionToString(Nest->Faction),
-						FVector::Dist(PlayerLocation, Nest->GetNestLocation()) / 100.f,
-						Nest->IsInTerritory(PlayerLocation) ? TEXT(" <- chez lui") : TEXT("")));
-				}
+				NestHudCache.Add(FString::Printf(TEXT("  %s %5.1f/%.0f %+.3f/s (menace %.1f) %dmob %-7s %5.0fm%s"),
+					*Bar, Nest->Strength, Nest->MaxStrength,
+					Nest->LastGainPerSecond, Nest->LastThreatSample,
+					Nest->GetAliveCreatureCount(),
+					*UHP_NestComponent::FactionToString(Nest->Faction),
+					FMath::Sqrt(NearestDistSq[Index]) / 100.f,
+					Nest->IsInTerritory(PlayerLocation) ? TEXT(" <- chez lui") : TEXT("")));
 			}
+
+			Out.Append(NestHudCache);
 		}));
 }
 
@@ -190,10 +235,20 @@ void AHP_NestDirector::PromoteWorldSpawners()
 		return;
 	}
 
-	int32 Promoted = 0;
-	for (TActorIterator<AFGCreatureSpawner> It(World); It; ++It)
+	// ON LIT LE REGISTRE DU JEU, on ne parcourt plus le monde. `TActorIterator` visite TOUS les
+	// acteurs pour n'en retenir qu'une poignee : sur une carte avec une usine, c'est des dizaines
+	// de milliers d'acteurs balayes toutes les 5 secondes, et ca se sent. AFGCreatureSubsystem
+	// tient deja la liste des spawners — c'est son travail.
+	AFGCreatureSubsystem* CreatureSubsystem = AFGCreatureSubsystem::Get(World);
+	if (!CreatureSubsystem)
 	{
-		AFGCreatureSpawner* Spawner = *It;
+		return;
+	}
+
+	int32 Promoted = 0;
+	for (const FSpawnerInfo& Info : CreatureSubsystem->GetAllSpawners())
+	{
+		AFGCreatureSpawner* Spawner = Info.Spawner;
 		if (!IsValid(Spawner) || Spawner->IsA<AHP_CreatureSpawner>())
 		{
 			continue; // les spawners du mod appartiennent deja a un nid
@@ -431,18 +486,38 @@ void AHP_NestDirector::Arbitrate()
 		return;
 	}
 
-	// Candidats : les nids qui ont de quoi payer. On les trie par force DÉCROISSANTE — l'attaque
-	// qui part est celle qui a le plus de sens, c'est-à-dire celle du nid que le joueur a le plus
-	// nourri. Prendre « le premier prêt » ferait dépendre le choix de l'ordre des acteurs dans le
-	// monde, c'est-à-dire de rien.
-	TArray<UHP_NestComponent*> Candidates;
+	// Candidats : les nids qui ont de quoi payer ET qui ont quelque chose a attaquer.
+	//
+	// LE TRI EST FAIT SUR L'OPPORTUNITE, pas sur la force. Trier par force seule marchait tant que
+	// les nids etaient rares et inegaux ; avec 86 nids qui plafonnent tous a 100, « le plus fort »
+	// devient une egalite generalisee, donc un ordre arbitraire — et le nid tire au sort n'a le
+	// plus souvent rien a portee. Resultat vecu : des assauts qui ne partent jamais vers la base.
+	//
+	// L'opportunite, c'est le score que le nid calcule deja pour choisir sa cible : empreinte de
+	// la cellule visee divisee par la distance. Trier dessus revient exactement a ce qu'il faut —
+	// « le nid le mieux place par rapport a la zone la plus habitee attaque en premier ».
+	struct FCandidate
+	{
+		UHP_NestComponent* Nest = nullptr;
+		float Score = 0.f;
+	};
+
+	TArray<FCandidate> Candidates;
 	for (const TWeakObjectPtr<UHP_NestComponent>& Weak : UHP_NestComponent::GetAll())
 	{
 		UHP_NestComponent* Nest = Weak.Get();
-		if (IsValid(Nest) && Nest->GetStrength() >= Nest->AttackThreshold)
+		if (!IsValid(Nest) || Nest->GetStrength() < Nest->AttackThreshold)
 		{
-			Candidates.Add(Nest);
+			continue;
 		}
+
+		const float Score = Nest->GetBestTargetScore();
+		if (Score <= 0.f)
+		{
+			continue; // rien a attaquer a portee de CE nid : inutile de lui faire perdre un tour
+		}
+
+		Candidates.Add(FCandidate{ Nest, Score });
 	}
 
 	if (Candidates.Num() == 0)
@@ -450,23 +525,22 @@ void AHP_NestDirector::Arbitrate()
 		return;
 	}
 
-	Candidates.Sort([](const UHP_NestComponent& A, const UHP_NestComponent& B)
+	Candidates.Sort([](const FCandidate& A, const FCandidate& B)
 	{
-		return A.GetStrength() > B.GetStrength();
+		// A opportunite egale, le plus charge : il enverra le plus gros groupe.
+		return (A.Score != B.Score) ? (A.Score > B.Score) : (A.Nest->GetStrength() > B.Nest->GetStrength());
 	});
 
-	// UN seul par tour d'arbitrage. Les autres gardent leur force et repasseront : ils ne perdent
-	// rien à attendre, et c'est précisément ce qui étale les attaques dans le temps.
-	for (UHP_NestComponent* Nest : Candidates)
+	// UN seul par tour. Les autres gardent leur force et repasseront : ils ne perdent rien a
+	// attendre, et c'est ce qui etale les attaques dans le temps.
+	for (const FCandidate& Candidate : Candidates)
 	{
-		const int32 Sent = Nest->TryLaunchAssault(/*bForce=*/false);
+		const int32 Sent = Candidate.Nest->TryLaunchAssault(/*bForce=*/false);
 		if (Sent > 0)
 		{
-			NotifyAssaultLaunched(Nest, Sent);
+			NotifyAssaultLaunched(Candidate.Nest, Sent);
 			return;
 		}
-		// Sent == 0 : rien à attaquer à portée de CE nid, ou plafond de créatures. On essaie le
-		// suivant plutôt que d'abandonner le tour — sinon un nid isolé au milieu de nulle part
-		// bloquerait indéfiniment tous les autres.
+		// Sent == 0 malgre un score positif : plafond de creatures. On essaie le suivant.
 	}
 }

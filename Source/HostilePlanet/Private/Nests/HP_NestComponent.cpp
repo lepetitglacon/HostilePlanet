@@ -177,7 +177,7 @@ void UHP_NestComponent::AccumulateStrength(float DeltaSeconds)
 	AddStrength(LastGainPerSecond * DeltaSeconds);
 }
 
-bool UHP_NestComponent::ChooseTargetCell(FIntPoint& OutCell, FVector& OutLocation) const
+bool UHP_NestComponent::ChooseTargetCell(FIntPoint& OutCell, FVector& OutLocation, float& OutScore) const
 {
 	const AHP_ThreatSubsystem* Threat = AHP_ThreatSubsystem::Get(this);
 	if (!Threat)
@@ -227,6 +227,7 @@ bool UHP_NestComponent::ChooseTargetCell(FIntPoint& OutCell, FVector& OutLocatio
 	}
 
 	OutCell = BestKey;
+	OutScore = BestScore;
 
 	// Z de la cible : celui du nid. La grille est XY — elle ne sait pas à quelle altitude est
 	// l'usine, et les créatures marchent au sol de toute façon.
@@ -250,7 +251,8 @@ int32 UHP_NestComponent::TryLaunchAssault(bool bForce)
 
 	FIntPoint TargetCell;
 	FVector TargetLocation;
-	if (!ChooseTargetCell(TargetCell, TargetLocation))
+	float TargetScore = 0.f;
+	if (!ChooseTargetCell(TargetCell, TargetLocation, TargetScore))
 	{
 		// Rien à attaquer à portée : le nid GARDE sa force. Elle attend que le joueur s'installe
 		// dans le coin — c'est ce qui fait qu'une usine posée près d'un vieux nid déjà chargé se
@@ -282,6 +284,14 @@ int32 UHP_NestComponent::TryLaunchAssault(bool bForce)
 	++AssaultCount;
 
 	return Sent;
+}
+
+float UHP_NestComponent::GetBestTargetScore() const
+{
+	FIntPoint Cell;
+	FVector Location;
+	float Score = 0.f;
+	return ChooseTargetCell(Cell, Location, Score) ? Score : 0.f;
 }
 
 int32 UHP_NestComponent::GetAliveCreatureCount() const

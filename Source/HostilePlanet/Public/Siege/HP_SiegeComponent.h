@@ -149,6 +149,14 @@ private:
 	void StopSiegeLoop();
 
 	/** Bâtiment le plus proche dans MaxRange (0 = illimité), ou nullptr si aucun. */
+	/**
+	 * Rend la main a l'IA vanilla : relance le Behavior Tree et retire ce composant.
+	 *
+	 * Appele quand il ne reste plus rien a attaquer. C'est ce qui donne la priorite
+	 * « batiments d'abord, joueur ensuite » sans faire cohabiter deux controleurs.
+	 */
+	void ReleaseToVanillaAI(class AFGCreatureController* Controller);
+
 	AActor* FindNearestBuildingWithin(float MaxRange) const;
 
 	/** Un bâtiment est-il une cible valable ? (vivant, pas en cours de destruction, HP > 0). */

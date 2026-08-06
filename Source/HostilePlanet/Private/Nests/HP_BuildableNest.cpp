@@ -6,7 +6,10 @@
 #include "Siege/HP_SiegeSubsystem.h"
 #include "Creature/FGCreature.h"
 #include "Hologram/FGFactoryHologram.h"
+#include "Components/StaticMeshComponent.h"
+#include "Engine/StaticMesh.h"
 #include "Engine/World.h"
+#include "UObject/ConstructorHelpers.h"
 #include "GameFramework/Pawn.h"
 #include "Kismet/GameplayStatics.h"
 
@@ -29,6 +32,19 @@ AHP_BuildableNest::AHP_BuildableNest()
 	}
 
 	mDisplayName = FText::FromString(TEXT("Nid alien"));
+
+	// Silhouette provisoire : un rocher du jeu. Le nid etait invisible une fois pose, donc
+	// introuvable sur le terrain. On emprunte un mesh existant plutot que d'attendre Blender —
+	// la regle du projet est que le chantier mesh ne bloque jamais le gameplay.
+	Mesh = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("NestMesh"));
+	Mesh->SetupAttachment(RootComponent);
+	Mesh->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
+	static ConstructorHelpers::FObjectFinder<UStaticMesh> NestMesh(
+		TEXT("/Game/FactoryGame/Buildable/Factory/StorageContainerMk1/Mesh/StorageContainer_Mk1_static.StorageContainer_Mk1_static"));
+	if (NestMesh.Succeeded())
+	{
+		Mesh->SetStaticMesh(NestMesh.Object);
+	}
 
 	// Défaut : le hog. FSoftObjectPath ne CHARGE pas l'asset (safe hors chargement), il pose juste
 	// le pointeur ; le chargement réel se fait au BeginPlay via LoadSynchronous.
@@ -209,6 +225,26 @@ FString AHP_BuildableNest::FactionToString(EHP_NestFaction InFaction)
 	}
 }
 
+int32 AHP_BuildableNest::GetAliveCreatureCount() const
+{
+	// On demande au spawner vanilla plutot que de tenir notre propre compte : c'est lui qui gere
+	// deja spawn, despawn par distance et respawn. Deux comptages finiraient par diverger.
+	if (!mSpawner)
+	{
+		return 0;
+	}
+
+	int32 Alive = 0;
+	for (const AFGCreature* Creature : mSpawner->GetCreatures())
+	{
+		if (IsValid(Creature))
+		{
+			++Alive;
+		}
+	}
+	return Alive;
+}
+
 const TArray<TWeakObjectPtr<AHP_BuildableNest>>& AHP_BuildableNest::GetAllNests()
 {
 	return ActiveNests;
@@ -323,9 +359,10 @@ void AHP_BuildableNest::EnsureDebugHudSection()
 				// Le gain ET la menace qui le produit : sans les deux, on voit la jauge monter
 				// sans savoir si c'est le socle de temps ou la pression du joueur qui l'alimente,
 				// donc sans savoir quel coefficient toucher.
-				Out.Add(FString::Printf(TEXT("  %s %5.1f/%.0f  %+.3f/s (menace %.1f)  %-7s  %5.0fm%s"),
+				Out.Add(FString::Printf(TEXT("  %s %5.1f/%.0f  %+.3f/s (menace %.1f)  %dmob  %-7s  %5.0fm%s"),
 					*Bar, Nest->Strength, Nest->MaxStrength,
 					Nest->LastGainPerSecond, Nest->LastThreatSample,
+					Nest->GetAliveCreatureCount(),
 					*FactionToString(Nest->Faction), Distance,
 					(bHasPlayer && Nest->IsInTerritory(PlayerLocation)) ? TEXT("  <- chez lui") : TEXT("")));
 

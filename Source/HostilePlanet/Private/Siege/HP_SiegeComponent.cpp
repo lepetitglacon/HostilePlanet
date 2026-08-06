@@ -1,6 +1,7 @@
 #include "Siege/HP_SiegeComponent.h"
 
 #include "Siege/HP_BuildingHealthComponent.h"
+#include "Nests/HP_BuildableNest.h"
 #include "Creature/FGCreature.h"
 #include "Creature/FGAction.h"
 #include "Creature/Actions/FGCreatureActionCharge.h"
@@ -210,12 +211,48 @@ void UHP_SiegeComponent::UpdateSiege()
 
 	if (!bHasMarchTarget || FVector::Dist(OwnerLoc, MarchTarget) <= ReachedRadius)
 	{
-		Controller->StopMovement(); // arrivé (ou pas de destination) -> on attend
+		Controller->StopMovement();
+
+		// PLUS RIEN A CASSER, ET ON EST ARRIVE : la creature REND LA MAIN au jeu.
+		//
+		// Avant, elle restait plantee sur les ruines pour toujours : on avait coupe son Behavior
+		// Tree pour l'empecher de re-cibler le joueur pendant l'assaut, et personne ne le
+		// relancait. Une horde qui a tout detruit et qui ignore le joueur plante a cote d'elle
+		// est le pire des deux mondes.
+		//
+		// La priorite « batiments d'abord, joueur ensuite » sort donc naturellement de la
+		// sequence : notre logique tant qu'il reste une cible, l'IA vanilla apres — laquelle
+		// sait deja chasser, errer et rentrer. On ne melange pas les deux controleurs en
+		// permanence (ils se disputeraient le mouvement a chaque tick), on PASSE LE RELAIS.
+		ReleaseToVanillaAI(Controller);
+		return;
 	}
 	else
 	{
 		Controller->MoveToLocation(MarchTarget, AcceptanceRadius, /*bStopOnOverlap=*/true, /*bUsePathfinding=*/true, /*bProjectDestinationToNavigation=*/true);
 	}
+}
+
+void UHP_SiegeComponent::ReleaseToVanillaAI(AFGCreatureController* Controller)
+{
+	// Notre boucle s'arrete d'abord : sans ca elle reprendrait la main au tick suivant et on
+	// alternerait entre les deux IA.
+	StopSiegeLoop();
+
+	if (Controller && bBrainStopped)
+	{
+		if (UBrainComponent* Brain = Controller->GetBrainComponent())
+		{
+			// Meme cle qu'au StopLogic : le Behavior Tree tient une liste de raisons d'arret, et
+			// ne repart que si la notre est levee nommement.
+			Brain->RestartLogic();
+		}
+		bBrainStopped = false;
+	}
+
+	// Le composant a fini son travail : il se retire. La creature redevient une creature du jeu,
+	// et plus rien de HostilePlanet ne tourne dessus.
+	DestroyComponent();
 }
 
 AActor* UHP_SiegeComponent::FindNearestBuildingWithin(float MaxRange) const
@@ -260,6 +297,19 @@ bool UHP_SiegeComponent::IsValidTarget(AActor* Building)
 	// Le dismantle n'est pas instantané : un bâtiment mort peut encore figurer dans la liste du
 	// FGBuildableSubsystem pendant un tick. Sans ce filtre, la créature s'acharne sur un cadavre.
 	if (!IsValid(Building) || Building->IsActorBeingDestroyed())
+	{
+		return false;
+	}
+
+	// LES NIDS NE SONT PAS DES CIBLES. Un nid est un AFGBuildable comme un autre du point de vue
+	// du jeu : les creatures qui viennent d'en sortir le trouvaient donc comme « batiment le plus
+	// proche » — elles apparaissent dessus — et le demolissaient dans la foulee. Symptome vecu :
+	// « les nids disparaissent quand ils font spawner des mobs ».
+	//
+	// Le filtre est ici, dans la validite de cible, et pas dans la recherche : c'est le seul
+	// endroit par lequel passent TOUS les chemins (cible initiale, re-ciblage apres destruction,
+	// batiment croise en route).
+	if (Building->IsA<AHP_BuildableNest>())
 	{
 		return false;
 	}

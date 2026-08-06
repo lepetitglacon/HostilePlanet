@@ -170,6 +170,18 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "HostilePlanet|Nest")
 	int32 TryLaunchAssault(bool bForce = false);
 
+	/**
+	 * Silhouette du nid. Mesh VANILLA emprunte, pose en C++ : sans lui le nid etait invisible une
+	 * fois construit — on ne pouvait ni le retrouver, ni viser sa destruction (#37), ni juger d'un
+	 * placement (#64). Un mesh propre viendra de Blender ; celui-ci est explicitement provisoire.
+	 */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "HostilePlanet|Nest")
+	TObjectPtr<class UStaticMeshComponent> Mesh;
+
+	/** Creatures actuellement vivantes issues du spawner de ce nid. */
+	UFUNCTION(BlueprintPure, Category = "HostilePlanet|Nest")
+	int32 GetAliveCreatureCount() const;
+
 	UFUNCTION(BlueprintCallable, Category = "HostilePlanet|Nest")
 	float GetStrength() const { return Strength; }
 

@@ -6,6 +6,7 @@
 #include "FGPlayerController.h"
 #include "FGCharacterPlayer.h"
 #include "FGInventoryComponent.h"
+#include "Resources/FGItemDescriptor.h"
 #include "Buildables/FGBuildable.h"
 #include "FGBuildableSubsystem.h"
 #include "Engine/World.h"
@@ -14,7 +15,7 @@
 AHP_RepairCommand::AHP_RepairCommand()
 {
 	CommandName = TEXT("repair");
-	Usage = FText::FromString(TEXT("/repair - repare le batiment vise (coute des kits) | /repair cheat [all] - gratuit, vise ou toute la carte | /repair cost - le prix sans payer"));
+	Usage = FText::FromString(TEXT("/repair - repare le batiment vise (coute des kits) | /repair cheat [all] - gratuit, vise ou toute la carte | /repair cost - le prix | /repair kit [n] - diagnostic de l'item"));
 	MinNumberOfArguments = 0;
 	bOnlyUsableByPlayer = true;
 }
@@ -79,6 +80,53 @@ EExecutionStatus AHP_RepairCommand::ExecuteCommand_Implementation(UCommandSender
 		Sender->SendChatMessage(
 			FString::Printf(TEXT("%d batiment(s) remis a 100 %% (gratuit : cheat)."), Repaired),
 			FLinearColor::Green);
+		return EExecutionStatus::COMPLETED;
+	}
+
+	// --- /repair kit [n] : diagnostic de l'item lui-meme ---------------------
+	//
+	// Ecrit parce qu'un craft refuse pour « espace insuffisant » avec des emplacements libres ne
+	// laisse RIEN d'exploitable : ni message, ni log. Plutot que de continuer a supposer, on
+	// demande au jeu ce qu'il pense de notre item — taille de pile, place disponible — et on tente
+	// l'ajout directement, hors de l'etabli. Si l'ajout direct marche, le probleme est dans la
+	// recette ou l'atelier ; s'il echoue, il est dans le descripteur.
+	if (Arguments.Num() >= 1 && Arguments[0].Equals(TEXT("kit"), ESearchCase::IgnoreCase))
+	{
+		AFGCharacterPlayer* KitPlayer = Cast<AFGCharacterPlayer>(PlayerController->GetControlledCharacter());
+		UFGInventoryComponent* KitInventory = KitPlayer ? KitPlayer->GetInventory() : nullptr;
+		if (!KitInventory)
+		{
+			Sender->SendChatMessage(TEXT("Inventaire introuvable (a pied ?)."), FLinearColor::Red);
+			return EExecutionStatus::UNCOMPLETED;
+		}
+
+		const TSubclassOf<UFGItemDescriptor> KitClass = UHP_MaintenanceKitDescriptor::StaticClass();
+		const int32 Wanted = (Arguments.Num() >= 2) ? FMath::Max(1, FCString::Atoi(*Arguments[1])) : 1;
+
+		const int32 StackSize = UFGItemDescriptor::GetStackSize(KitClass);
+		const bool bHasSpace = KitInventory->HasEnoughSpaceForStack(FInventoryStack(Wanted, KitClass));
+
+		Sender->SendChatMessage(
+			FString::Printf(TEXT("Kit : taille de pile %d | forme %d | place pour %d ? %s | en poche %d"),
+				StackSize, (int32)UFGItemDescriptor::GetForm(KitClass), Wanted,
+				bHasSpace ? TEXT("OUI") : TEXT("NON"),
+				KitInventory->GetNumItems(KitClass)),
+			FLinearColor::White);
+
+		const int32 Added = KitInventory->AddStack(FInventoryStack(Wanted, KitClass), /*allowPartialAdd=*/true);
+		Sender->SendChatMessage(
+			FString::Printf(TEXT("Ajout direct : %d/%d recu(s)."), Added, Wanted),
+			Added > 0 ? FLinearColor::Green : FLinearColor::Red);
+
+		// Une taille de pile a 0 est LE symptome a reconnaitre : le jeu ne sait pas combien d'items
+		// tiennent dans un emplacement, donc aucun emplacement ne peut en accueillir, donc « espace
+		// insuffisant » quoi qu'il y ait de libre.
+		if (StackSize <= 0)
+		{
+			Sender->SendChatMessage(
+				TEXT("^ taille de pile a 0 : c'est la cause. Le descripteur n'est pas lu comme le jeu l'attend."),
+				FLinearColor::Red);
+		}
 		return EExecutionStatus::COMPLETED;
 	}
 

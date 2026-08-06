@@ -164,9 +164,9 @@ EExecutionStatus AHP_ThreatCommand::ExecuteCommand_Implementation(UCommandSender
 			}
 
 			Sender->SendChatMessage(
-				FString::Printf(TEXT("Cellule (%d,%d) : %d bat | %.0f MW nom. | empreinte %.2f | z %.0f..%.0f"),
+				FString::Printf(TEXT("Cellule (%d,%d) : %d bat | %.0f/%.0f MW reel/nom | empreinte %.2f | z %.0f..%.0f"),
 					PlayerCell.X, PlayerCell.Y,
-					Cell->NumBuildables, Cell->PowerNominalMW, Cell->Footprint,
+					Cell->NumBuildables, Cell->PowerActiveMW, Cell->PowerNominalMW, Cell->Footprint,
 					Cell->bHasExtent ? Cell->MinZ : 0.f,
 					Cell->bHasExtent ? Cell->MaxZ : 0.f),
 				FLinearColor::Green);
@@ -213,8 +213,8 @@ EExecutionStatus AHP_ThreatCommand::ExecuteCommand_Implementation(UCommandSender
 			const bool bIsPlayerCell = bHasPlayerCell && Key == PlayerCell;
 
 			Sender->SendChatMessage(
-				FString::Printf(TEXT("(%d,%d) %d bat | %.0f MW | emp %.2f%s"),
-					Key.X, Key.Y, Cell.NumBuildables, Cell.PowerNominalMW, Cell.Footprint,
+				FString::Printf(TEXT("(%d,%d) %d bat | %.0f/%.0f MW | emp %.2f%s"),
+					Key.X, Key.Y, Cell.NumBuildables, Cell.PowerActiveMW, Cell.PowerNominalMW, Cell.Footprint,
 					bIsPlayerCell ? TEXT("   <- toi") : TEXT("")),
 				bIsPlayerCell ? FLinearColor::Green : FLinearColor::Yellow);
 		}

@@ -229,6 +229,18 @@ public:
 	float RecomputeInterval = 2.f;
 
 	/**
+	 * Débit du tourniquet, en cellules par seconde. C'est LE curseur coût/fraîcheur de la grille :
+	 * une base de 200 cellules est intégralement rafraîchie en 10 s à 20/s. Monter ce chiffre rend
+	 * la menace plus réactive et coûte plus cher, le baisser fait l'inverse.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HostilePlanet|Threat")
+	float CellsPerSecond = 20.f;
+
+	/** Période du tourniquet (s). Plus court = grain plus fin, même débit. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HostilePlanet|Threat")
+	float RefreshTickInterval = 0.25f;
+
+	/**
 	 * Inertie : le Threat MONTE vite mais DESCEND lentement.
 	 * Vitesse de montée (points/s). Élevé = quasi instantané.
 	 */
@@ -264,11 +276,34 @@ private:
 	/** Callback du timer : recalcule et applique l'empreinte (avec inertie) si l'auto est actif. */
 	void RecomputeThreat();
 
-	/** Recalcule l'empreinte des seules cellules marquées *dirty*, puis rend les vides au vide. */
-	void RefreshDirtyCells();
+	/**
+	 * Tourniquet : recalcule au plus `CellsPerSecond` cellules par seconde, priorité aux *dirty*.
+	 *
+	 * Deux raisons de ne PAS tout recalculer d'un bloc. D'abord lisser le CPU : démanteler une
+	 * usine entière salit des dizaines de cellules d'un coup, et les traiter dans la même frame
+	 * ferait un à-coup visible. Ensuite parce que ce balayage sert AUSSI à rafraîchir les
+	 * cellules propres — l'état de production d'une machine change sans que personne ne
+	 * construise quoi que ce soit, donc aucun hook ne peut nous prévenir.
+	 */
+	void RefreshTick();
+
+	/** Recalcule une cellule à partir de son index de bâtiments. Purge les pointeurs morts. */
+	void RefreshCell(FHP_ThreatCell& Cell);
 
 	/** Conso nominale (MW) d'un buildable — 0 s'il ne consomme pas. Partagé rescan / incrémental. */
 	static float GetBuildableNominalPowerMW(const class AFGBuildable* Buildable);
+
+	/** Conso RÉELLE (MW) : 0 si la machine ne produit pas ou n'est pas alimentée. */
+	static float GetBuildableActivePowerMW(const class AFGBuildable* Buildable);
+
+	/** Cellules en attente de recalcul, dans l'ordre où elles ont été salies. */
+	TArray<FIntPoint> DirtyQueue;
+
+	/** Balayage de fond : instantané des clés, et où on en est. Régénéré une fois épuisé. */
+	TArray<FIntPoint> SweepKeys;
+	int32 SweepIndex = 0;
+
+	FTimerHandle RefreshTimerHandle;
 
 	/** Applique une nouvelle valeur globale (clampée) et diffuse le changement. Usage interne. */
 	void ApplyThreat(float NewThreat);

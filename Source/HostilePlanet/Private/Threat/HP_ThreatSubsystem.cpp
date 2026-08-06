@@ -11,6 +11,7 @@
 #include "FGGameState.h"
 #include "Buildables/FGBuildable.h"
 #include "Buildables/FGBuildableFactory.h"
+#include "FGPowerInfoComponent.h"
 #include "Components/LineBatchComponent.h"
 #include "GameFramework/Pawn.h"
 #include "Kismet/GameplayStatics.h"
@@ -151,10 +152,17 @@ void AHP_ThreatSubsystem::RebuildGrid()
 		const FVector Location = Buildable->GetActorLocation();
 		FHP_ThreatCell& Cell = Grid.FindOrAdd(FHP_ThreatGrid::LocationToCell(Location));
 
+		Cell.Buildables.Add(Buildable);
 		Cell.NumBuildables += 1;
 		Cell.NoteZ(Location.Z);
 		Cell.PowerNominalMW += GetBuildableNominalPowerMW(Buildable);
+		Cell.PowerActiveMW += GetBuildableActivePowerMW(Buildable);
 	}
+
+	// Le balayage en cours pointait sur l'ancienne map : on le repart de zéro.
+	SweepKeys.Reset();
+	SweepIndex = 0;
+	DirtyQueue.Reset();
 
 	// Empreinte par cellule : mêmes coefficients que le global, pour que #20 puisse faire du
 	// global la SOMME de la grille sans qu'aucun des deux ne dérive. Le temps de jeu reste
@@ -162,7 +170,7 @@ void AHP_ThreatSubsystem::RebuildGrid()
 	for (TPair<FIntPoint, FHP_ThreatCell>& Pair : Grid.GetCellsMutable())
 	{
 		FHP_ThreatCell& Cell = Pair.Value;
-		Cell.Footprint = Cell.NumBuildables * WeightBuildings + Cell.PowerNominalMW * WeightPowerMW;
+		Cell.Footprint = Cell.NumBuildables * WeightBuildings + Cell.PowerActiveMW * WeightPowerMW;
 		Cell.bDirty = false;
 	}
 
@@ -183,6 +191,26 @@ float AHP_ThreatSubsystem::GetBuildableNominalPowerMW(const AFGBuildable* Builda
 	return Factory->GetProducingPowerConsumption();
 }
 
+float AHP_ThreatSubsystem::GetBuildableActivePowerMW(const AFGBuildable* Buildable)
+{
+	const AFGBuildableFactory* Factory = Cast<AFGBuildableFactory>(Buildable);
+	if (!Factory || !Factory->RunsOnPower() || !Factory->IsProducing())
+	{
+		return 0.f;
+	}
+
+	// `GetActualConsumption()` et pas `GetTargetConsumption()` : la cible est ce que la machine
+	// DEMANDE, l'actuelle est ce qu'elle obtient. Sur un réseau en surcharge (fusible sauté,
+	// batteries vides), toute l'usine demande et ne reçoit rien — c'est exactement le moment où
+	// la menace doit refléter une usine à l'arrêt, pas une usine fantôme qui tourne à plein.
+	if (const UFGPowerInfoComponent* PowerInfo = Factory->GetPowerInfo())
+	{
+		return PowerInfo->GetActualConsumption();
+	}
+
+	return 0.f;
+}
+
 void AHP_ThreatSubsystem::OnBuildableAdded(AFGBuildable* Buildable)
 {
 	if (!IsValid(Buildable))
@@ -191,12 +219,22 @@ void AHP_ThreatSubsystem::OnBuildableAdded(AFGBuildable* Buildable)
 	}
 
 	const FVector Location = Buildable->GetActorLocation();
-	FHP_ThreatCell& Cell = Grid.FindOrAdd(FHP_ThreatGrid::LocationToCell(Location));
+	const FIntPoint Key = FHP_ThreatGrid::LocationToCell(Location);
+	FHP_ThreatCell& Cell = Grid.FindOrAdd(Key);
 
+	Cell.Buildables.Add(Buildable);
+
+	// Delta immédiat pour que `/threat grid` soit juste tout de suite, sans attendre le
+	// tourniquet ; celui-ci repassera derrière avec le calcul exact (conso réelle comprise).
 	Cell.NumBuildables += 1;
 	Cell.PowerNominalMW += GetBuildableNominalPowerMW(Buildable);
 	Cell.NoteZ(Location.Z);
-	Cell.bDirty = true; // l'empreinte se recalcule au prochain passage, pas ici
+
+	if (!Cell.bDirty)
+	{
+		Cell.bDirty = true;
+		DirtyQueue.Add(Key);
+	}
 }
 
 void AHP_ThreatSubsystem::OnBuildableRemoved(AFGBuildable* Buildable)
@@ -207,7 +245,8 @@ void AHP_ThreatSubsystem::OnBuildableRemoved(AFGBuildable* Buildable)
 	}
 
 	const FVector Location = Buildable->GetActorLocation();
-	FHP_ThreatCell* Cell = Grid.Find(FHP_ThreatGrid::LocationToCell(Location));
+	const FIntPoint Key = FHP_ThreatGrid::LocationToCell(Location);
+	FHP_ThreatCell* Cell = Grid.Find(Key);
 	if (!Cell)
 	{
 		// Bâtiment retiré d'une cellule qu'on ne connaît pas : possible si le mod a été ajouté à
@@ -216,39 +255,115 @@ void AHP_ThreatSubsystem::OnBuildableRemoved(AFGBuildable* Buildable)
 		return;
 	}
 
+	Cell->Buildables.RemoveSingleSwap(Buildable);
+
 	Cell->NumBuildables = FMath::Max(0, Cell->NumBuildables - 1);
 	Cell->PowerNominalMW = FMath::Max(0.f, Cell->PowerNominalMW - GetBuildableNominalPowerMW(Buildable));
-	Cell->bDirty = true;
 
-	// ⚠️ MinZ/MaxZ ne RÉTRÉCIT PAS : sans la liste des bâtiments de la cellule, on ne peut pas
-	// savoir quelle était la deuxième altitude la plus haute. L'étendue reste donc majorante
-	// après un démantèlement, jusqu'au prochain `/threat grid rebuild`. C'est un attribut
-	// indicatif (il ne pèse sur aucun calcul), pas une donnée dont dépend la menace — le coût
-	// d'un index par cellule ne se justifie pas avant #18.
+	if (!Cell->bDirty)
+	{
+		Cell->bDirty = true;
+		DirtyQueue.Add(Key);
+	}
+
+	// MinZ/MaxZ n'est PAS corrigé ici — on ne peut pas connaître la deuxième altitude la plus
+	// haute sans reparcourir la colonne. C'est précisément ce que fait `RefreshCell()` au passage
+	// du tourniquet, qui recalcule l'étendue exacte depuis l'index. L'approximation ne dure donc
+	// plus jusqu'au prochain rebuild, mais au plus le temps d'un passage.
 }
 
-void AHP_ThreatSubsystem::RefreshDirtyCells()
+void AHP_ThreatSubsystem::RefreshCell(FHP_ThreatCell& Cell)
 {
-	// On ne touche QUE les cellules salies par un ajout/retrait. C'est tout l'intérêt de #17 :
-	// le coût suit le nombre de CHANGEMENTS, plus le nombre de bâtiments existants.
-	int32 NumRefreshed = 0;
-	for (TPair<FIntPoint, FHP_ThreatCell>& Pair : Grid.GetCellsMutable())
+	// Recalcul EXACT depuis l'index, et pas par accumulation de deltas. C'est ce qui répare la
+	// limite de #17 : `MaxZ` peut enfin redescendre quand on démonte l'étage du haut, puisqu'on
+	// reparcourt ce qui reste au lieu de deviner.
+	Cell.ResetAccumulators();
+
+	for (int32 Index = Cell.Buildables.Num() - 1; Index >= 0; --Index)
 	{
-		FHP_ThreatCell& Cell = Pair.Value;
-		if (!Cell.bDirty)
+		const AFGBuildable* Buildable = Cell.Buildables[Index].Get();
+		if (!IsValid(Buildable))
 		{
+			// Bâtiment détruit sans passer par RemoveBuildable (fin de partie, streaming) : le
+			// tourniquet fait le ménage au passage, personne d'autre n'a à s'en soucier.
+			Cell.Buildables.RemoveAtSwap(Index);
 			continue;
 		}
 
-		Cell.Footprint = Cell.NumBuildables * WeightBuildings + Cell.PowerNominalMW * WeightPowerMW;
-		Cell.bDirty = false;
-		++NumRefreshed;
+		const FVector Location = Buildable->GetActorLocation();
+		Cell.NumBuildables += 1;
+		Cell.NoteZ(Location.Z);
+		Cell.PowerNominalMW += GetBuildableNominalPowerMW(Buildable);
+		Cell.PowerActiveMW += GetBuildableActivePowerMW(Buildable);
 	}
 
-	// Les colonnes vidées de tout bâtiment sortent de la map : le stockage reste creux même
-	// après qu'un joueur a démonté une base entière.
-	if (NumRefreshed > 0)
+	// L'empreinte pèse la conso RÉELLE : une usine à l'arrêt faute de minerai fait moins de bruit
+	// qu'une usine qui tourne. La conso nominale reste stockée à côté, pour l'affichage et pour
+	// comprendre l'écart entre les deux.
+	Cell.Footprint = Cell.NumBuildables * WeightBuildings + Cell.PowerActiveMW * WeightPowerMW;
+	Cell.bDirty = false;
+}
+
+void AHP_ThreatSubsystem::RefreshTick()
+{
+	const float Interval = FMath::Max(RefreshTickInterval, 0.05f);
+	const int32 Budget = FMath::Max(1, FMath::CeilToInt(CellsPerSecond * Interval));
+
+	int32 Processed = 0;
+	bool bChanged = false;
+
+	// 1) Les cellules salies d'abord : un bâtiment vient d'apparaître ou de disparaître, c'est
+	//    l'information la plus périssable.
+	while (Processed < Budget && DirtyQueue.Num() > 0)
 	{
+		const FIntPoint Key = DirtyQueue[0];
+		DirtyQueue.RemoveAt(0, 1, EAllowShrinking::No);
+
+		if (FHP_ThreatCell* Cell = Grid.Find(Key))
+		{
+			// Déjà traitée par le balayage de fond entre-temps : la file peut contenir des
+			// doublons, `bDirty` fait foi.
+			if (Cell->bDirty)
+			{
+				RefreshCell(*Cell);
+				bChanged = true;
+				++Processed;
+			}
+		}
+	}
+
+	// 2) Puis le balayage de fond, qui rattrape ce qu'aucun hook ne peut signaler : une machine
+	//    qui s'arrête faute d'ingrédients ne « change » rien au monde, mais change la menace.
+	while (Processed < Budget)
+	{
+		if (!SweepKeys.IsValidIndex(SweepIndex))
+		{
+			// Tour terminé : on repart d'un instantané frais des clés. Un instantané et pas une
+			// itération directe de la TMap, parce qu'entre deux ticks la map peut avoir grandi
+			// ou rétréci — un itérateur gardé d'un tick à l'autre serait invalide.
+			SweepKeys.Reset();
+			Grid.GetCells().GenerateKeyArray(SweepKeys);
+			SweepIndex = 0;
+
+			if (SweepKeys.Num() == 0)
+			{
+				break; // grille vide : rien à balayer, on ne boucle pas dans le vide
+			}
+		}
+
+		const FIntPoint Key = SweepKeys[SweepIndex++];
+		if (FHP_ThreatCell* Cell = Grid.Find(Key))
+		{
+			RefreshCell(*Cell);
+			bChanged = true;
+			++Processed;
+		}
+	}
+
+	if (bChanged)
+	{
+		// Les colonnes vidées de tout bâtiment sortent de la map : le stockage reste creux même
+		// après qu'un joueur a démonté une base entière.
 		Grid.PruneEmptyCells();
 		++GridRevision;
 	}
@@ -473,14 +588,10 @@ float AHP_ThreatSubsystem::GetThreatAtLocation(const FVector& Location) const
 
 void AHP_ThreatSubsystem::RecomputeThreat()
 {
-	// La grille se maintient MÊME quand le calcul auto est coupé. `/threat set 50` fige la valeur
-	// globale, pas l'observation du monde : `/threat grid` (#21) et le HUD (#22) doivent rester
-	// lisibles pendant qu'on teste avec une menace forcée — c'est précisément là qu'on debugge.
-	//
-	// Ce n'est PLUS un rescan : les hooks AddBuildable/RemoveBuildable (#17) ont déjà appliqué
-	// les deltas, il ne reste qu'à recalculer l'empreinte des cellules touchées. Une partie où
-	// rien n'a été construit depuis 2 s ne coûte donc rien du tout.
-	RefreshDirtyCells();
+	// La grille ne se maintient plus ici : elle a son propre tourniquet (#18), à son propre
+	// rythme. Séparer les deux est le point de la carte — la menace globale se recalcule à
+	// intervalle fixe, la grille se rafraîchit à débit constant, et l'une n'impose plus sa
+	// cadence à l'autre.
 
 	if (!bAutoCompute)
 	{
@@ -514,6 +625,12 @@ void AHP_ThreatSubsystem::BeginPlay()
 			RecomputeTimerHandle, this, &AHP_ThreatSubsystem::RecomputeThreat,
 			RecomputeInterval, /*bLoop=*/true, /*FirstDelay=*/RecomputeInterval);
 	}
+
+	// Tourniquet de la grille : son propre timer, indépendant de celui de la menace globale.
+	const float Interval = FMath::Max(RefreshTickInterval, 0.05f);
+	GetWorld()->GetTimerManager().SetTimer(
+		RefreshTimerHandle, this, &AHP_ThreatSubsystem::RefreshTick,
+		Interval, /*bLoop=*/true, /*FirstDelay=*/Interval);
 }
 
 void AHP_ThreatSubsystem::EndPlay(const EEndPlayReason::Type EndPlayReason)
@@ -521,6 +638,7 @@ void AHP_ThreatSubsystem::EndPlay(const EEndPlayReason::Type EndPlayReason)
 	if (UWorld* World = GetWorld())
 	{
 		World->GetTimerManager().ClearTimer(RecomputeTimerHandle);
+		World->GetTimerManager().ClearTimer(RefreshTimerHandle);
 		World->GetTimerManager().ClearTimer(GridDebugTimerHandle);
 	}
 

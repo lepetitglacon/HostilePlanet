@@ -35,6 +35,16 @@ struct HOSTILEPLANET_API FHP_ThreatCell
 	UPROPERTY(SaveGame, BlueprintReadOnly, Category = "HostilePlanet|Threat")
 	float PowerNominalMW = 0.f;
 
+	/**
+	 * Consommation RÉELLE (MW) : seules les machines effectivement en production et alimentées.
+	 *
+	 * `BlueprintReadOnly` mais PAS `SaveGame` — c'est un instantané, il se recalcule en quelques
+	 * secondes au chargement. Le sauvegarder ne ferait que garantir qu'il est faux au reload
+	 * (l'usine repart, les machines mettent un moment à se remettre en production).
+	 */
+	UPROPERTY(BlueprintReadOnly, Category = "HostilePlanet|Threat")
+	float PowerActiveMW = 0.f;
+
 	// --- Empreinte dérivée --------------------------------------------------
 
 	/**
@@ -72,6 +82,19 @@ struct HOSTILEPLANET_API FHP_ThreatCell
 	 */
 	bool bDirty = false;
 
+	/**
+	 * Les buildables de cette colonne. Runtime pur (ni `UPROPERTY` ni `SaveGame`) : le monde est
+	 * la source de vérité, `RebuildGrid()` le reconstruit au chargement.
+	 *
+	 * C'est cet index qui permet de recalculer une cellule SANS parcourir le monde entier — donc
+	 * de lire l'état réel des machines (en production ou non) et de recalculer une étendue
+	 * verticale EXACTE, y compris après un démantèlement. Sans lui, `MaxZ` ne pouvait que croître.
+	 *
+	 * `TWeakObjectPtr` : la grille ne doit retenir aucun bâtiment en vie. Les pointeurs devenus
+	 * invalides sont purgés au passage du tourniquet.
+	 */
+	TArray<TWeakObjectPtr<class AFGBuildable>> Buildables;
+
 	// --- Opérations ---------------------------------------------------------
 
 	/** Colonne vide = plus aucun buildable. Candidate à la suppression (stockage creux). */
@@ -96,6 +119,7 @@ struct HOSTILEPLANET_API FHP_ThreatCell
 	{
 		NumBuildables = 0;
 		PowerNominalMW = 0.f;
+		PowerActiveMW = 0.f;
 		Footprint = 0.f;
 		MinZ = 0.f;
 		MaxZ = 0.f;

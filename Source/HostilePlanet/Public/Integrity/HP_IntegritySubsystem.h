@@ -95,6 +95,29 @@ public:
 
 	int32 GetDamagedCount() const { return Damaged.Num(); }
 
+	// --- Prix d'une remise a neuf (#45, #46) ---------------------------------
+
+	/**
+	 * Kits pour remonter ce bâtiment de 0 à 100 %, selon la PHASE où le jeu l'a débloqué.
+	 *
+	 * POURQUOI PAS LA VALEUR DES MATÉRIAUX. Le premier jet additionnait les points AWESOME des
+	 * ingrédients de construction et en prenait 10 %. Élégant sur le papier, absurde en jeu : un
+	 * constructeur revenait à **44 kits**. La division se faisait par la valeur d'un kit, or notre
+	 * item n'est pas dans la table du collecteur — le jeu lui donne 0 point, la garde `Max(1, ...)`
+	 * transformait ça en 1, et diviser par 1 rendait la fraction sans effet.
+	 *
+	 * La phase de déblocage est une bien meilleure mesure, et pas seulement parce qu'elle est
+	 * robuste : elle dit ce qu'un bâtiment REPRÉSENTE dans la progression, pas ce qu'il pèse en
+	 * matières premières. Un constructeur de début de partie doit se réparer avec ce qu'on a sous
+	 * la main ; une usine de fin de partie doit coûter. Cinq paliers, une échelle qui se retient :
+	 * 1, 2, 5, 10, 50.
+	 */
+	int32 GetRepairCostInKits(const AActor* Building);
+
+	/** Coût par phase de déblocage (indice 0 = phase 1). Au-delà, la dernière entrée s'applique. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HostilePlanet|Integrity")
+	TArray<int32> RepairCostByPhase = { 1, 2, 5, 10, 50 };
+
 protected:
 	virtual void BeginPlay() override;
 	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
@@ -102,6 +125,18 @@ protected:
 private:
 	/** Indexé par clé et non par pointeur : l'acteur peut ne plus exister au moment où l'on lit. */
 	TMap<FName, FHP_IntegritySaveData> Damaged;
+
+	/**
+	 * Recette de construction → palier technologique, construit une fois.
+	 *
+	 * Le jeu ne sait pas remonter d'une recette au schematic qui la débloque : il faut parcourir
+	 * TOUS les schematics et lire leurs déblocages. Une fois, au premier calcul de prix — pas à
+	 * chaque réparation, ni au démarrage (le gestionnaire de schematics n'existe pas encore).
+	 */
+	TMap<TSubclassOf<class UFGRecipe>, int32> RecipeTechTier;
+	bool bTechTiersBuilt = false;
+
+	void BuildRecipeTechTiers();
 
 	UPROPERTY(SaveGame)
 	TArray<FHP_IntegritySaveData> SavedDamaged;

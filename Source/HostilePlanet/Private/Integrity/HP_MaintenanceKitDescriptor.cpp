@@ -16,7 +16,7 @@ UHP_MaintenanceKitDescriptor::UHP_MaintenanceKitDescriptor()
 	// restante. Un ecart entre stack size reel et taille de slot forcee a deja produit un
 	// « stackSize - nbItems » NEGATIF au dismantle, et un crash « resize TArray to -47 ».
 	mForm = EResourceForm::RF_SOLID;
-	mStackSize = EStackSize::SS_MEDIUM; // consommable qu'on emporte, pas un flux de convoyeur
+	mStackSize = EStackSize::SS_HUGE; // 500 : on en fabrique par lots, on en porte beaucoup
 	mCanBeDiscarded = true;
 
 	// --- Assets empruntes au jeu. ⚠️ ConstructorHelpers UNIQUEMENT dans un constructeur : hors
@@ -76,10 +76,10 @@ void UHP_MaintenanceKitDescriptor::PostInitProperties()
 
 	// Filet de securite. UpdateCachedStackSize interroge UFGResourceSettings, dont la config
 	// pourrait ne pas etre chargee au moment ou un CDO natif se construit. Si le calcul n'a rien
-	// donne, on pose la valeur attendue pour SS_MEDIUM (Config/DefaultGame.ini : 100) plutot que de
+	// donne, on pose la valeur attendue pour SS_HUGE (Config/DefaultGame.ini : 500) plutot que de
 	// laisser un item inobtenable.
 	if (mCachedStackSize <= 0)
 	{
-		mCachedStackSize = 100;
+		mCachedStackSize = 500;
 	}
 }

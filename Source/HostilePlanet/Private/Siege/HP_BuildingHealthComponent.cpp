@@ -59,44 +59,22 @@ int32 UHP_BuildingHealthComponent::GetFullRepairCostInKits(const AActor* Buildin
 		return 1;
 	}
 
-	const AFGBuildable* Buildable = Cast<AFGBuildable>(Building);
-	const UWorld* World = Building->GetWorld();
-	if (!Buildable || !World)
+	// LE PRIX VIENT DE LA PHASE DE DEBLOCAGE DU BATIMENT, pas de la valeur de ses materiaux.
+	//
+	// Le premier jet additionnait les points AWESOME des ingredients et en prenait 10 %. Elegant
+	// sur le papier, absurde en jeu : un constructeur revenait a 44 kits. La division se faisait
+	// par la valeur d'un kit, or notre item n'est pas dans la table du collecteur — le jeu lui
+	// donne 0 point, la garde Max(1, ...) transformait ca en 1, et diviser par 1 rendait la
+	// fraction sans effet. Un bug ou la valeur de repli d'un cas d'erreur devient le calcul.
+	//
+	// La phase dit ce qu'un batiment REPRESENTE dans la progression plutot que ce qu'il pese en
+	// matieres premieres, et l'echelle 1/2/5/10/50 se retient.
+	if (AHP_IntegritySubsystem* Registry = AHP_IntegritySubsystem::Get(Building))
 	{
-		return 1;
+		return Registry->GetRepairCostInKits(Building);
 	}
 
-	TSubclassOf<UFGRecipe> Recipe = Buildable->GetBuiltWithRecipe();
-	AFGResourceSinkSubsystem* Sink = AFGResourceSinkSubsystem::Get(Building->GetWorld());
-	if (!Recipe || !Sink)
-	{
-		// Batiment sans recette connue (pose par un mod, un cheat, une ancienne sauvegarde) : on
-		// facture le minimum plutot que de refuser la reparation. Un batiment irreparable serait
-		// pire que gratuit.
-		return 1;
-	}
-
-	// La VALEUR du batiment, en points du collecteur AWESOME. C'est la seule metrique que le jeu
-	// applique deja a tous les items, y compris ceux qu'il ajoutera demain — ecrire notre propre
-	// table de prix voudrait dire la maintenir a chaque mise a jour.
-	int32 TotalPoints = 0;
-	for (const FItemAmount& Ingredient : UFGRecipe::GetIngredients(Building, Recipe))
-	{
-		if (Ingredient.ItemClass)
-		{
-			TotalPoints += Sink->GetResourceSinkPointsForItem(Ingredient.ItemClass) * Ingredient.Amount;
-		}
-	}
-
-	const int32 KitPoints = FMath::Max(1, Sink->GetResourceSinkPointsForItem(
-		UHP_MaintenanceKitDescriptor::StaticClass()));
-
-	const int32 Kits = FMath::CeilToInt((TotalPoints * RepairCostFraction) / KitPoints);
-
-	// MINIMUM 1, toujours. Sinon 10 % d'une fondation arrondit a zero et toute la premiere moitie
-	// de la partie se repare gratuitement — c'est-a-dire au moment ou le cout doit justement
-	// pousser vers les defenses.
-	return FMath::Max(1, Kits);
+	return 1;
 }
 
 int32 UHP_BuildingHealthComponent::GetRepairCostInKits() const

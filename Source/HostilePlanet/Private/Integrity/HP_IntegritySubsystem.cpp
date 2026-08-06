@@ -3,6 +3,14 @@
 #include "Siege/HP_BuildingHealthComponent.h"
 #include "Debug/HP_DebugHud.h"
 
+#include "Buildables/FGBuildable.h"
+#include "FGRecipe.h"
+#include "FGSchematic.h"
+#include "FGSchematicManager.h"
+#include "FGGamePhaseManager.h"
+#include "Unlocks/FGUnlock.h"
+#include "Unlocks/FGUnlockRecipe.h"
+
 #include "Engine/Engine.h"
 #include "Engine/World.h"
 #include "GameFramework/Actor.h"
@@ -97,6 +105,99 @@ void AHP_IntegritySubsystem::Remember(const UHP_BuildingHealthComponent* Health)
 void AHP_IntegritySubsystem::Forget(const AActor* Building)
 {
 	Damaged.Remove(MakeBuildingKey(Building));
+}
+
+void AHP_IntegritySubsystem::BuildRecipeTechTiers()
+{
+	bTechTiersBuilt = true;
+	RecipeTechTier.Reset();
+
+	AFGSchematicManager* SchematicManager = AFGSchematicManager::Get(GetWorld());
+	if (!SchematicManager)
+	{
+		return;
+	}
+
+	// LE JEU NE SAIT PAS REMONTER D'UNE RECETTE A SON SCHEMATIC. On parcourt donc tous les
+	// schematics et on lit leurs deblocages : chaque UFGUnlockRecipe donne les recettes qu'il
+	// ouvre, et le schematic donne son palier. Une passe, une fois par partie.
+	TArray<TSubclassOf<UFGSchematic>> AllSchematics;
+	SchematicManager->GetAllSchematics(AllSchematics);
+
+	for (const TSubclassOf<UFGSchematic>& Schematic : AllSchematics)
+	{
+		if (!Schematic)
+		{
+			continue;
+		}
+
+		const int32 TechTier = UFGSchematic::GetTechTier(Schematic);
+
+		for (UFGUnlock* Unlock : UFGSchematic::GetUnlocks(Schematic))
+		{
+			const UFGUnlockRecipe* RecipeUnlock = Cast<UFGUnlockRecipe>(Unlock);
+			if (!RecipeUnlock)
+			{
+				continue;
+			}
+
+			for (const TSubclassOf<UFGRecipe>& Recipe : RecipeUnlock->GetRecipesToUnlock())
+			{
+				if (!Recipe)
+				{
+					continue;
+				}
+
+				// LE PLUS BAS gagne : une recette debloquee par deux schematics est disponible des
+				// le premier. Facturer au palier du second ferait payer le joueur pour une
+				// progression qu'il n'a pas encore faite.
+				int32& Existing = RecipeTechTier.FindOrAdd(Recipe, TechTier);
+				Existing = FMath::Min(Existing, TechTier);
+			}
+		}
+	}
+}
+
+int32 AHP_IntegritySubsystem::GetRepairCostInKits(const AActor* Building)
+{
+	if (RepairCostByPhase.Num() == 0)
+	{
+		return 1;
+	}
+
+	const AFGBuildable* Buildable = Cast<AFGBuildable>(Building);
+	if (!Buildable)
+	{
+		return RepairCostByPhase[0];
+	}
+
+	if (!bTechTiersBuilt)
+	{
+		BuildRecipeTechTiers();
+	}
+
+	const TSubclassOf<UFGRecipe> Recipe = Buildable->GetBuiltWithRecipe();
+	const int32* TechTier = Recipe ? RecipeTechTier.Find(Recipe) : nullptr;
+	if (!TechTier)
+	{
+		// Recette d'aucun schematic connu : batiment d'un autre mod, ou pose par un cheat. On
+		// facture le premier palier plutot que de refuser — un batiment irreparable serait pire.
+		return RepairCostByPhase[0];
+	}
+
+	AFGGamePhaseManager* PhaseManager = AFGGamePhaseManager::Get(GetWorld());
+	if (!PhaseManager)
+	{
+		return RepairCostByPhase[0];
+	}
+
+	// Le palier technologique se traduit en PHASE par le jeu lui-meme : c'est lui qui decide quels
+	// tiers appartiennent a quelle phase, et il continuera d'avoir raison s'il en ajoute.
+	const int32 PhaseIndex = FMath::Clamp(
+		static_cast<int32>(PhaseManager->GetGamePhaseForTechTier(*TechTier)),
+		0, RepairCostByPhase.Num() - 1);
+
+	return FMath::Max(1, RepairCostByPhase[PhaseIndex]);
 }
 
 void AHP_IntegritySubsystem::PreSaveGame_Implementation(int32 saveVersion, int32 gameVersion)

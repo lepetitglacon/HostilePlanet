@@ -2,6 +2,7 @@
 
 #include "Nests/HP_CreatureSpawner.h"
 #include "Nests/HP_BuildableNest.h"
+#include "Nests/HP_NestComponent.h"
 #include "Nests/HP_NestDirector.h"
 #include "Nests/HP_NestSchematic.h"
 #include "FGSchematicManager.h"
@@ -87,9 +88,9 @@ EExecutionStatus AHP_NestCommand::ExecuteCommand_Implementation(UCommandSender* 
 	{
 		// Figer l'accumulation permet de poser une jauge a la main et de la voir RESTER la, le
 		// temps de tester un seuil. Sinon l'accumulation ecrase la valeur forcee entre deux essais.
-		const bool bEnable = (Arguments.Num() < 2) ? !AHP_BuildableNest::bAccumulationEnabled
+		const bool bEnable = (Arguments.Num() < 2) ? !UHP_NestComponent::bAccumulationEnabled
 		                                           : (Arguments[1].ToLower() == TEXT("on") || Arguments[1] == TEXT("1"));
-		AHP_BuildableNest::bAccumulationEnabled = bEnable;
+		UHP_NestComponent::bAccumulationEnabled = bEnable;
 		Sender->SendChatMessage(bEnable ? TEXT("Accumulation des nids ON.") : TEXT("Accumulation des nids FIGEE."),
 			FLinearColor::Green);
 		return EExecutionStatus::COMPLETED;
@@ -228,7 +229,7 @@ EExecutionStatus AHP_NestCommand::HandleAttack(UCommandSender* Sender)
 		return EExecutionStatus::UNCOMPLETED;
 	}
 
-	AHP_BuildableNest* Nest = AHP_BuildableNest::FindNearest(PlayerController->GetPawnLocation());
+	UHP_NestComponent* Nest = UHP_NestComponent::FindNearest(PlayerController->GetPawnLocation());
 	if (!Nest)
 	{
 		Sender->SendChatMessage(TEXT("Aucun nid pose."), FLinearColor::Yellow);
@@ -394,32 +395,32 @@ EExecutionStatus AHP_NestCommand::HandleNestProperty(UCommandSender* Sender, con
 	const bool bAll = Arguments.Num() >= 3 && Arguments[2].ToLower() == TEXT("all");
 	const FVector PlayerLocation = PlayerController->GetPawnLocation();
 
-	TArray<AHP_BuildableNest*> Targets;
+	TArray<UHP_NestComponent*> Targets;
 	if (bAll)
 	{
-		for (const TWeakObjectPtr<AHP_BuildableNest>& Weak : AHP_BuildableNest::GetAllNests())
+		for (const TWeakObjectPtr<UHP_NestComponent>& Weak : UHP_NestComponent::GetAll())
 		{
-			if (AHP_BuildableNest* Nest = Weak.Get())
+			if (UHP_NestComponent* Nest = Weak.Get())
 			{
 				Targets.Add(Nest);
 			}
 		}
 	}
-	else if (AHP_BuildableNest* Nearest = AHP_BuildableNest::FindNearest(PlayerLocation))
+	else if (UHP_NestComponent* Nearest = UHP_NestComponent::FindNearest(PlayerLocation))
 	{
 		Targets.Add(Nearest);
 	}
 
 	if (Targets.Num() == 0)
 	{
-		Sender->SendChatMessage(TEXT("Aucun nid pose. Construis-en un (menu de construction)."), FLinearColor::Yellow);
+		Sender->SendChatMessage(TEXT("Aucun nid. Construis-en un, ou approche-toi d'un spawner hostile de la carte."), FLinearColor::Yellow);
 		return EExecutionStatus::COMPLETED;
 	}
 
 	if (Property == TEXT("strength"))
 	{
 		const float Value = FCString::Atof(*Arguments[1]);
-		for (AHP_BuildableNest* Nest : Targets)
+		for (UHP_NestComponent* Nest : Targets)
 		{
 			Nest->SetStrength(Value);
 		}
@@ -444,13 +445,13 @@ EExecutionStatus AHP_NestCommand::HandleNestProperty(UCommandSender* Sender, con
 		return EExecutionStatus::BAD_ARGUMENTS;
 	}
 
-	for (AHP_BuildableNest* Nest : Targets)
+	for (UHP_NestComponent* Nest : Targets)
 	{
 		Nest->Faction = NewFaction;
 	}
 	Sender->SendChatMessage(
 		FString::Printf(TEXT("Faction -> %s sur %d nid(s)."),
-			*AHP_BuildableNest::FactionToString(NewFaction), Targets.Num()),
+			*UHP_NestComponent::FactionToString(NewFaction), Targets.Num()),
 		FLinearColor::Green);
 	return EExecutionStatus::COMPLETED;
 }

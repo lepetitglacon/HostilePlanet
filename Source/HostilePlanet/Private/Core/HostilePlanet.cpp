@@ -3,7 +3,6 @@
 #include "Core/HostilePlanet.h"
 
 #include "Threat/HP_ThreatGridHooks.h"
-#include "Nests/HP_BuildableNest.h"
 
 #define LOCTEXT_NAMESPACE "FHostilePlanetModule"
 
@@ -15,10 +14,9 @@ void FHostilePlanetModule::StartupModule()
 	// dans le BeginPlay d'un acteur, où ils s'empileraient à chaque chargement de partie.
 	HP_RegisterThreatGridHooks();
 
-	// Sections du HUD de debug declarees des le demarrage, avant tout monde : une section qui
-	// n'apparait qu'une fois l'objet pose rend « rien construit » et « systeme absent »
-	// indiscernables — exactement le doute qu'un HUD de debug doit lever.
-	AHP_BuildableNest::EnsureDebugHudSection();
+	// La section « nests » du HUD est desormais declaree par AHP_NestDirector, qui existe des le
+	// chargement du monde et affiche « nids 0 » quand il n'y en a aucun. On garde donc la
+	// propriete qui comptait : « rien construit » et « systeme absent » restent distinguables.
 }
 
 void FHostilePlanetModule::ShutdownModule()

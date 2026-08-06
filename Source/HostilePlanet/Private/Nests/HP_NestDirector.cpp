@@ -1,6 +1,6 @@
 #include "Nests/HP_NestDirector.h"
 
-#include "Nests/HP_BuildableNest.h"
+#include "Nests/HP_NestComponent.h"
 #include "Debug/HP_DebugHud.h"
 #include "Nests/HP_CreatureSpawner.h"
 #include "Creature/FGCreatureSpawner.h"
@@ -46,9 +46,23 @@ void AHP_NestDirector::BeginPlay()
 		ArbitrateTimerHandle, this, &AHP_NestDirector::Arbitrate,
 		Interval, /*bLoop=*/true, /*FirstDelay=*/Interval);
 
+	// Tourniquet d'accumulation : UN timer pour tous les nids, et non un timer par nid. A
+	// plusieurs centaines de nids promus, la seconde solution ferait des centaines de reveils par
+	// seconde pour faire avancer des jauges qui bougent de 0,02 par seconde.
+	LastAccumulateTime = GetWorld()->GetTimeSeconds();
+	GetWorld()->GetTimerManager().SetTimer(
+		AccumulateTimerHandle, this, &AHP_NestDirector::AccumulateTick,
+		0.25f, /*bLoop=*/true);
+
+	// Promotion des spawners de la carte, repetee : le world partition charge les cellules au fil
+	// des deplacements, donc de nouveaux spawners apparaissent en memoire tout au long de la partie.
+	GetWorld()->GetTimerManager().SetTimer(
+		PromoteTimerHandle, this, &AHP_NestDirector::PromoteWorldSpawners,
+		5.f, /*bLoop=*/true, /*FirstDelay=*/2.f);
+
 	// Section HUD : sans elle, un joueur qui ne voit pas d'attaque ne peut pas distinguer
 	// « aucun nid n'est prêt » de « le director les retient ». Deux situations opposées.
-	FHP_DebugHud::RegisterSection(TEXT("director"), FHP_DebugSectionDelegate::CreateWeakLambda(
+	FHP_DebugHud::RegisterSection(TEXT("nests"), FHP_DebugSectionDelegate::CreateWeakLambda(
 		this, [this](TArray<FString>& Out)
 		{
 			if (!bEnabled)
@@ -60,6 +74,44 @@ void AHP_NestDirector::BeginPlay()
 			const float Cooldown = GetCooldownRemaining();
 			Out.Add(FString::Printf(TEXT("assauts en cours %d/%d  |  prochain dans %.0fs"),
 				GetActiveAssaultCount(), MaxConcurrentAssaults, Cooldown));
+			Out.Add(FString::Printf(TEXT("nids %d  (dont %d promus depuis la carte)"),
+				UHP_NestComponent::GetAll().Num(), PromotedCount));
+
+			// Les nids les plus proches, jauge en barre : c'est sur eux qu'on teste.
+			const FVector ViewLocation = bNestDebugHasDrawn ? NestDebugLastLocation : FVector::ZeroVector;
+			TArray<UHP_NestComponent*> Sorted;
+			for (const TWeakObjectPtr<UHP_NestComponent>& Weak : UHP_NestComponent::GetAll())
+			{
+				if (UHP_NestComponent* Nest = Weak.Get())
+				{
+					Sorted.Add(Nest);
+				}
+			}
+			if (const APawn* Pawn = UGameplayStatics::GetPlayerPawn(GetWorld(), 0))
+			{
+				const FVector PlayerLocation = Pawn->GetActorLocation();
+				Sorted.Sort([&PlayerLocation](const UHP_NestComponent& A, const UHP_NestComponent& B)
+				{
+					return FVector::DistSquared(PlayerLocation, A.GetNestLocation())
+						 < FVector::DistSquared(PlayerLocation, B.GetNestLocation());
+				});
+
+				const int32 MaxLines = FMath::Min(4, Sorted.Num());
+				for (int32 Index = 0; Index < MaxLines; ++Index)
+				{
+					const UHP_NestComponent* Nest = Sorted[Index];
+					const int32 Filled = FMath::RoundToInt(Nest->GetStrengthFraction() * 10.f);
+					const FString Bar = FString::ChrN(Filled, TEXT('#')) + FString::ChrN(10 - Filled, TEXT('-'));
+
+					Out.Add(FString::Printf(TEXT("  %s %5.1f/%.0f %+.3f/s (menace %.1f) %dmob %-7s %5.0fm%s"),
+						*Bar, Nest->Strength, Nest->MaxStrength,
+						Nest->LastGainPerSecond, Nest->LastThreatSample,
+						Nest->GetAliveCreatureCount(),
+						*UHP_NestComponent::FactionToString(Nest->Faction),
+						FVector::Dist(PlayerLocation, Nest->GetNestLocation()) / 100.f,
+						Nest->IsInTerritory(PlayerLocation) ? TEXT(" <- chez lui") : TEXT("")));
+				}
+			}
 		}));
 }
 
@@ -68,10 +120,12 @@ void AHP_NestDirector::EndPlay(const EEndPlayReason::Type EndPlayReason)
 	if (UWorld* World = GetWorld())
 	{
 		World->GetTimerManager().ClearTimer(ArbitrateTimerHandle);
+		World->GetTimerManager().ClearTimer(AccumulateTimerHandle);
+		World->GetTimerManager().ClearTimer(PromoteTimerHandle);
 		World->GetTimerManager().ClearTimer(NestDebugTimerHandle);
 	}
 	ClearNestDebugLines(); // traits persistants : sans ca ils survivraient au monde
-	FHP_DebugHud::UnregisterSection(TEXT("director"));
+	FHP_DebugHud::UnregisterSection(TEXT("nests"));
 
 	Super::EndPlay(EndPlayReason);
 }
@@ -111,7 +165,7 @@ float AHP_NestDirector::GetCooldownRemaining() const
 	return FMath::Max(0.f, MinDelayBetweenAssaults - Elapsed);
 }
 
-void AHP_NestDirector::NotifyAssaultLaunched(AHP_BuildableNest* Nest, int32 CreaturesSent)
+void AHP_NestDirector::NotifyAssaultLaunched(UHP_NestComponent* Nest, int32 CreaturesSent)
 {
 	const UWorld* World = GetWorld();
 	if (!World || CreaturesSent <= 0)
@@ -126,6 +180,89 @@ void AHP_NestDirector::NotifyAssaultLaunched(AHP_BuildableNest* Nest, int32 Crea
 	ActiveAssaults.Add(Assault);
 
 	LastAssaultTime = Assault.StartTime;
+}
+
+void AHP_NestDirector::PromoteWorldSpawners()
+{
+	UWorld* World = GetWorld();
+	if (!World || !HasAuthority() || !bPromoteWorldSpawners)
+	{
+		return;
+	}
+
+	int32 Promoted = 0;
+	for (TActorIterator<AFGCreatureSpawner> It(World); It; ++It)
+	{
+		AFGCreatureSpawner* Spawner = *It;
+		if (!IsValid(Spawner) || Spawner->IsA<AHP_CreatureSpawner>())
+		{
+			continue; // les spawners du mod appartiennent deja a un nid
+		}
+		if (Spawner->FindComponentByClass<UHP_NestComponent>())
+		{
+			continue; // deja promu
+		}
+
+		// LE FILTRE QUI COMPTE : seuls les spawners de creatures HOSTILES deviennent des nids.
+		// Le scan de la carte a montre des spawners de SpaceGiraffe, SpaceRabbit et
+		// NonFlyingBird — sans ce test, des girafes partiraient en raid sur l'usine du joueur.
+		if (!UHP_NestComponent::IsHostileCreatureClass(Spawner->GetCreatureToSpawn()))
+		{
+			continue;
+		}
+
+		if (UHP_NestComponent::FindOrAdd(Spawner))
+		{
+			++Promoted;
+		}
+	}
+
+	if (Promoted > 0)
+	{
+		PromotedCount += Promoted;
+	}
+}
+
+void AHP_NestDirector::AccumulateTick()
+{
+	UWorld* World = GetWorld();
+	if (!World || !HasAuthority())
+	{
+		return;
+	}
+
+	const float Now = World->GetTimeSeconds();
+	const float Elapsed = Now - LastAccumulateTime;
+	LastAccumulateTime = Now;
+
+	const TArray<TWeakObjectPtr<UHP_NestComponent>>& Nests = UHP_NestComponent::GetAll();
+	if (Nests.Num() == 0)
+	{
+		return;
+	}
+
+	// Combien de nids on traite ce tour. Le tourniquet parcourt le registre en boucle : chaque
+	// nid est donc servi toutes les (Nombre / NestsPerSecond) secondes.
+	const int32 Budget = FMath::Clamp(FMath::CeilToInt(NestsPerSecond * Elapsed), 1, Nests.Num());
+
+	// Le DeltaSeconds passe a chaque nid est le temps ecoule depuis SON dernier passage, pas
+	// depuis le dernier tick : un nid servi toutes les 10 s doit gagner 10 s de force, sinon la
+	// vitesse d'accumulation dependrait du nombre de nids sur la carte — une usine identique se
+	// ferait attaquer plus lentement simplement parce que le joueur a explore plus loin.
+	const float PerNestDelta = (NestsPerSecond > 0.f) ? (Nests.Num() / NestsPerSecond) : Elapsed;
+
+	for (int32 i = 0; i < Budget; ++i)
+	{
+		if (Nests.Num() == 0)
+		{
+			break;
+		}
+		AccumulateCursor = (AccumulateCursor + 1) % Nests.Num();
+		if (UHP_NestComponent* Nest = Nests[AccumulateCursor].Get())
+		{
+			Nest->AccumulateStrength(PerNestDelta);
+		}
+	}
 }
 
 void AHP_NestDirector::SetNestDebugDraw(bool bShow)
@@ -220,15 +357,15 @@ void AHP_NestDirector::DrawNestDebug(const FVector& ViewLocation)
 
 	// 1) Les nids du mod : couleur = jauge de force (vert -> rouge), la meme grammaire que le
 	//    calque de la grille. On lit donc "ce nid est charge" sans ouvrir le HUD.
-	for (const TWeakObjectPtr<AHP_BuildableNest>& Weak : AHP_BuildableNest::GetAllNests())
+	for (const TWeakObjectPtr<UHP_NestComponent>& Weak : UHP_NestComponent::GetAll())
 	{
-		const AHP_BuildableNest* Nest = Weak.Get();
+		const UHP_NestComponent* Nest = Weak.Get();
 		if (!IsValid(Nest))
 		{
 			continue;
 		}
 
-		const FVector Location = Nest->GetActorLocation();
+		const FVector Location = Nest->GetNestLocation();
 		if (FVector::DistSquared(Location, ViewLocation) > RangeSq)
 		{
 			continue;
@@ -252,15 +389,16 @@ void AHP_NestDirector::DrawNestDebug(const FVector& ViewLocation)
 			Color, Nest->TerritoryRadius, 32, SDPG_World, NestDebugBatchId);
 	}
 
-	// 2) Les spawners VANILLA, en bleu terne : ce sont les ancres candidates de #31. Les voir sur
-	//    le terrain vaut mieux qu'un compte dans le chat pour juger d'une densite.
+	// 2) Les spawners de la carte NON promus (faune passive) en bleu terne : ceux qui sont promus
+	//    sont deja dessines ci-dessus, avec leur jauge. La difference de couleur dit donc
+	//    directement lesquels sont devenus des nids et lesquels resteront de la faune.
 	const FLinearColor SpawnerColor(0.2f, 0.6f, 1.f);
 	for (TActorIterator<AFGCreatureSpawner> It(World); It; ++It)
 	{
 		const AFGCreatureSpawner* Spawner = *It;
-		if (!IsValid(Spawner) || Spawner->IsA<AHP_CreatureSpawner>())
+		if (!IsValid(Spawner) || Spawner->FindComponentByClass<UHP_NestComponent>())
 		{
-			continue; // les notres sont deja dessines via leur nid
+			continue; // promu : deja dessine plus haut, avec sa jauge
 		}
 
 		const FVector Location = Spawner->GetActorLocation();
@@ -297,10 +435,10 @@ void AHP_NestDirector::Arbitrate()
 	// qui part est celle qui a le plus de sens, c'est-à-dire celle du nid que le joueur a le plus
 	// nourri. Prendre « le premier prêt » ferait dépendre le choix de l'ordre des acteurs dans le
 	// monde, c'est-à-dire de rien.
-	TArray<AHP_BuildableNest*> Candidates;
-	for (const TWeakObjectPtr<AHP_BuildableNest>& Weak : AHP_BuildableNest::GetAllNests())
+	TArray<UHP_NestComponent*> Candidates;
+	for (const TWeakObjectPtr<UHP_NestComponent>& Weak : UHP_NestComponent::GetAll())
 	{
-		AHP_BuildableNest* Nest = Weak.Get();
+		UHP_NestComponent* Nest = Weak.Get();
 		if (IsValid(Nest) && Nest->GetStrength() >= Nest->AttackThreshold)
 		{
 			Candidates.Add(Nest);
@@ -312,14 +450,14 @@ void AHP_NestDirector::Arbitrate()
 		return;
 	}
 
-	Candidates.Sort([](const AHP_BuildableNest& A, const AHP_BuildableNest& B)
+	Candidates.Sort([](const UHP_NestComponent& A, const UHP_NestComponent& B)
 	{
 		return A.GetStrength() > B.GetStrength();
 	});
 
 	// UN seul par tour d'arbitrage. Les autres gardent leur force et repasseront : ils ne perdent
 	// rien à attendre, et c'est précisément ce qui étale les attaques dans le temps.
-	for (AHP_BuildableNest* Nest : Candidates)
+	for (UHP_NestComponent* Nest : Candidates)
 	{
 		const int32 Sent = Nest->TryLaunchAssault(/*bForce=*/false);
 		if (Sent > 0)

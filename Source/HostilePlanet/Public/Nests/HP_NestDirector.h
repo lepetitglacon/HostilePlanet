@@ -4,7 +4,7 @@
 #include "Subsystem/ModSubsystem.h"
 #include "HP_NestDirector.generated.h"
 
-class AHP_BuildableNest;
+class UHP_NestComponent;
 
 /** Trace d'un assaut lancé, pour plafonner les attaques concurrentes. */
 USTRUCT()
@@ -13,7 +13,7 @@ struct FHP_ActiveAssault
 	GENERATED_BODY()
 
 	UPROPERTY()
-	TWeakObjectPtr<AHP_BuildableNest> Nest;
+	TWeakObjectPtr<UHP_NestComponent> Nest;
 
 	/** Temps monde du lancement. L'assaut est considéré terminé après AssaultWindow. */
 	UPROPERTY()
@@ -71,6 +71,19 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HostilePlanet|Nests|Director")
 	bool bEnabled = true;
 
+	/**
+	 * Débit du tourniquet d'accumulation, en nids par seconde. Même raison d'être que
+	 * `CellsPerSecond` côté grille : à plusieurs centaines de nids, un timer chacun ferait des
+	 * centaines de réveils par seconde pour avancer des jauges qui bougent de 0,02 par seconde.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HostilePlanet|Nests|Director")
+	float NestsPerSecond = 20.f;
+
+	/** Promouvoir automatiquement les spawners hostiles de la carte en nids ? */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HostilePlanet|Nests|Director")
+	bool bPromoteWorldSpawners = true;
+
+
 	/** Secondes restantes avant qu'un nouvel assaut soit autorisé (0 = tout de suite). */
 	float GetCooldownRemaining() const;
 
@@ -78,7 +91,7 @@ public:
 	int32 GetActiveAssaultCount() const;
 
 	/** Un assaut vient de partir hors arbitrage (cheat) : on l'enregistre quand même. */
-	void NotifyAssaultLaunched(AHP_BuildableNest* Nest, int32 CreaturesSent);
+	void NotifyAssaultLaunched(UHP_NestComponent* Nest, int32 CreaturesSent);
 
 	// --- Calque de debug des nids (`/nest debug show`) -----------------------
 	// Hébergé ici parce que le director est le seul acteur du système de nids qui ait un monde et
@@ -114,6 +127,20 @@ private:
 	/** Callback du timer : choisit au plus un nid et le laisse attaquer. */
 	void Arbitrate();
 
+	// --- Promotion des spawners de la carte (#31) ----------------------------
+
+	/**
+	 * Attache un UHP_NestComponent aux spawners HOSTILES de la carte qui n'en ont pas encore.
+	 *
+	 * Répété et pas fait une fois : le world partition charge et décharge les cellules au fil des
+	 * déplacements du joueur. Les spawners d'une zone jamais visitée n'existent pas encore en
+	 * mémoire — une passe unique au démarrage n'en verrait qu'une poignée.
+	 */
+	void PromoteWorldSpawners();
+
+	/** Fait avancer les jauges, K nids par seconde, en tourniquet. */
+	void AccumulateTick();
+
 	/** Purge les assauts sortis de la fenêtre. */
 	void PruneAssaults();
 
@@ -136,6 +163,17 @@ private:
 	 * ClearBatch ne retire que le nôtre, là où un Flush effacerait tout.
 	 */
 	static constexpr uint32 NestDebugBatchId = 0x48504E44u;
+
+	/** Nombre de spawners promus depuis le début de la partie (observabilité). */
+	int32 PromotedCount = 0;
+
+	/** Où en est le tourniquet dans le registre des nids. */
+	int32 AccumulateCursor = 0;
+
+	float LastAccumulateTime = 0.f;
+
+	FTimerHandle AccumulateTimerHandle;
+	FTimerHandle PromoteTimerHandle;
 
 	bool bNestDebugDraw = false;
 	bool bNestDebugHasDrawn = false;

@@ -5,6 +5,8 @@
 #include "Nests/HP_CreatureSpawner.h"
 #include "Creature/FGCreatureSpawner.h"
 #include "FGCreatureSubsystem.h"
+#include "FGAtmosphereVolume.h"
+#include "Atmosphere/UFGBiome.h"
 
 #include "Components/LineBatchComponent.h"
 #include "EngineUtils.h"
@@ -93,8 +95,18 @@ void AHP_NestDirector::BeginPlay()
 					GetActiveAssaultCount(), MaxConcurrentAssaults, GetCooldownRemaining()));
 			}
 
-			NestHudCache.Add(FString::Printf(TEXT("nids %d  (dont %d promus depuis la carte)"),
-				UHP_NestComponent::GetAll().Num(), PromotedCount));
+			NestHudCache.Add(FString::Printf(TEXT("nids %d charges  (dont %d promus)  |  %d en memoire"),
+				UHP_NestComponent::GetAll().Num(), PromotedCount, GetRememberedNestCount()));
+
+			// Le soulagement ne se voit nulle part ailleurs : un nid qui n'accumule plus ressemble
+			// a un nid casse. Cette ligne est la difference entre « ca marche » et « c'est buggue ».
+			if (Reliefs.Num() > 0)
+			{
+				const APawn* ReliefPawn = World ? UGameplayStatics::GetPlayerPawn(World, 0) : nullptr;
+				const float Here = ReliefPawn ? GetAccumulationMultiplierAt(ReliefPawn->GetActorLocation()) : 1.f;
+				NestHudCache.Add(FString::Printf(TEXT("soulagement %d zone(s)  |  ici accumulation x%.2f"),
+					Reliefs.Num(), Here));
+			}
 
 			const APawn* Pawn = World ? UGameplayStatics::GetPlayerPawn(World, 0) : nullptr;
 			if (!Pawn)
@@ -227,6 +239,256 @@ void AHP_NestDirector::NotifyAssaultLaunched(UHP_NestComponent* Nest, int32 Crea
 	LastAssaultTime = Assault.StartTime;
 }
 
+FName AHP_NestDirector::MakeNestKey(const AActor* Owner)
+{
+	return IsValid(Owner) ? FName(*Owner->GetPathName()) : NAME_None;
+}
+
+void AHP_NestDirector::RestoreNestState(UHP_NestComponent* Nest)
+{
+	if (!IsValid(Nest))
+	{
+		return;
+	}
+
+	const FName Key = MakeNestKey(Nest->GetOwner());
+	const FHP_NestSaveData* State = NestStates.Find(Key);
+	if (!State)
+	{
+		return; // premier passage sur ce nid : ses valeurs par defaut font l'affaire
+	}
+
+	Nest->SetStrength(State->Strength);
+	Nest->Faction = State->Faction;
+	Nest->AssaultCount = State->AssaultCount;
+}
+
+void AHP_NestDirector::RememberNestState(const UHP_NestComponent* Nest)
+{
+	if (!IsValid(Nest))
+	{
+		return;
+	}
+
+	const FName Key = MakeNestKey(Nest->GetOwner());
+	if (Key.IsNone())
+	{
+		return;
+	}
+
+	// FindOrAdd et non Add : un nid deja marque detruit ne doit pas ressusciter parce que son
+	// composant a vecu quelques secondes de plus que l'ordre de destruction.
+	FHP_NestSaveData& State = NestStates.FindOrAdd(Key);
+	State.NestKey = Key;
+	State.Strength = Nest->GetStrength();
+	State.Faction = Nest->Faction;
+	State.AssaultCount = Nest->AssaultCount;
+}
+
+bool AHP_NestDirector::IsNestDestroyed(FName NestKey) const
+{
+	const FHP_NestSaveData* State = NestStates.Find(NestKey);
+	return State && State->bDestroyed;
+}
+
+void AHP_NestDirector::DestroyNest(UHP_NestComponent* Nest)
+{
+	if (!IsValid(Nest))
+	{
+		return;
+	}
+
+	const FName Key = MakeNestKey(Nest->GetOwner());
+	const FVector Location = Nest->GetNestLocation();
+	const float TerritoryRadius = Nest->TerritoryRadius;
+
+	// 1. On note l'endroit comme mort AVANT de retirer le composant : son EndPlay va appeler
+	//    RememberNestState, qui fait un FindOrAdd — l'entree doit deja porter bDestroyed, sinon la
+	//    promotion suivante rendrait le nid a la vie avec la force qu'il avait a sa mort.
+	FHP_NestSaveData& State = NestStates.FindOrAdd(Key);
+	State.NestKey = Key;
+	State.bDestroyed = true;
+	State.Strength = 0.f;
+
+	// 2. Le soulagement regional. Son rayon depasse le territoire du nid mort : ses voisins
+	//    immediats faisaient partie du meme ensemble, et c'est la region entiere qui doit se
+	//    ressentir de la perte — sinon detruire un nid parmi cinq ne se remarque pas.
+	if (ReliefDuration > 0.f && TerritoryRadius > 0.f)
+	{
+		FHP_NestRelief Relief;
+		Relief.Location = Location;
+		Relief.Radius = TerritoryRadius * FMath::Max(ReliefRadiusScale, 0.f);
+		Relief.Duration = ReliefDuration;
+		Relief.Remaining = ReliefDuration;
+		Relief.Strength = FMath::Clamp(ReliefStrength, 0.f, 1.f);
+		Reliefs.Add(Relief);
+	}
+
+	// 3. Retour immediat : les creatures du nid disparaissent. Le spawner vanilla, lui, reste et
+	//    refera de la faune plus tard — c'est voulu. Ce que le joueur vient de tuer, c'est
+	//    l'organisation d'un lieu, pas les animaux de la region.
+	if (AFGCreatureSpawner* Spawner = Nest->GetLinkedSpawner())
+	{
+		Spawner->DestroyCreatures();
+	}
+
+	// 4. L'acteur cesse d'etre un nid.
+	Nest->DestroyComponent();
+
+	// Un nid POSE par le joueur (buildable) n'a rien a faire de plus : le demantelement du
+	// batiment suit son propre chemin. On ne detruit donc pas l'acteur ici.
+}
+
+float AHP_NestDirector::GetAccumulationMultiplierAt(const FVector& Location) const
+{
+	// LE PLUS FORT, et pas la somme : trois nids detruits cote a cote donneraient une somme
+	// superieure a 1, donc un arret total la ou l'on n'a fait qu'un peu mieux qu'une destruction
+	// seule. Le maximum garde un effet lisible et borne.
+	float Worst = 0.f;
+
+	for (const FHP_NestRelief& Relief : Reliefs)
+	{
+		if (Relief.Duration <= 0.f || Relief.Remaining <= 0.f)
+		{
+			continue;
+		}
+
+		// Distance 2D, comme les territoires : un soulagement couvre une zone de la CARTE.
+		if (FVector::DistSquared2D(Location, Relief.Location) > FMath::Square(Relief.Radius))
+		{
+			continue;
+		}
+
+		// Resorption lineaire : plein effet a la destruction, plus rien a l'echeance.
+		const float Current = Relief.Strength * (Relief.Remaining / Relief.Duration);
+		Worst = FMath::Max(Worst, Current);
+	}
+
+	return FMath::Clamp(1.f - Worst, 0.f, 1.f);
+}
+
+FString AHP_NestDirector::GetBiomeNameAt(const FVector& Location)
+{
+	UWorld* World = GetWorld();
+	if (!World)
+	{
+		return FString();
+	}
+
+	const float Now = World->GetTimeSeconds();
+	if (BiomeVolumes.Num() == 0 || (Now - BiomeVolumesTime) > BiomeVolumesRefresh)
+	{
+		BiomeVolumesTime = Now;
+		BiomeVolumes.Reset();
+		for (TActorIterator<AFGAtmosphereVolume> It(World); It; ++It)
+		{
+			if (IsValid(*It) && It->mBiome)
+			{
+				BiomeVolumes.Add(*It);
+			}
+		}
+	}
+
+	// Les volumes se CHEVAUCHENT (une lisiere appartient aux deux biomes voisins) et le jeu les
+	// departage par priorite pour son brouillard. On fait pareil, sinon la faction d'un nid pose
+	// sur une frontiere dependrait de l'ordre des acteurs dans le monde.
+	AFGAtmosphereVolume* Best = nullptr;
+	float BestPriority = -TNumericLimits<float>::Max();
+
+	for (const TWeakObjectPtr<AFGAtmosphereVolume>& Weak : BiomeVolumes)
+	{
+		AFGAtmosphereVolume* Volume = Weak.Get();
+		if (!IsValid(Volume) || !Volume->EncompassesPoint(Location))
+		{
+			continue;
+		}
+		if (Volume->GetPriority() > BestPriority)
+		{
+			BestPriority = Volume->GetPriority();
+			Best = Volume;
+		}
+	}
+
+	if (!Best || !Best->mBiome)
+	{
+		return FString();
+	}
+
+	// DebugName est renseigne sur la plupart des biomes, mais pas tous ; le nom de l'asset
+	// (Biome_Atmosphere_Swamp) porte la meme information et ne manque jamais.
+	const FName DebugName = Best->mBiome->DebugName;
+	return DebugName.IsNone() ? Best->mBiome->GetName() : DebugName.ToString();
+}
+
+EHP_NestFaction AHP_NestDirector::ResolveFaction(const FVector& Location, const TSubclassOf<AFGCreature>& CreatureClass)
+{
+	// 1. Le biome. On teste par mot-cle sur le nom : les assets s'appellent Biome_Atmosphere_Swamp,
+	//    Biome_RockyDesert_Main_01, Biome_Atmosphere_Cave_Desert... L'ORDRE DES TESTS COMPTE —
+	//    « Cave_Desert » est une grotte avant d'etre un desert, donc les grottes passent en premier.
+	const FString Biome = GetBiomeNameAt(Location);
+	if (!Biome.IsEmpty())
+	{
+		if (Biome.Contains(TEXT("Cave")))                                { return EHP_NestFaction::Cave; }
+		if (Biome.Contains(TEXT("Swamp")))                               { return EHP_NestFaction::Swamp; }
+		if (Biome.Contains(TEXT("Desert")) || Biome.Contains(TEXT("Dune"))
+			|| Biome.Contains(TEXT("Oasis")))                            { return EHP_NestFaction::Desert; }
+		if (Biome.Contains(TEXT("Forest")) || Biome.Contains(TEXT("Jungle"))
+			|| Biome.Contains(TEXT("Bamboo")))                           { return EHP_NestFaction::Forest; }
+
+		// Grassfields, SpireCoast, BlueCrater... : la zone de depart et les plaines restent
+		// NEUTRES, et c'est tres bien ainsi — c'est la ou le joueur commence.
+		return EHP_NestFaction::Neutral;
+	}
+
+	// 2. Repli par l'espece, pour les endroits qu'aucun volume ne couvre.
+	if (CreatureClass)
+	{
+		const FString Creature = CreatureClass->GetName();
+		if (Creature.Contains(TEXT("Stinger")))                          { return EHP_NestFaction::Cave; }
+		if (Creature.Contains(TEXT("Spitter")))                          { return EHP_NestFaction::Desert; }
+		if (Creature.Contains(TEXT("Hog")))                              { return EHP_NestFaction::Forest; }
+	}
+
+	return EHP_NestFaction::Neutral;
+}
+
+void AHP_NestDirector::PreSaveGame_Implementation(int32 saveVersion, int32 gameVersion)
+{
+	// Les nids CHARGES ont l'etat le plus recent (ils ont accumule depuis leur arrivee) ; ceux qui
+	// dorment dans la map n'ont pas bouge. On rafraichit donc les premiers avant d'aplatir.
+	for (const TWeakObjectPtr<UHP_NestComponent>& Weak : UHP_NestComponent::GetAll())
+	{
+		RememberNestState(Weak.Get());
+	}
+
+	SavedNests.Reset(NestStates.Num());
+	for (const TPair<FName, FHP_NestSaveData>& Pair : NestStates)
+	{
+		SavedNests.Add(Pair.Value);
+	}
+}
+
+void AHP_NestDirector::PostLoadGame_Implementation(int32 saveVersion, int32 gameVersion)
+{
+	NestStates.Reset();
+	for (const FHP_NestSaveData& Data : SavedNests)
+	{
+		if (!Data.NestKey.IsNone())
+		{
+			NestStates.Add(Data.NestKey, Data);
+		}
+	}
+
+	// On reapplique aux nids DEJA vivants. La promotion (2 s apres BeginPlay) passera bien apres
+	// ce chargement, mais un nid buildable attache son composant dans son propre BeginPlay et
+	// l'ordre relatif de deux acteurs sauvegardes n'est garanti par rien. Repasser ici coute une
+	// boucle sur une poignee d'elements et supprime la question.
+	for (const TWeakObjectPtr<UHP_NestComponent>& Weak : UHP_NestComponent::GetAll())
+	{
+		RestoreNestState(Weak.Get());
+	}
+}
+
 void AHP_NestDirector::PromoteWorldSpawners()
 {
 	UWorld* World = GetWorld();
@@ -266,9 +528,30 @@ void AHP_NestDirector::PromoteWorldSpawners()
 			continue;
 		}
 
-		if (UHP_NestComponent::FindOrAdd(Spawner))
+		// Un nid detruit par le joueur reste detruit (#37). Sans ce test, la promotion — qui
+		// tourne toutes les 5 secondes — le ferait renaitre a la premiere cellule rechargee, et
+		// la destruction n'aurait aucun sens.
+		if (IsNestDestroyed(MakeNestKey(Spawner)))
+		{
+			continue;
+		}
+
+		// PAS DE SELECTION, ET C'EST UN CHOIX (#31). On aurait pu n'en garder qu'un tous les 250 m,
+		// ou plafonner a vingt. Mais un nid partout, c'est ce qui rend une ZONE dangereuse plutot
+		// qu'un point sur la carte : pour rendre un secteur sur, il faut le nettoyer entierement,
+		// ce qui donne une raison d'explorer et fait de la destruction (#37) un travail de terrain.
+		// Le cout est tenu par ailleurs — un seul tourniquet d'accumulation, un seul arbitre.
+		if (UHP_NestComponent* Nest = UHP_NestComponent::FindOrAdd(Spawner))
 		{
 			++Promoted;
+
+			// La faction est posee A LA PROMOTION et pas relue ensuite : un nid ne change pas de
+			// biome. RestoreNestState (appele dans le BeginPlay du composant, donc DEJA passe ici)
+			// a pu en remettre une venant de la sauvegarde — on ne l'ecrase pas.
+			if (Nest->Faction == EHP_NestFaction::Neutral)
+			{
+				Nest->Faction = ResolveFaction(Nest->GetNestLocation(), Spawner->GetCreatureToSpawn());
+			}
 		}
 	}
 
@@ -289,6 +572,17 @@ void AHP_NestDirector::AccumulateTick()
 	const float Now = World->GetTimeSeconds();
 	const float Elapsed = Now - LastAccumulateTime;
 	LastAccumulateTime = Now;
+
+	// Resorption des soulagements (#37). Ici et pas dans un timer a part : c'est le meme temps
+	// qui fait monter les jauges et qui efface le calme, les deux doivent avancer ensemble.
+	if (Reliefs.Num() > 0)
+	{
+		for (FHP_NestRelief& Relief : Reliefs)
+		{
+			Relief.Remaining -= Elapsed;
+		}
+		Reliefs.RemoveAll([](const FHP_NestRelief& Relief) { return Relief.Remaining <= 0.f; });
+	}
 
 	const TArray<TWeakObjectPtr<UHP_NestComponent>>& Nests = UHP_NestComponent::GetAll();
 	if (Nests.Num() == 0)

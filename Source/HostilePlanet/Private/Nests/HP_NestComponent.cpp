@@ -1,5 +1,6 @@
 #include "Nests/HP_NestComponent.h"
 
+#include "Nests/HP_NestDirector.h"
 #include "Threat/HP_ThreatSubsystem.h"
 #include "Siege/HP_SiegeSubsystem.h"
 
@@ -112,10 +113,26 @@ void UHP_NestComponent::BeginPlay()
 		LinkedSpawner = OwnerSpawner;
 		bFromWorldSpawner = true;
 	}
+
+	// Le nid reprend l'etat que le director a garde pour lui (#38). Ce composant est peut-etre le
+	// dixieme a occuper cet endroit depuis le debut de la partie : le world partition l'a cree et
+	// detruit a chaque aller-retour du joueur. Sa jauge n'est pas a lui, elle est au LIEU.
+	if (AHP_NestDirector* Director = AHP_NestDirector::Get(this))
+	{
+		Director->RestoreNestState(this);
+	}
 }
 
 void UHP_NestComponent::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
+	// On rend l'etat AVANT de quitter le registre. C'est le seul moment ou l'on sait encore ce que
+	// ce nid avait accumule — apres, le composant est detruit avec sa cellule et la jauge est
+	// perdue. Vrai a chaque deplacement du joueur, pas seulement a la fermeture du jeu.
+	if (AHP_NestDirector* Director = AHP_NestDirector::Get(this))
+	{
+		Director->RememberNestState(this);
+	}
+
 	ActiveNests.RemoveAll([this](const TWeakObjectPtr<UHP_NestComponent>& Weak)
 	{
 		return !Weak.IsValid() || Weak.Get() == this;
@@ -166,6 +183,14 @@ void UHP_NestComponent::AccumulateStrength(float DeltaSeconds)
 	}
 
 	LastGainPerSecond = StrengthPerSecond + StrengthPerThreatPerSecond * LastThreatSample;
+
+	// Un nid voisin a été détruit : la région met du temps à s'en remettre (#37). Le facteur est
+	// appliqué au GAIN AFFICHÉ et pas seulement à la jauge — le HUD doit montrer un nid qui ne
+	// monte plus, sinon le joueur ne fait pas le lien entre ce qu'il a détruit et ce qui se calme.
+	if (const AHP_NestDirector* Director = AHP_NestDirector::Get(this))
+	{
+		LastGainPerSecond *= Director->GetAccumulationMultiplierAt(GetNestLocation());
+	}
 
 	// Le gain reste calculé quand l'accumulation est coupée : le HUD montre ce que le nid
 	// GAGNERAIT, ce qui permet de régler les coefficients jauge figée.

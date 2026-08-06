@@ -2,9 +2,77 @@
 
 #include "CoreMinimal.h"
 #include "Subsystem/ModSubsystem.h"
+#include "FGSaveInterface.h"
+#include "Nests/HP_NestComponent.h" // EHP_NestFaction, membre de la sauvegarde
 #include "HP_NestDirector.generated.h"
 
-class UHP_NestComponent;
+/**
+ * Le calme qui suit la destruction d'un nid (#37).
+ *
+ * POURQUOI CE N'EST PAS UNE BAISSE DE MENACE — la menace est produite par le JOUEUR (empreinte de
+ * ses bâtiments, #17) ; y toucher voudrait dire « détruire un nid démonte une partie de l'usine ».
+ * Ce qui doit baisser, c'est la pression SUBIE : les nids voisins encaissent la perte et mettent
+ * du temps à réapprendre à monter en force. Le soulagement est donc un facteur appliqué à
+ * l'ACCUMULATION, dans la région, et il se résorbe.
+ *
+ * Il se résorbe parce qu'un soulagement définitif éteindrait le mod : un joueur méthodique
+ * nettoierait la carte une fois et n'aurait plus jamais d'attaque. « Durable » veut dire qu'on ne
+ * le récupère pas en deux minutes, pas que c'est acquis pour toujours.
+ */
+USTRUCT()
+struct FHP_NestRelief
+{
+	GENERATED_BODY()
+
+	UPROPERTY(SaveGame)
+	FVector Location = FVector::ZeroVector;
+
+	UPROPERTY(SaveGame)
+	float Radius = 0.f;
+
+	/**
+	 * Secondes restantes — et non une date de fin. `GetTimeSeconds()` repart de zéro à chaque
+	 * chargement : une date absolue sauvegardée serait dans le passé au reload, et tous les
+	 * soulagements s'évaporeraient en rechargeant la partie.
+	 */
+	UPROPERTY(SaveGame)
+	float Remaining = 0.f;
+
+	/** Durée d'origine, gardée pour connaître l'avancement de la résorption. */
+	UPROPERTY(SaveGame)
+	float Duration = 1.f;
+
+	/** Facteur d'accumulation retiré au plus fort du soulagement (1 = arrêt total). */
+	UPROPERTY(SaveGame)
+	float Strength = 1.f;
+};
+
+/**
+ * Ce qu'un nid laisse derrière lui quand son composant disparaît — et ce qu'il retrouve en
+ * revenant. Indexé par une clé stable (voir `AHP_NestDirector::MakeNestKey`), pas par un pointeur :
+ * l'acteur porteur n'existe plus au moment où l'on relit.
+ */
+USTRUCT()
+struct FHP_NestSaveData
+{
+	GENERATED_BODY()
+
+	UPROPERTY(SaveGame)
+	FName NestKey;
+
+	UPROPERTY(SaveGame)
+	float Strength = 0.f;
+
+	UPROPERTY(SaveGame)
+	EHP_NestFaction Faction = EHP_NestFaction::Neutral;
+
+	UPROPERTY(SaveGame)
+	int32 AssaultCount = 0;
+
+	/** Nid détruit par le joueur : il ne doit plus jamais être re-promu (#37). */
+	UPROPERTY(SaveGame)
+	bool bDestroyed = false;
+};
 
 /** Trace d'un assaut lancé, pour plafonner les attaques concurrentes. */
 USTRUCT()
@@ -44,12 +112,109 @@ struct FHP_ActiveAssault
  * léger toutes les dix minutes » se règlera ici, pas dans chaque nid.
  */
 UCLASS()
-class HOSTILEPLANET_API AHP_NestDirector : public AModSubsystem
+class HOSTILEPLANET_API AHP_NestDirector : public AModSubsystem, public IFGSaveInterface
 {
 	GENERATED_BODY()
 
 public:
 	static AHP_NestDirector* Get(const UObject* WorldContext);
+
+	// Begin IFGSaveInterface
+	virtual bool ShouldSave_Implementation() const override { return true; }
+	virtual void PreSaveGame_Implementation(int32 saveVersion, int32 gameVersion) override;
+	virtual void PostSaveGame_Implementation(int32 saveVersion, int32 gameVersion) override {}
+	virtual void PreLoadGame_Implementation(int32 saveVersion, int32 gameVersion) override {}
+	virtual void PostLoadGame_Implementation(int32 saveVersion, int32 gameVersion) override;
+	virtual void GatherDependencies_Implementation(TArray<UObject*>& out_dependentObjects) override {}
+	virtual bool NeedTransform_Implementation() override { return false; }
+	// End IFGSaveInterface
+
+	// --- Mémoire des nids (#38) ----------------------------------------------
+	// LE PROBLÈME N'EST PAS QUE LA SAUVEGARDE. Un UHP_NestComponent est attaché EN CODE à un
+	// acteur du jeu : il n'est donc jamais sérialisé, et surtout il MEURT AVEC SA CELLULE. Le
+	// world partition décharge la zone dès que le joueur s'éloigne — sans mémoire externe, un nid
+	// perd sa jauge chaque fois qu'on lui tourne le dos, ce qui rend l'accumulation (#32)
+	// strictement inutile hors de la zone où l'on se trouve.
+	//
+	// Le director tient donc l'état, indexé par une clé stable, et le nid n'est plus qu'un
+	// affichage temporaire de cet état : il le lit en arrivant, le rend en partant.
+
+	/**
+	 * Identité stable d'un nid, indépendante de sa présence en mémoire.
+	 *
+	 * C'est le chemin d'objet de l'acteur porteur. Pour un spawner de la carte, ce chemin est
+	 * figé dans le package du niveau (world partition : un fichier par acteur, nom `..._UAID_...`)
+	 * et il est le même d'une partie à l'autre. La position aurait aussi fait l'affaire — les
+	 * spawners ne bougent pas — mais elle confondrait deux nids empilés et donnerait une clé qui
+	 * ne veut plus rien dire dans un log.
+	 */
+	static FName MakeNestKey(const AActor* Owner);
+
+	/** Rend au nid l'état laissé par son prédécesseur. Sans entrée connue, ne touche à rien. */
+	void RestoreNestState(UHP_NestComponent* Nest);
+
+	/** Recueille l'état d'un nid qui s'en va (déchargement de cellule, ou sauvegarde). */
+	void RememberNestState(const UHP_NestComponent* Nest);
+
+	/** Ce spawner a-t-il déjà été détruit en tant que nid ? (empêche la re-promotion, #37) */
+	bool IsNestDestroyed(FName NestKey) const;
+
+	/** Nids connus, chargés ou non. Le seul moyen de VOIR que la mémoire fait son travail. */
+	int32 GetRememberedNestCount() const { return NestStates.Num(); }
+
+	// --- Destruction d'un nid (#37) ------------------------------------------
+
+	/**
+	 * Détruit un nid : il ne reviendra pas, et la région respire.
+	 *
+	 * Le SPAWNER vanilla, lui, n'est pas supprimé — c'est un acteur du niveau que le world
+	 * partition rechargera quoi qu'on fasse. On lui retire ce qui en faisait un nid (le composant)
+	 * et on note l'endroit comme mort. La faune du jeu, elle, continue d'exister : ce qui meurt
+	 * ici, c'est la capacité de cet endroit à ORGANISER des assauts, pas la vie sauvage.
+	 */
+	void DestroyNest(UHP_NestComponent* Nest);
+
+	/** Facteur appliqué à l'accumulation en ce point : 1 = normal, 0 = plus rien ne monte. */
+	float GetAccumulationMultiplierAt(const FVector& Location) const;
+
+	// --- Faction des nids promus (#31) ---------------------------------------
+
+	/**
+	 * Nom du biome à cet endroit, vide s'il n'y en a pas.
+	 *
+	 * LE JEU CONNAÎT SES BIOMES. Ce ne sont pas des zones de gameplay mais des volumes
+	 * d'ATMOSPHÈRE (`AFGAtmosphereVolume` → `UFGBiome`) : ce sont eux qui donnent au marais son
+	 * brouillard et au désert sa lumière. Coffee Stain les a posés sur toute la carte
+	 * (Biome_Atmosphere_Swamp, Biome_RockyDesert_Main_01, Biome_Atmosphere_Cave_Main…), et ils
+	 * sont lisibles en jeu. On n'a donc ni coordonnées à inventer, ni zones à redessiner :
+	 * la géographie du jeu répond elle-même à la question « où suis-je ? ».
+	 */
+	FString GetBiomeNameAt(const FVector& Location);
+
+	/**
+	 * Faction d'un nid : le BIOME d'abord, l'ESPÈCE en repli.
+	 *
+	 * Le biome est la bonne réponse quand il est là — c'est l'endroit qui fait la faction, pas la
+	 * bestiole. Mais toute la carte n'est pas couverte, et un nid sans volume d'atmosphère aurait
+	 * une faction neutre par accident. L'espèce du spawner est alors une approximation honnête :
+	 * les hogs ne vivent pas là où vivent les stingers.
+	 */
+	EHP_NestFaction ResolveFaction(const FVector& Location, const TSubclassOf<AFGCreature>& CreatureClass);
+
+	/** Soulagements encore actifs (HUD, `/nest list`). */
+	int32 GetActiveReliefCount() const { return Reliefs.Num(); }
+
+	/** Durée (s) du soulagement laissé par un nid détruit. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HostilePlanet|Nests|Relief")
+	float ReliefDuration = 1800.f;
+
+	/** Part de l'accumulation retirée juste après la destruction (1 = arrêt total). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HostilePlanet|Nests|Relief")
+	float ReliefStrength = 1.f;
+
+	/** Rayon du soulagement, en multiple du territoire du nid détruit. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HostilePlanet|Nests|Relief")
+	float ReliefRadiusScale = 1.5f;
 
 	/** Nombre maximum d'assauts considérés « en cours » simultanément. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HostilePlanet|Nests|Director")
@@ -146,6 +311,36 @@ private:
 
 	UPROPERTY()
 	TArray<FHP_ActiveAssault> ActiveAssaults;
+
+	/**
+	 * La mémoire vive des nids, y compris ceux dont la cellule est déchargée.
+	 *
+	 * TMap en jeu pour la recherche, TArray dans la sauvegarde (`SavedNests`) : c'est la forme la
+	 * plus simple à relire d'une version du mod à l'autre, et le coût de l'aplatissement est payé
+	 * une fois par sauvegarde.
+	 */
+	TMap<FName, FHP_NestSaveData> NestStates;
+
+	UPROPERTY(SaveGame)
+	TArray<FHP_NestSaveData> SavedNests;
+
+	/** Soulagements en cours. Résorbés dans le tourniquet d'accumulation, purgés à zéro. */
+	UPROPERTY(SaveGame)
+	TArray<FHP_NestRelief> Reliefs;
+
+	/**
+	 * Volumes d'atmosphère de la carte, mis en cache.
+	 *
+	 * `TActorIterator` visite TOUS les acteurs du monde ; le refaire à chaque nid promu coûterait,
+	 * sur une carte avec une usine, des dizaines de milliers de visites par promotion. Les volumes
+	 * ne bougent jamais : on les relit rarement (`BiomeVolumesRefresh`), le temps que le world
+	 * partition ait fini d'en charger.
+	 */
+	TArray<TWeakObjectPtr<class AFGAtmosphereVolume>> BiomeVolumes;
+
+	float BiomeVolumesTime = -1000.f;
+
+	static constexpr float BiomeVolumesRefresh = 60.f;
 
 	float LastAssaultTime = -10000.f;
 

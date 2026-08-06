@@ -20,7 +20,7 @@
 AHP_NestCommand::AHP_NestCommand()
 {
 	CommandName = TEXT("nest");
-	Usage = FText::FromString(TEXT("/nest spawn [type] | list | force | clear | unlock | attack | scan | debug show | director on|off | auto on|off | strength <n> [all] | faction <f> [all]"));
+	Usage = FText::FromString(TEXT("/nest spawn [type] | list | force | clear | unlock | attack | kill | biome | scan | debug show | director on|off | auto on|off | strength <n> [all] | faction <f> [all]"));
 	MinNumberOfArguments = 1;
 	bOnlyUsableByPlayer = true;
 
@@ -43,6 +43,8 @@ EExecutionStatus AHP_NestCommand::ExecuteCommand_Implementation(UCommandSender* 
 	if (SubCommand == TEXT("clear")) return HandleClear(Sender);
 	if (SubCommand == TEXT("unlock")) return HandleUnlock(Sender);
 	if (SubCommand == TEXT("attack")) return HandleAttack(Sender);
+	if (SubCommand == TEXT("kill"))  return HandleKill(Sender);
+	if (SubCommand == TEXT("biome")) return HandleBiome(Sender);
 	if (SubCommand == TEXT("scan")) return HandleScan(Sender, Arguments);
 	if (SubCommand == TEXT("debug"))
 	{
@@ -260,6 +262,79 @@ EExecutionStatus AHP_NestCommand::HandleAttack(UCommandSender* Sender)
 	Sender->SendChatMessage(
 		FString::Printf(TEXT("Assaut lance : %d creature(s) vers la cellule (%d,%d). Force restante %.1f."),
 			Sent, Nest->LastTargetCell.X, Nest->LastTargetCell.Y, Nest->GetStrength()),
+		FLinearColor::Green);
+	return EExecutionStatus::COMPLETED;
+}
+
+EExecutionStatus AHP_NestCommand::HandleBiome(UCommandSender* Sender)
+{
+	// Le cheat de verification de #31 : se planter quelque part et lire ce que le mod croit voir.
+	// Sans lui, une faction fausse ne se remarquerait qu'en v0.5, quand elle choisira les especes.
+	AFGPlayerController* PlayerController = Sender->GetPlayer();
+	if (!PlayerController)
+	{
+		Sender->SendChatMessage(TEXT("Cette commande doit etre lancee par un joueur."), FLinearColor::Red);
+		return EExecutionStatus::UNCOMPLETED;
+	}
+
+	AHP_NestDirector* Director = AHP_NestDirector::Get(this);
+	if (!Director)
+	{
+		Sender->SendChatMessage(TEXT("Director introuvable."), FLinearColor::Red);
+		return EExecutionStatus::UNCOMPLETED;
+	}
+
+	const FVector Location = PlayerController->GetPawnLocation();
+	const FString Biome = Director->GetBiomeNameAt(Location);
+	const EHP_NestFaction Faction = Director->ResolveFaction(Location, nullptr);
+
+	Sender->SendChatMessage(
+		Biome.IsEmpty()
+			? FString::Printf(TEXT("Aucun volume d'atmosphere ici : faction par repli = %s."),
+				*UHP_NestComponent::FactionToString(Faction))
+			: FString::Printf(TEXT("Biome '%s' -> faction %s."),
+				*Biome, *UHP_NestComponent::FactionToString(Faction)),
+		FLinearColor::Green);
+	return EExecutionStatus::COMPLETED;
+}
+
+EExecutionStatus AHP_NestCommand::HandleKill(UCommandSender* Sender)
+{
+	// Le cheat qui tient lieu d'arme, en attendant que detruire un nid soit un acte de jeu (#65).
+	// C'est LUI qui prouve #37 : on tue le nid le plus proche, on regarde le HUD des voisins, et
+	// leur gain doit tomber a zero puis remonter lentement.
+	AFGPlayerController* PlayerController = Sender->GetPlayer();
+	if (!PlayerController)
+	{
+		Sender->SendChatMessage(TEXT("Cette commande doit etre lancee par un joueur."), FLinearColor::Red);
+		return EExecutionStatus::UNCOMPLETED;
+	}
+
+	AHP_NestDirector* Director = AHP_NestDirector::Get(this);
+	if (!Director)
+	{
+		Sender->SendChatMessage(TEXT("Director introuvable."), FLinearColor::Red);
+		return EExecutionStatus::UNCOMPLETED;
+	}
+
+	UHP_NestComponent* Nest = UHP_NestComponent::FindNearest(PlayerController->GetPawnLocation());
+	if (!Nest)
+	{
+		Sender->SendChatMessage(TEXT("Aucun nid a portee."), FLinearColor::Yellow);
+		return EExecutionStatus::COMPLETED;
+	}
+
+	// On lit tout AVANT la destruction : apres, le composant est parti.
+	const float Distance = FVector::Dist(PlayerController->GetPawnLocation(), Nest->GetNestLocation()) / 100.f;
+	const float ReliefRadius = Nest->TerritoryRadius * Director->ReliefRadiusScale / 100.f;
+	const bool bFromWorld = Nest->bFromWorldSpawner;
+
+	Director->DestroyNest(Nest);
+
+	Sender->SendChatMessage(
+		FString::Printf(TEXT("Nid %s detruit a %.0f m. Soulagement : %.0f m pendant %.0f min. Il ne sera pas re-promu."),
+			bFromWorld ? TEXT("(spawner de la carte)") : TEXT("(pose)"),
+			Distance, ReliefRadius, Director->ReliefDuration / 60.f),
 		FLinearColor::Green);
 	return EExecutionStatus::COMPLETED;
 }

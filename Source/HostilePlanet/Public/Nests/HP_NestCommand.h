@@ -71,6 +71,12 @@ private:
 	/** `/nest attack` : force la decision d'assaut du nid le plus proche, seuil ignore. */
 	EExecutionStatus HandleAttack(UCommandSender* Sender);
 
+	/** `/nest kill` : détruit le nid le plus proche et laisse un soulagement régional (#37). */
+	EExecutionStatus HandleKill(UCommandSender* Sender);
+
+	/** `/nest biome` : quel biome le mod lit ici, et quelle faction il en tire (#31). */
+	EExecutionStatus HandleBiome(UCommandSender* Sender);
+
 	/** `/nest scan [rayon_m]` : compte les spawners deja poses par le jeu, par espece. */
 	EExecutionStatus HandleScan(UCommandSender* Sender, const TArray<FString>& Arguments);
 

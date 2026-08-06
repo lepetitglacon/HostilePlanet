@@ -11,6 +11,12 @@
 #include "FGHealthComponent.h"
 #include "FGBuildableSubsystem.h"
 #include "Buildables/FGBuildable.h"
+#include "Buildables/FGBuildableFactory.h"
+#include "Buildables/FGBuildableGenerator.h"
+#include "Buildables/FGBuildableConveyorBase.h"
+#include "Buildables/FGBuildablePipeBase.h"
+#include "Buildables/FGBuildableTradingPost.h"
+#include "Buildables/FGBuildableHubTerminal.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "Engine/World.h"
 #include "TimerManager.h"
@@ -304,6 +310,50 @@ void UHP_SiegeComponent::ReleaseToVanillaAI(AFGCreatureController* Controller)
 	DestroyComponent();
 }
 
+int32 UHP_SiegeComponent::GetTargetPriority(const AActor* Building)
+{
+	if (!IsValid(Building))
+	{
+		return -1;
+	}
+
+	// ⚠️ L'ORDRE DES TESTS EST LE CŒUR DE CETTE FONCTION. Dans la hierarchie du jeu,
+	// AFGBuildableGenerator et AFGBuildableTradingPost heritent tous deux d'AFGBuildableFactory :
+	// tester « est-ce une usine ? » en premier attraperait les generateurs ET le HUB, et toute la
+	// priorite s'effondrerait sans qu'aucun test ne casse. Du plus specifique au plus general.
+
+	// JAMAIS. Le HUB est le point de reprise du joueur.
+	if (Building->IsA<AFGBuildableTradingPost>() || Building->IsA<AFGBuildableHubTerminal>())
+	{
+		return -1;
+	}
+
+	// JAMAIS. Convoyeurs, ascenseurs, tuyaux : payer un kit pour un bout de tapis transformerait
+	// la reparation en taxe. Un raid doit couter une decision, pas une corvee de plomberie.
+	if (Building->IsA<AFGBuildableConveyorBase>() || Building->IsA<AFGBuildablePipeBase>())
+	{
+		return -1;
+	}
+
+	// 1. LES GENERATEURS EN SECOND (priorite 1) — ils sont tres tentants et c'est justement le
+	//    piege : une centrale coupee crée une boucle rétroactive penible a relancer.
+	if (Building->IsA<AFGBuildableGenerator>())
+	{
+		return 1;
+	}
+
+	// 0. LA PRODUCTION D'ABORD. Constructeurs, assembleuses, raffineries, mineurs, pompes : leur
+	//    perte se lit immediatement sur les compteurs et se repare sans rien redemarrer.
+	if (Building->IsA<AFGBuildableFactory>())
+	{
+		return 0;
+	}
+
+	// 2. LE RESTE (fondations, murs, piliers) : cible de dernier recours, pour qu'une horde arrivee
+	//    dans une base entierement faite de structures ait quand meme quelque chose a faire.
+	return 2;
+}
+
 float UHP_SiegeComponent::GetDistanceToTarget(const AActor* Target, const FVector& From)
 {
 	if (!IsValid(Target))
@@ -372,9 +422,14 @@ AActor* UHP_SiegeComponent::FindNearestBuildingWithin(float MaxRange) const
 	}
 
 	const FVector Origin = Owner->GetActorLocation();
+	const float MaxRangeSq = (MaxRange > 0.f) ? (MaxRange * MaxRange) : TNumericLimits<float>::Max();
+
+	// PRIORITE D'ABORD, DISTANCE ENSUITE (#47). Une horde qui prend « le plus proche » s'arrete au
+	// premier bout de tapis rencontre ; elle doit traverser la base pour aller casser ce qui
+	// compte. La distance ne departage donc que les cibles de MEME rang.
 	AActor* Best = nullptr;
-	// MaxRange <= 0 : recherche illimitée (on repart vers le bâtiment suivant, aussi loin soit-il).
-	float BestDistSq = (MaxRange > 0.f) ? (MaxRange * MaxRange) : TNumericLimits<float>::Max();
+	int32 BestPriority = TNumericLimits<int32>::Max();
+	float BestDistSq = TNumericLimits<float>::Max();
 
 	for (AFGBuildable* Buildable : BuildableSub->GetAllBuildablesRef())
 	{
@@ -383,13 +438,26 @@ AActor* UHP_SiegeComponent::FindNearestBuildingWithin(float MaxRange) const
 			continue;
 		}
 
+		const int32 Priority = GetTargetPriority(Buildable);
+		if (Priority < 0 || Priority > BestPriority)
+		{
+			continue; // jamais attaquable, ou moins interessant que ce qu'on tient deja
+		}
+
 		// Distance a la SURFACE, comme partout ailleurs : sinon la « plus proche » serait la plus
 		// proche par son centre, ce qui designe une petite boite lointaine plutot que le mur de
 		// l'usine contre lequel la creature est appuyee.
 		const float Distance = GetDistanceToTarget(Buildable, Origin);
 		const float DistSq = Distance * Distance;
-		if (DistSq <= BestDistSq)
+
+		if (DistSq > MaxRangeSq)
 		{
+			continue;
+		}
+
+		if (Priority < BestPriority || DistSq < BestDistSq)
+		{
+			BestPriority = Priority;
 			BestDistSq = DistSq;
 			Best = Buildable;
 		}

@@ -1,5 +1,6 @@
 #include "Integrity/HP_MaintenanceKitDescriptor.h"
 
+#include "FGCategory.h"
 #include "Engine/Texture2D.h"
 #include "Engine/StaticMesh.h"
 #include "UObject/ConstructorHelpers.h"
@@ -43,6 +44,17 @@ UHP_MaintenanceKitDescriptor::UHP_MaintenanceKitDescriptor()
 	if (BigIcon.Succeeded())
 	{
 		mPersistentBigIcon = BigIcon.Object;
+	}
+
+	// CATEGORIE. Sans elle, l'item tombe dans « Autres » au fond de la liste de l'etabli — la ou
+	// personne ne va le chercher. Consommables et non Pieces industrielles : le kit se DEPENSE, il
+	// n'entre dans la composition de rien. C'est ce rayon-la que le joueur ouvre quand il cherche
+	// de quoi se depanner.
+	static ConstructorHelpers::FClassFinder<UFGCategory> Category(
+		TEXT("/Game/FactoryGame/Resource/ItemCategories/Cat_Consumables.Cat_Consumables_C"));
+	if (Category.Succeeded())
+	{
+		mCategory = Category.Class;
 	}
 
 	// Valeur au collecteur AWESOME : non nulle, sinon l'item est refuse par le sink.

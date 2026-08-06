@@ -19,7 +19,7 @@
 AHP_NestCommand::AHP_NestCommand()
 {
 	CommandName = TEXT("nest");
-	Usage = FText::FromString(TEXT("/nest spawn [type] | list | force | clear | unlock | attack | scan | director on|off | auto on|off | strength <n> [all] | faction <f> [all]"));
+	Usage = FText::FromString(TEXT("/nest spawn [type] | list | force | clear | unlock | attack | scan | debug show | director on|off | auto on|off | strength <n> [all] | faction <f> [all]"));
 	MinNumberOfArguments = 1;
 	bOnlyUsableByPlayer = true;
 
@@ -43,6 +43,28 @@ EExecutionStatus AHP_NestCommand::ExecuteCommand_Implementation(UCommandSender* 
 	if (SubCommand == TEXT("unlock")) return HandleUnlock(Sender);
 	if (SubCommand == TEXT("attack")) return HandleAttack(Sender);
 	if (SubCommand == TEXT("scan")) return HandleScan(Sender, Arguments);
+	if (SubCommand == TEXT("debug"))
+	{
+		AHP_NestDirector* Director = AHP_NestDirector::Get(this);
+		if (!Director)
+		{
+			Sender->SendChatMessage(TEXT("Director introuvable."), FLinearColor::Red);
+			return EExecutionStatus::UNCOMPLETED;
+		}
+
+		// "/nest debug show [on|off]" ; sans argument, bascule.
+		const bool bEnable = (Arguments.Num() < 3)
+			? !Director->IsNestDebugDrawEnabled()
+			: (Arguments[2].ToLower() == TEXT("on") || Arguments[2] == TEXT("1"));
+
+		Director->SetNestDebugDraw(bEnable);
+		Sender->SendChatMessage(bEnable
+			? FString::Printf(TEXT("Calque nids ON (%.0f m) : boite+mat, couleur = jauge, cercle = territoire. Bleu = spawner vanilla."),
+				Director->DebugDrawRange / 100.f)
+			: FString(TEXT("Calque nids OFF.")),
+			FLinearColor::Green);
+		return EExecutionStatus::COMPLETED;
+	}
 	if (SubCommand == TEXT("director"))
 	{
 		AHP_NestDirector* Director = AHP_NestDirector::Get(this);

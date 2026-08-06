@@ -24,6 +24,8 @@ class UCommandSender;
  *
  *   /nest attack               force un assaut du nid le plus proche, seuil ignore
  *   /nest scan [rayon_m]       compte les spawners vanilla charges, par espece (mesure pour #31)
+ *   /nest debug show [on|off]  calque 3D : boite + mat + cercle de territoire sur chaque nid,
+ *                              et les spawners vanilla en bleu (ancres candidates de #31)
  *   /nest auto on|off          fige ou relance l'accumulation des jauges
  *   /nest strength <n> [all]   fixe la jauge de force (teste #32 sans attendre l'accumulation)
  *   /nest faction <f> [all]    neutre | foret | desert | grottes | marais

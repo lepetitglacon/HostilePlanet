@@ -80,6 +80,32 @@ public:
 	/** Un assaut vient de partir hors arbitrage (cheat) : on l'enregistre quand même. */
 	void NotifyAssaultLaunched(AHP_BuildableNest* Nest, int32 CreaturesSent);
 
+	// --- Calque de debug des nids (`/nest debug show`) -----------------------
+	// Hébergé ici parce que le director est le seul acteur du système de nids qui ait un monde et
+	// un timer. Les nids eux-mêmes ne peuvent pas porter ce calque : il doit aussi montrer les
+	// spawners VANILLA, qui n'appartiennent pas au mod.
+
+	/** Affiche/masque le calque : boîte + mât vertical sur chaque nid et spawner à portée. */
+	void SetNestDebugDraw(bool bShow);
+
+	bool IsNestDebugDrawEnabled() const { return bNestDebugDraw; }
+
+	/** Rayon d'affichage (cm). Au-delà, on ne dessine pas : il y a des centaines de spawners. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HostilePlanet|Nests|Debug")
+	float DebugDrawRange = 30000.f;
+
+	/** Hauteur (cm) du mât vertical — ce qui rend un nid repérable de loin, à travers le relief. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HostilePlanet|Nests|Debug")
+	float DebugMastHeight = 3000.f;
+
+	/** Demi-dimensions (cm) de la boîte dessinée autour d'un nid du mod. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HostilePlanet|Nests|Debug")
+	FVector DebugNestBoxExtent = FVector(250.f, 250.f, 300.f);
+
+	/** Idem pour un spawner vanilla : plus petite, pour les distinguer au premier coup d'oeil. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HostilePlanet|Nests|Debug")
+	FVector DebugSpawnerBoxExtent = FVector(150.f, 150.f, 150.f);
+
 protected:
 	virtual void BeginPlay() override;
 	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
@@ -97,4 +123,22 @@ private:
 	float LastAssaultTime = -10000.f;
 
 	FTimerHandle ArbitrateTimerHandle;
+
+	/** Callback du calque : ne redessine que si le joueur a bougé (les nids, eux, ne bougent pas). */
+	void NestDebugTick();
+
+	void DrawNestDebug(const FVector& ViewLocation);
+
+	void ClearNestDebugLines();
+
+	/**
+	 * Lot de traits du calque ('HPND'). Le batcher est partagé (grille de menace, tracers de tir) :
+	 * ClearBatch ne retire que le nôtre, là où un Flush effacerait tout.
+	 */
+	static constexpr uint32 NestDebugBatchId = 0x48504E44u;
+
+	bool bNestDebugDraw = false;
+	bool bNestDebugHasDrawn = false;
+	FVector NestDebugLastLocation = FVector::ZeroVector;
+	FTimerHandle NestDebugTimerHandle;
 };

@@ -65,3 +65,21 @@ UHP_MaintenanceKitDescriptor::UHP_MaintenanceKitDescriptor()
 	// Valeur au collecteur AWESOME : non nulle, sinon l'item est refuse par le sink.
 	mResourceSinkPoints = 140;
 }
+
+void UHP_MaintenanceKitDescriptor::PostInitProperties()
+{
+	Super::PostInitProperties();
+
+	// Voir le commentaire du header : sans ca, GetStackSize() rend -1 pour tout item declare en
+	// C++, et le jeu refuse de le mettre dans le moindre inventaire.
+	UpdateCachedStackSize();
+
+	// Filet de securite. UpdateCachedStackSize interroge UFGResourceSettings, dont la config
+	// pourrait ne pas etre chargee au moment ou un CDO natif se construit. Si le calcul n'a rien
+	// donne, on pose la valeur attendue pour SS_MEDIUM (Config/DefaultGame.ini : 100) plutot que de
+	// laisser un item inobtenable.
+	if (mCachedStackSize <= 0)
+	{
+		mCachedStackSize = 100;
+	}
+}

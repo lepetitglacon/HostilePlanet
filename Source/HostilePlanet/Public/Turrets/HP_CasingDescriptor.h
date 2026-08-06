@@ -22,4 +22,14 @@ class HOSTILEPLANET_API UHP_CasingDescriptor : public UFGItemDescriptor
 
 public:
 	UHP_CasingDescriptor();
+
+	/**
+	 * ⚠️ MÊME PIÈGE QUE LE KIT DE MAINTENANCE (voir `UHP_MaintenanceKitDescriptor`).
+	 *
+	 * `UFGItemDescriptor` rend `mCachedStackSize`, rempli depuis `PostLoad()` — jamais appelée sur
+	 * un CDO natif. Sans ce correctif la douille a une taille de pile de -1, donc AUCUN inventaire
+	 * ne peut en accueillir une seule : la tourelle ne pourrait jamais éjecter ses douilles, et
+	 * rien ne dirait pourquoi.
+	 */
+	virtual void PostInitProperties() override;
 };

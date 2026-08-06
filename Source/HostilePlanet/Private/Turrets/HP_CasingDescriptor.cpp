@@ -50,3 +50,17 @@ UHP_CasingDescriptor::UHP_CasingDescriptor()
 	// Valeur au collecteur AWESOME : non nulle, sinon l'item est refusé/ignoré par le sink.
 	mResourceSinkPoints = 4;
 }
+
+void UHP_CasingDescriptor::PostInitProperties()
+{
+	Super::PostInitProperties();
+
+	UpdateCachedStackSize();
+
+	// Filet de securite si la config n'est pas encore chargee : SS_BIG vaut 200
+	// (Config/DefaultGame.ini).
+	if (mCachedStackSize <= 0)
+	{
+		mCachedStackSize = 200;
+	}
+}

@@ -27,4 +27,22 @@ class HOSTILEPLANET_API UHP_MaintenanceKitDescriptor : public UFGItemDescriptor
 
 public:
 	UHP_MaintenanceKitDescriptor();
+
+	/**
+	 * ⚠️ LE PIÈGE DES ITEMS DÉCLARÉS EN C++, et il ne se voit qu'en jeu.
+	 *
+	 * `UFGItemDescriptor` ne lit pas `mStackSize` quand on lui demande la taille d'une pile : il
+	 * rend `mCachedStackSize`, une valeur calculée une fois par `UpdateCachedStackSize()` — appelée
+	 * depuis `PostLoad()`. Or **`PostLoad()` n'est jamais appelée sur un CDO natif** : elle ne l'est
+	 * que pour les objets chargés depuis un package, c'est-à-dire pour les descripteurs Blueprint.
+	 *
+	 * Un item C++ garde donc une taille de pile de **-1**, et le jeu en conclut qu'aucun
+	 * emplacement ne peut en accueillir un seul : « espace insuffisant dans l'inventaire », y
+	 * compris devant un inventaire vide. Rien dans les logs, rien à l'écran, l'item s'affiche
+	 * parfaitement — il est simplement impossible à obtenir.
+	 *
+	 * `PostInitProperties()` est le pendant de `PostLoad()` pour un objet construit et non chargé :
+	 * c'est là qu'on refait le calcul.
+	 */
+	virtual void PostInitProperties() override;
 };

@@ -8,7 +8,7 @@
 AHP_FaunaCommand::AHP_FaunaCommand()
 {
 	CommandName = TEXT("fauna");
-	Usage = FText::FromString(TEXT("/fauna bench <n> [r_m] [noai|nomove|noanim|nocollision|notick|static ...] | kill [rayon_m] | vanilla [on|off] | list | groups [on|off|cull <n>] | on | off | sweep | pop [on|off] | diag"));
+	Usage = FText::FromString(TEXT("/fauna bench <n> [r_m] [noai|nomove|noanim|nocollision|notick|static ...] | kill [rayon_m] | vanilla [on|off] | list | groups [on|off|cull <n>] | window [on|off] | steer [off] | on | off | sweep | pop [on|off] | diag"));
 	MinNumberOfArguments = 1;
 	bOnlyUsableByPlayer = true;
 }
@@ -21,6 +21,8 @@ EExecutionStatus AHP_FaunaCommand::ExecuteCommand_Implementation(UCommandSender*
 	if (SubCommand == TEXT("kill"))    return HandleKill(Sender, Arguments);
 	if (SubCommand == TEXT("list"))    return HandleList(Sender);
 	if (SubCommand == TEXT("groups"))  return HandleGroups(Sender, Arguments);
+	if (SubCommand == TEXT("window"))  return HandleWindow(Sender, Arguments);
+	if (SubCommand == TEXT("steer"))   return HandleSteer(Sender, Arguments);
 	if (SubCommand == TEXT("on"))      return HandleActive(Sender, true);
 	if (SubCommand == TEXT("off"))     return HandleActive(Sender, false);
 	if (SubCommand == TEXT("sweep"))   return HandleSweep(Sender);
@@ -28,7 +30,7 @@ EExecutionStatus AHP_FaunaCommand::ExecuteCommand_Implementation(UCommandSender*
 	if (SubCommand == TEXT("pop"))     return HandlePop(Sender, Arguments);
 	if (SubCommand == TEXT("diag"))    return HandleDiag(Sender);
 
-	Sender->SendChatMessage(TEXT("Usage : /fauna bench <n> [r_m] [noai|nomove|noanim|nocollision|notick|static ...] | kill [rayon_m] | vanilla [on|off] | list | groups [on|off|cull <n>] | on | off | sweep | pop [on|off] | diag"), FLinearColor::Yellow);
+	Sender->SendChatMessage(TEXT("Usage : /fauna bench <n> [r_m] [noai|nomove|noanim|nocollision|notick|static ...] | kill [rayon_m] | vanilla [on|off] | list | groups [on|off|cull <n>] | window [on|off] | steer [off] | on | off | sweep | pop [on|off] | diag"), FLinearColor::Yellow);
 	return EExecutionStatus::BAD_ARGUMENTS;
 }
 
@@ -101,6 +103,92 @@ EExecutionStatus AHP_FaunaCommand::HandleGroups(UCommandSender* Sender, const TA
 
 	Sender->SendChatMessage(TEXT("Usage : /fauna groups [on|off|cull <n>]"), FLinearColor::Yellow);
 	return EExecutionStatus::BAD_ARGUMENTS;
+}
+
+EExecutionStatus AHP_FaunaCommand::HandleWindow(UCommandSender* Sender, const TArray<FString>& Arguments)
+{
+	AHP_FaunaDirector* Fauna = AHP_FaunaDirector::Get(this);
+	if (!Fauna)
+	{
+		Sender->SendChatMessage(TEXT("Director de faune introuvable."), FLinearColor::Red);
+		return EExecutionStatus::UNCOMPLETED;
+	}
+
+	// Sans argument : l'etat et les formes — c'est la ligne qu'on lit en boucle pendant les tests.
+	if (Arguments.Num() < 2)
+	{
+		int32 NumNumeric = 0, NumVisual = 0, NumInstantiated = 0;
+		Fauna->GetFormCounts(NumNumeric, NumVisual, NumInstantiated);
+		Sender->SendChatMessage(FString::Printf(
+			TEXT("Fenetre : %s — %d numeriques, %d visuels, %d animes — cout estime %.2f/%.1f ms — %d detruits par le jeu."),
+			Fauna->IsWindowEnabled() ? TEXT("ACTIVE") : TEXT("ETEINTE (/fauna window on)"),
+			NumNumeric, NumVisual, NumInstantiated,
+			Fauna->GetEstimatedCostMs(), Fauna->FrameBudgetMs,
+			Fauna->GetExternallyDestroyedCount()), FLinearColor::White);
+		return EExecutionStatus::COMPLETED;
+	}
+
+	const FString Action = Arguments[1].ToLower();
+	if (Action != TEXT("on") && Action != TEXT("off"))
+	{
+		Sender->SendChatMessage(TEXT("Usage : /fauna window [on|off]"), FLinearColor::Yellow);
+		return EExecutionStatus::BAD_ARGUMENTS;
+	}
+
+	const bool bOn = (Action == TEXT("on"));
+	Sender->SendChatMessage(
+		bOn ? TEXT("Activation de la fenetre d'instanciation...") : TEXT("Extinction : re-absorption de tous les mobs..."),
+		FLinearColor::Yellow);
+
+	Fauna->SetWindowEnabled(bOn);
+
+	if (bOn && !Fauna->IsPopulatingGroups())
+	{
+		Sender->SendChatMessage(TEXT("Attention : peuplement ETEINT — sans groupes, la fenetre n'a personne a promouvoir (/fauna groups on)."),
+			FLinearColor::Yellow);
+	}
+	Sender->SendChatMessage(bOn
+		? TEXT("Fenetre ACTIVE : approche-toi d'un nid, ses creatures doivent apparaitre AVANT que tu les voies.")
+		: TEXT("Fenetre ETEINTE : tout est redevenu numerique."), FLinearColor::Green);
+
+	return EExecutionStatus::COMPLETED;
+}
+
+EExecutionStatus AHP_FaunaCommand::HandleSteer(UCommandSender* Sender, const TArray<FString>& Arguments)
+{
+	AHP_FaunaDirector* Fauna = AHP_FaunaDirector::Get(this);
+	if (!Fauna)
+	{
+		Sender->SendChatMessage(TEXT("Director de faune introuvable."), FLinearColor::Red);
+		return EExecutionStatus::UNCOMPLETED;
+	}
+
+	if (Arguments.Num() >= 2 && Arguments[1].ToLower() == TEXT("off"))
+	{
+		Fauna->StopSteerTest();
+		Sender->SendChatMessage(TEXT("Pilotage arrete : les creatures decelerent toutes seules."), FLinearColor::Green);
+		return EExecutionStatus::COMPLETED;
+	}
+
+	const AFGPlayerController* PlayerController = Sender->GetPlayer();
+	if (!PlayerController)
+	{
+		Sender->SendChatMessage(TEXT("Commande joueur uniquement (il faut une position)."), FLinearColor::Red);
+		return EExecutionStatus::BAD_ARGUMENTS;
+	}
+
+	const int32 Enrolled = Fauna->GetSteerTestCreatureCount();
+	if (Enrolled == 0)
+	{
+		Sender->SendChatMessage(TEXT("Aucune creature enrolee : fais d'abord /fauna bench <n> <rayon> noai."), FLinearColor::Yellow);
+		return EExecutionStatus::UNCOMPLETED;
+	}
+
+	Fauna->SetSteerTest(PlayerController->GetPawnLocation());
+	Sender->SendChatMessage(FString::Printf(
+		TEXT("%d creatures sans controller pilotees vers TOI, en boids. /fauna steer off pour arreter."), Enrolled),
+		FLinearColor::Green);
+	return EExecutionStatus::COMPLETED;
 }
 
 EExecutionStatus AHP_FaunaCommand::HandleList(UCommandSender* Sender)

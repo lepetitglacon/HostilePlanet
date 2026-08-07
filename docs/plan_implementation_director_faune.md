@@ -401,3 +401,21 @@ une régression de ciblage serait indistinguable d'une erreur de renommage.
   Cheats : `/fauna groups` (état), `groups on|off` (peuplement + naissances lentes),
   `groups cull <n>` (perte = record retiré, pour observer la repopulation). Reste à valider en
   jeu : voir « Résultat attendu » de l'étape 2.
+- 2026-08-07 — étapes 3 à 6 codées (#76, #73), non validées en jeu (choix : tout tester d'un coup).
+  - Étape 3 : `Fauna/HP_FaunaSteering.h|.cpp` (boids + grille spatiale, pur calcul) ; le director
+    pousse `AddMovementInput` à la frame — **déduit** que ça marche sans controller (l'entrée vit
+    sur le Pawn), c'est exactement ce que `/fauna steer` prouve ou réfute. Les `bench ... noai`
+    s'enrôlent automatiquement pour ce test.
+  - Étapes 4-6 : `Fauna/HP_MobComponent.h` (étiquette acteur→record), fenêtre au groupe (2 Hz,
+    hystérésis ×1,3, ré-absorption après 10 s), promotion par mob sous enveloppe (6 ms ; 0,014 ms
+    l'animé, 0,0035 le dessiné), file de N spawns/frame, formes `Visual`↔`Instantiated` basculées
+    à ~150 m sans respawn. PV/offsets recopiés au fil de l'eau (1 Hz) — la ré-absorption ne
+    photographie rien.
+  - Contre le timer d'orphelin : `AFGCreature::ClearKillOrphanTimer()` (public, prévu pour le
+    « recouplage ») au spawn puis en ceinture à 1 Hz — **déduit** que ça suffit ;
+    `ExternallyDestroyedCount` (visible dans `/fauna list` et `/fauna window`) dira la vérité.
+    Une destruction subie ≠ une mort : le record survit et redevient `Numeric`.
+  - Écart : `Health = -1` en sentinelle « jamais blessé » (au lieu du 100 du plan) — on ne connaît
+    pas les PV max d'une espèce sans charger sa classe, écrire 100 amputerait un alpha.
+  Cheats : `/fauna window [on|off]` (fenêtre + formes + coût), `/fauna steer [off]` (boids vers
+  soi). Tout démarre éteint, comme le reste.

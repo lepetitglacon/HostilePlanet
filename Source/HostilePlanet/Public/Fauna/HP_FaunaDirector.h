@@ -220,6 +220,92 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HostilePlanet|Fauna|Groups")
 	float GroupBirthInterval = 45.f;
 
+	// --- Pilotage boids (#76, étape 3) -----------------------------------------
+	// Le mod ne crée JAMAIS de AFGCreatureController (87 % du coût mesuré, #70) : c'est donc lui
+	// qui déplace les créatures, par boids, en poussant le CharacterMovementComponent.
+
+	/**
+	 * Cheat de l'étape 3 : pilote les créatures de benchmark `noai` vers une destination.
+	 * C'est la preuve que des créatures SANS controller avancent en formation.
+	 */
+	void SetSteerTest(const FVector& Destination);
+
+	void StopSteerTest();
+
+	bool IsSteerTestActive() const { return bSteerTestActive; }
+
+	int32 GetSteerTestCreatureCount() const;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HostilePlanet|Fauna|Steering")
+	float SteerMaxSpeed = 450.f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HostilePlanet|Fauna|Steering")
+	float SteerSeparationRadius = 400.f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HostilePlanet|Fauna|Steering")
+	float SteerNeighborRadius = 1200.f;
+
+	// --- Fenêtre d'instanciation (#73, #76 — étapes 4 à 6) ---------------------
+	// La fenêtre se juge au GROUPE, la promotion se fait PAR MOB, sous un budget en millisecondes.
+	// Comme tout le director : ÉTEINT par défaut, `/fauna window on` pour armer.
+
+	/** Allume/éteint tout le système fenêtre : évaluation, spawns, ré-absorption. OFF ré-absorbe tout. */
+	void SetWindowEnabled(bool bEnabled);
+
+	bool IsWindowEnabled() const { return bWindowEnabled; }
+
+	/** Répartition des formes, toujours DÉRIVÉE des records — jamais des compteurs. */
+	void GetFormCounts(int32& OutNumeric, int32& OutVisual, int32& OutInstantiated) const;
+
+	/** Coût estimé (ms) des acteurs vivants, au barème du budget. */
+	float GetEstimatedCostMs() const;
+
+	/** Acteurs détruits par le JEU (timer d'orphelin...) sans notre accord. Doit rester ~0. */
+	int32 GetExternallyDestroyedCount() const { return ExternallyDestroyedCount; }
+
+	/** Distance (cm) joueur→groupe en deçà de laquelle un groupe s'instancie. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HostilePlanet|Fauna|Window")
+	float InstantiateDistance = 25000.f;
+
+	/**
+	 * L'hystérésis SE JUGE AU GROUPE : on instancie à `InstantiateDistance`, on ne ré-absorbe qu'à
+	 * `×HysteresisFactor`. Par mob, chacun clignoterait à son tour à la frontière.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HostilePlanet|Fauna|Window")
+	float HysteresisFactor = 1.3f;
+
+	/** Secondes hors fenêtre avant ré-absorption. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HostilePlanet|Fauna|Window")
+	float DeinstantiateDelay = 10.f;
+
+	/**
+	 * Distance (cm) joueur→mob en deçà de laquelle un mob promu est `Instantiated` (animé) plutôt
+	 * que `Visual`. Hypothèse de #76 : une créature qui glisse sans animer est invisible au-delà de
+	 * ~150 m — c'est un choix esthétique, il se juge en jouant, d'où le réglage.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HostilePlanet|Fauna|Window")
+	float AnimateDistance = 15000.f;
+
+	/**
+	 * L'enveloppe, en millisecondes de frame estimées. UNE enveloppe et pas deux plafonds : elle
+	 * dégrade proprement — une grosse horde proche consomme naturellement moins de combattants,
+	 * sans règle d'arbitrage à écrire.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HostilePlanet|Fauna|Window")
+	float FrameBudgetMs = 6.f;
+
+	/** Poids (ms) d'un mob animé sans controller — le haut de la fourchette mesurée en #70. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HostilePlanet|Fauna|Window")
+	float InstantiatedCostMs = 0.014f;
+
+	/** Poids (ms) d'un mob dessiné sans animation (#70). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HostilePlanet|Fauna|Window")
+	float VisualCostMs = 0.0035f;
+
+	/** Spawns par frame, jamais tout d'un coup : 1000 spawns dans une frame figent le jeu ~10 s (mesuré). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HostilePlanet|Fauna|Window")
+	int32 SpawnsPerFrame = 5;
+
 	// --- Benchmark (#70) -------------------------------------------------------
 
 	/**
@@ -314,6 +400,13 @@ protected:
 	virtual void BeginPlay() override;
 	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 
+	/**
+	 * Le tick ne tourne QUE quand le pilotage ou la fenêtre l'exigent (spawns étalés, boids à la
+	 * frame). Le reste du director vit sur des timers — un subsystem qui tick pour rien est
+	 * exactement ce que ce mod reproche aux controllers du jeu.
+	 */
+	virtual void Tick(float DeltaSeconds) override;
+
 private:
 	/** Le jeu vient de charger un spawner. */
 	void OnSpawnerRegistered(AFGCreatureSpawner* Spawner);
@@ -391,6 +484,87 @@ private:
 	int32 UnknownSpeciesCount = 0;
 
 	FTimerHandle GrowthTimerHandle;
+
+	// --- Fenêtre & formes (#73, #76) ------------------------------------------
+
+	/** Un spawn décidé mais pas encore fait : la file est ce qui étale la charge. */
+	struct FPendingSpawn
+	{
+		FName GroupKey;
+		uint64 MobId = 0;
+		EHP_MobForm Form = EHP_MobForm::Visual;
+	};
+
+	/**
+	 * Juge la fenêtre de chaque groupe (2 Hz) : promotions sous budget, hystérésis, ré-absorption
+	 * après délai, et bascules Visual <-> Instantiated des acteurs vivants.
+	 */
+	void EvaluateWindows();
+
+	/** Dépile au plus `SpawnsPerFrame` spawns. Appelé du Tick. */
+	void ProcessSpawnQueue();
+
+	/** Une passe de boids par groupe + la volée de test. Appelé du Tick. */
+	void SteerTick(float DeltaSeconds);
+
+	/**
+	 * 1 Hz : PV et offset de chaque mob instancié recopiés dans son record — « au fil de l'eau »,
+	 * pour que la ré-absorption n'ait RIEN à photographier. Re-désarme aussi le timer d'orphelin
+	 * (ceinture : on l'a déjà fait au spawn, mais son réarmement par le jeu n'est pas observé).
+	 */
+	void SyncInstancedTick();
+
+	/** Fait naître l'acteur d'un record. Renvoie nullptr si le sol ou la classe manquent. */
+	AFGCreature* SpawnMobActor(FHP_CreatureGroup& Group, FHP_MobRecord& Record, EHP_MobForm Form);
+
+	/** Applique une forme à un acteur vivant (drapeaux d'animation). Ne spawne ni ne détruit rien. */
+	void ApplyFormToActor(AFGCreature* Creature, EHP_MobForm Form);
+
+	/** Ré-absorbe UN mob : offset recalculé, acteur détruit, record en `Numeric`. */
+	void ReabsorbMob(FHP_CreatureGroup& Group, FHP_MobRecord& Record, AFGCreature* Creature);
+
+	/** Retrouve groupe + record depuis un acteur (via son UHP_MobComponent). nullptr si étranger. */
+	bool FindMobByActor(AActor* Actor, FHP_CreatureGroup*& OutGroup, FHP_MobRecord*& OutRecord);
+
+	/** Positions des pawns de tous les joueurs. Vide = personne, donc aucune fenêtre. */
+	void GetPlayerPositions(TArray<FVector>& OutPositions) const;
+
+	UFUNCTION()
+	void OnInstancedMobDied(AActor* DeadActor);
+
+	UFUNCTION()
+	void OnInstancedMobDestroyed(AActor* DestroyedActor);
+
+	/** Détache délégués et registre d'un acteur qu'on s'apprête à détruire ou à oublier. */
+	void ForgetInstancedActor(AFGCreature* Creature, uint64 MobId);
+
+	/** Interrupteur du système fenêtre. Runtime pur, pas sauvegardé : se rallume à la main. */
+	bool bWindowEnabled = false;
+
+	/** Les acteurs vivants du director, par id de mob. Weak : le registre n'empêche rien de mourir. */
+	TMap<uint64, TWeakObjectPtr<AFGCreature>> InstancedMobs;
+
+	TArray<FPendingSpawn> PendingSpawns;
+
+	/** Ids déjà en file — l'évaluation repasse toutes les 0,5 s, sans ça elle empilerait des doublons. */
+	TSet<uint64> PendingIds;
+
+	int32 ExternallyDestroyedCount = 0;
+
+	FTimerHandle WindowTimerHandle;
+	FTimerHandle SyncTimerHandle;
+
+	// --- Pilotage de test (étape 3) -------------------------------------------
+
+	bool bSteerTestActive = false;
+
+	FVector SteerTestDestination = FVector::ZeroVector;
+
+	/** Les créatures `bench ... noai`, enrôlées à leur naissance. Weak, purgées au fil des passes. */
+	TArray<TWeakObjectPtr<AFGCreature>> SteerTestCreatures;
+
+	/** (Dés)arme le tick d'acteur selon ce qui tourne (fenêtre, test de pilotage). */
+	void UpdateTickEnabled();
 
 	/** Recalcule le texte du HUD. Le fournisseur Slate, lui, est appelé à chaque frame. */
 	void RefreshHudCache();

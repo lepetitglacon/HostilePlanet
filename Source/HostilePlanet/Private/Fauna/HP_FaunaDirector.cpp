@@ -2,14 +2,18 @@
 
 #include "Debug/HP_DebugHud.h"
 #include "Fauna/HP_FaunaHooks.h"
+#include "Fauna/HP_FaunaSteering.h"
+#include "Fauna/HP_MobComponent.h"
 #include "Nests/HP_NestComponent.h" // IsHostileCreatureClass : seule la faune hostile se groupe
 #include "Nests/HP_NestDirector.h"
 
 #include "Creature/FGCreatureSpawner.h"
 #include "Creature/Enemy/FGEnemy.h"
 #include "FGCreatureSubsystem.h"
+#include "FGHealthComponent.h"
 
 #include "Components/SkeletalMeshComponent.h"
+#include "GameFramework/PlayerController.h" // positions des joueurs pour les fenêtres
 #include "Misc/App.h" // FApp::GetDeltaTime pour le compteur de fps du HUD
 #include "Engine/Engine.h"
 #include "Engine/World.h"
@@ -93,6 +97,11 @@ namespace
 
 AHP_FaunaDirector::AHP_FaunaDirector()
 {
+	// Le tick existe mais dort : seuls le pilotage et la file de spawn en ont besoin, et ils
+	// l'allument eux-mêmes (UpdateTickEnabled). Voir le commentaire de Tick() dans le .h.
+	PrimaryActorTick.bCanEverTick = true;
+	PrimaryActorTick.bStartWithTickEnabled = false;
+
 	// ⚠️ RÉSOLUTION EN CODE, ET SEULEMENT ICI. `ConstructorHelpers` hors constructeur compile mais
 	// plante fatalement au chargement — piège déjà payé par le mod. Même chemin que le siège : le
 	// director prendra sa suite en #72, autant qu'il possède sa classe de créature dès maintenant.
@@ -221,6 +230,8 @@ void AHP_FaunaDirector::EndPlay(const EEndPlayReason::Type EndPlayReason)
 	{
 		World->GetTimerManager().ClearTimer(CountTimerHandle);
 		World->GetTimerManager().ClearTimer(GrowthTimerHandle);
+		World->GetTimerManager().ClearTimer(WindowTimerHandle);
+		World->GetTimerManager().ClearTimer(SyncTimerHandle);
 	}
 
 	Super::EndPlay(EndPlayReason);
@@ -597,6 +608,13 @@ int32 AHP_FaunaDirector::SpawnBenchmarkCreatures(const FVector& Center, int32 Co
 			Creature->SetActorTickEnabled(false);
 		}
 
+		// Enrôlée pour le pilotage de test (étape 3) : sans controller, seule une commande
+		// `/fauna steer` peut la faire bouger — c'est exactement ce qu'on veut prouver.
+		if (Has(EHP_BenchStrip::NoAI))
+		{
+			SteerTestCreatures.Add(Creature);
+		}
+
 		++Spawned;
 	}
 
@@ -961,6 +979,732 @@ void AHP_FaunaDirector::PostLoadGame_Implementation(int32 saveVersion, int32 gam
 	}
 }
 
+// --- Fenêtre d'instanciation & formes (#73, #76) -----------------------------
+
+void AHP_FaunaDirector::UpdateTickEnabled()
+{
+	SetActorTickEnabled(bWindowEnabled || bSteerTestActive);
+}
+
+void AHP_FaunaDirector::Tick(float DeltaSeconds)
+{
+	Super::Tick(DeltaSeconds);
+
+	if (bWindowEnabled)
+	{
+		ProcessSpawnQueue();
+	}
+	SteerTick(DeltaSeconds);
+}
+
+void AHP_FaunaDirector::SetWindowEnabled(bool bEnabled)
+{
+	if (bWindowEnabled == bEnabled)
+	{
+		return;
+	}
+
+	bWindowEnabled = bEnabled;
+	UWorld* World = GetWorld();
+
+	if (bEnabled)
+	{
+		if (World)
+		{
+			// 2 Hz pour juger les fenêtres, 1 Hz pour recopier PV/offsets. Les spawns, eux, se
+			// font au Tick — c'est la frame qui doit étaler la charge, pas un timer.
+			World->GetTimerManager().SetTimer(
+				WindowTimerHandle, this, &AHP_FaunaDirector::EvaluateWindows, 0.5f, /*bLoop=*/true);
+			World->GetTimerManager().SetTimer(
+				SyncTimerHandle, this, &AHP_FaunaDirector::SyncInstancedTick, 1.f, /*bLoop=*/true);
+		}
+		UE_LOG(LogHPFauna, Log, TEXT("[HP] Fauna: fenetre ON — budget %.1f ms, instanciation a %.0f m, animation a %.0f m."),
+			FrameBudgetMs, InstantiateDistance / 100.f, AnimateDistance / 100.f);
+	}
+	else
+	{
+		if (World)
+		{
+			World->GetTimerManager().ClearTimer(WindowTimerHandle);
+			World->GetTimerManager().ClearTimer(SyncTimerHandle);
+		}
+
+		// Extinction PROPRE : tout redevient numérique. Laisser des acteurs sans système derrière
+		// eux, c'est fabriquer des orphelins que le jeu supprimera dans notre dos.
+		int32 Reabsorbed = 0;
+		for (TPair<FName, FHP_CreatureGroup>& Pair : Groups)
+		{
+			for (FHP_MobRecord& Record : Pair.Value.Mobs)
+			{
+				if (Record.Form == EHP_MobForm::Numeric)
+				{
+					continue;
+				}
+				TWeakObjectPtr<AFGCreature>* Weak = InstancedMobs.Find(Record.Id);
+				ReabsorbMob(Pair.Value, Record, Weak ? Weak->Get() : nullptr);
+				++Reabsorbed;
+			}
+			Pair.Value.bInWindow = false;
+			Pair.Value.OutOfWindowSince = -1.f;
+		}
+		PendingSpawns.Reset();
+		PendingIds.Reset();
+
+		UE_LOG(LogHPFauna, Log, TEXT("[HP] Fauna: fenetre OFF — %d mobs re-absorbes."), Reabsorbed);
+	}
+
+	UpdateTickEnabled();
+	RefreshHudCache();
+}
+
+void AHP_FaunaDirector::GetPlayerPositions(TArray<FVector>& OutPositions) const
+{
+	const UWorld* World = GetWorld();
+	if (!World)
+	{
+		return;
+	}
+	for (FConstPlayerControllerIterator It = World->GetPlayerControllerIterator(); It; ++It)
+	{
+		const APlayerController* Controller = It->Get();
+		const APawn* Pawn = Controller ? Controller->GetPawn() : nullptr;
+		if (Pawn)
+		{
+			OutPositions.Add(Pawn->GetActorLocation());
+		}
+	}
+}
+
+void AHP_FaunaDirector::EvaluateWindows()
+{
+	UWorld* World = GetWorld();
+	if (!World)
+	{
+		return;
+	}
+
+	TArray<FVector> Players;
+	GetPlayerPositions(Players);
+	if (Players.Num() == 0)
+	{
+		return; // personne pour regarder = aucune fenêtre, et ce n'est pas une erreur
+	}
+
+	const float Now = World->GetTimeSeconds();
+	const float ExitDistance = InstantiateDistance * FMath::Max(HysteresisFactor, 1.f);
+
+	const auto MinDistTo = [&Players](const FVector& Location)
+	{
+		float BestSq = TNumericLimits<float>::Max();
+		for (const FVector& P : Players)
+		{
+			BestSq = FMath::Min(BestSq, FVector::DistSquared(P, Location));
+		}
+		return FMath::Sqrt(BestSq);
+	};
+
+	// Le coût déjà engagé : les formes vivantes plus ce qui attend en file.
+	int32 NumNumeric = 0, NumVisual = 0, NumInstantiated = 0;
+	GetFormCounts(NumNumeric, NumVisual, NumInstantiated);
+	float CostMs = NumInstantiated * InstantiatedCostMs + NumVisual * VisualCostMs;
+	for (const FPendingSpawn& Pending : PendingSpawns)
+	{
+		CostMs += (Pending.Form == EHP_MobForm::Instantiated) ? InstantiatedCostMs : VisualCostMs;
+	}
+
+	// --- 1. Fenêtres : entrée, hystérésis, ré-absorption après délai.
+	struct FWindowedGroup
+	{
+		FHP_CreatureGroup* Group = nullptr;
+		float Dist = 0.f;
+	};
+	TArray<FWindowedGroup> InWindow;
+
+	for (TPair<FName, FHP_CreatureGroup>& Pair : Groups)
+	{
+		FHP_CreatureGroup& Group = Pair.Value;
+		const float Dist = MinDistTo(Group.Position);
+
+		if (!Group.bInWindow)
+		{
+			if (Dist < InstantiateDistance)
+			{
+				Group.bInWindow = true;
+				Group.OutOfWindowSince = -1.f;
+			}
+		}
+		else if (Dist > ExitDistance)
+		{
+			if (Group.OutOfWindowSince < 0.f)
+			{
+				Group.OutOfWindowSince = Now;
+			}
+			if (Now - Group.OutOfWindowSince >= FMath::Max(DeinstantiateDelay, 0.f))
+			{
+				// La ré-absorption n'est PAS une optimisation : sans elle, le timer d'orphelin du
+				// jeu ferait fondre la population (observé, 1500 -> 1140 tout seuls).
+				for (FHP_MobRecord& Record : Group.Mobs)
+				{
+					if (Record.Form == EHP_MobForm::Numeric)
+					{
+						continue;
+					}
+					CostMs -= (Record.Form == EHP_MobForm::Instantiated) ? InstantiatedCostMs : VisualCostMs;
+					TWeakObjectPtr<AFGCreature>* Weak = InstancedMobs.Find(Record.Id);
+					ReabsorbMob(Group, Record, Weak ? Weak->Get() : nullptr);
+				}
+				Group.bInWindow = false;
+				Group.OutOfWindowSince = -1.f;
+			}
+		}
+		else
+		{
+			Group.OutOfWindowSince = -1.f; // revenu dans la fenêtre avant l'échéance
+		}
+
+		if (Group.bInWindow)
+		{
+			InWindow.Add({ &Group, Dist });
+		}
+	}
+
+	// --- 2. Priorité : les assauts d'abord, puis du plus proche au plus loin.
+	InWindow.Sort([](const FWindowedGroup& A, const FWindowedGroup& B)
+	{
+		if (A.Group->Role != B.Group->Role)
+		{
+			return A.Group->Role == EHP_GroupRole::Assault;
+		}
+		return A.Dist < B.Dist;
+	});
+
+	for (const FWindowedGroup& Windowed : InWindow)
+	{
+		FHP_CreatureGroup& Group = *Windowed.Group;
+
+		// 2a. Bascules de forme des acteurs VIVANTS, par mob, avec une marge anti-clignotement.
+		for (FHP_MobRecord& Record : Group.Mobs)
+		{
+			if (Record.Form == EHP_MobForm::Numeric)
+			{
+				continue;
+			}
+			TWeakObjectPtr<AFGCreature>* Weak = InstancedMobs.Find(Record.Id);
+			AFGCreature* Creature = Weak ? Weak->Get() : nullptr;
+			if (!IsValid(Creature))
+			{
+				continue; // SyncInstancedTick fera le ménage
+			}
+
+			const float MobDist = MinDistTo(Creature->GetActorLocation());
+			EHP_MobForm Wanted = Record.Form;
+			if (Record.Form == EHP_MobForm::Visual && MobDist < AnimateDistance)
+			{
+				Wanted = EHP_MobForm::Instantiated;
+			}
+			else if (Record.Form == EHP_MobForm::Instantiated && MobDist > AnimateDistance * 1.2f)
+			{
+				Wanted = EHP_MobForm::Visual;
+			}
+
+			if (Wanted == Record.Form)
+			{
+				continue;
+			}
+			if (Wanted == EHP_MobForm::Instantiated
+				&& CostMs + (InstantiatedCostMs - VisualCostMs) > FrameBudgetMs)
+			{
+				continue; // l'enveloppe est pleine : il reste Visual, et c'est la dégradation voulue
+			}
+
+			CostMs += (Wanted == EHP_MobForm::Instantiated)
+				? (InstantiatedCostMs - VisualCostMs)
+				: (VisualCostMs - InstantiatedCostMs);
+			ApplyFormToActor(Creature, Wanted);
+			Record.Form = Wanted;
+		}
+
+		// 2b. Promotions de mobs numériques : les plus proches du joueur d'abord.
+		struct FNumericCandidate
+		{
+			FHP_MobRecord* Record = nullptr;
+			float Dist = 0.f;
+		};
+		TArray<FNumericCandidate> Candidates;
+		for (FHP_MobRecord& Record : Group.Mobs)
+		{
+			if (Record.Form != EHP_MobForm::Numeric || PendingIds.Contains(Record.Id))
+			{
+				continue;
+			}
+			Candidates.Add({ &Record, MinDistTo(Group.Position + Record.FormationOffset) });
+		}
+		Candidates.Sort([](const FNumericCandidate& A, const FNumericCandidate& B)
+		{
+			return A.Dist < B.Dist;
+		});
+
+		for (const FNumericCandidate& Candidate : Candidates)
+		{
+			EHP_MobForm Wanted = (Candidate.Dist < AnimateDistance)
+				? EHP_MobForm::Instantiated
+				: EHP_MobForm::Visual;
+
+			// Si un combattant ne rentre plus dans l'enveloppe, on essaie la forme dessinée :
+			// c'est ça, « dégrader proprement » — une horde proche devient chair avant de devenir
+			// invisible.
+			float Cost = (Wanted == EHP_MobForm::Instantiated) ? InstantiatedCostMs : VisualCostMs;
+			if (CostMs + Cost > FrameBudgetMs && Wanted == EHP_MobForm::Instantiated)
+			{
+				Wanted = EHP_MobForm::Visual;
+				Cost = VisualCostMs;
+			}
+			if (CostMs + Cost > FrameBudgetMs)
+			{
+				break; // même un Visual ne rentre plus : l'enveloppe a parlé
+			}
+
+			PendingSpawns.Add({ Group.Key, Candidate.Record->Id, Wanted });
+			PendingIds.Add(Candidate.Record->Id);
+			CostMs += Cost;
+		}
+	}
+}
+
+void AHP_FaunaDirector::ProcessSpawnQueue()
+{
+	int32 Budget = FMath::Max(SpawnsPerFrame, 1);
+	while (Budget > 0 && PendingSpawns.Num() > 0)
+	{
+		const FPendingSpawn Pending = PendingSpawns[0];
+		PendingSpawns.RemoveAt(0);
+		PendingIds.Remove(Pending.MobId);
+
+		FHP_CreatureGroup* Group = Groups.Find(Pending.GroupKey);
+		if (!Group || !Group->bInWindow)
+		{
+			continue; // la fenêtre s'est refermée entre la décision et l'exécution : on jette
+		}
+		FHP_MobRecord* Record = Group->Mobs.FindByPredicate(
+			[&Pending](const FHP_MobRecord& R) { return R.Id == Pending.MobId; });
+		if (!Record || Record->Form != EHP_MobForm::Numeric)
+		{
+			continue;
+		}
+
+		// Seul un spawn RÉEL consomme le droit de la frame : les entrées jetées ne coûtent rien.
+		if (SpawnMobActor(*Group, *Record, Pending.Form))
+		{
+			--Budget;
+		}
+	}
+}
+
+AFGCreature* AHP_FaunaDirector::SpawnMobActor(FHP_CreatureGroup& Group, FHP_MobRecord& Record, EHP_MobForm Form)
+{
+	UWorld* World = GetWorld();
+	if (!World || !SpeciesTable.IsValidIndex(Record.SpeciesIndex))
+	{
+		return nullptr;
+	}
+
+	// `LoadSynchronous` hors constructeur est légal (c'est `ConstructorHelpers` qui ne l'est pas),
+	// et en pratique la classe est déjà en mémoire : le monde autour du joueur charge les mêmes
+	// créatures que nous.
+	UClass* SpeciesClass = SpeciesTable[Record.SpeciesIndex].LoadSynchronous();
+	if (!SpeciesClass)
+	{
+		UE_LOG(LogHPFauna, Warning, TEXT("[HP] Fauna: classe d'espece %d introuvable (%s)."),
+			Record.SpeciesIndex, *SpeciesTable[Record.SpeciesIndex].ToString());
+		return nullptr;
+	}
+
+	bool bFoundGround = false;
+	const FVector GroundLocation = ProjectToGround(World, Group.Position + Record.FormationOffset, bFoundGround);
+	if (!bFoundGround)
+	{
+		// Le plus souvent une cellule non chargée : on n'insiste pas, l'évaluation suivante
+		// retentera. Spawner sans sol, c'est naître en l'air ou dans la roche.
+		return nullptr;
+	}
+
+	const FTransform SpawnTransform(FRotator::ZeroRotator, GroundLocation);
+
+	// SPAWN NU : ni Owner ni OverrideLevel — c'est ce qui place l'acteur dans le PersistentLevel
+	// et le fait survivre au world partition. Donner le nid comme Owner, le réflexe naturel, le
+	// ferait naître dans la cellule du nid et mourir avec elle.
+	AFGCreature* Creature = World->SpawnActorDeferred<AFGCreature>(
+		SpeciesClass, SpawnTransform, nullptr, nullptr,
+		ESpawnActorCollisionHandlingMethod::AdjustIfPossibleButAlwaysSpawn);
+	if (!Creature)
+	{
+		return nullptr;
+	}
+
+	// ⚠️ ENTRE le spawn différé et FinishSpawning, ou c'est trop tard : le controller — 87 % du
+	// coût mesuré — se crée au BeginPlay.
+	Creature->AutoPossessAI = EAutoPossessAI::Disabled;
+	Creature->FinishSpawning(SpawnTransform);
+
+	// L'étiquette qui relie l'acteur à son record — et la mémoire du réglage d'animation d'usine,
+	// que la forme Visual va écraser.
+	UHP_MobComponent* Tag = NewObject<UHP_MobComponent>(Creature);
+	Tag->MobId = Record.Id;
+	Tag->GroupKey = Group.Key;
+	if (const USkeletalMeshComponent* Mesh = Creature->GetMesh())
+	{
+		Tag->OriginalAnimTickOption = Mesh->VisibilityBasedAnimTickOption;
+	}
+	Tag->RegisterComponent();
+
+	// Le timer d'orphelin supprimerait cette créature « sans spawner » en quelques dizaines de
+	// secondes (observé : 1500 -> 1140 tout seuls). DÉDUIT que cet appel suffit — le SyncTick le
+	// répète en ceinture, et ExternallyDestroyedCount dira la vérité.
+	Creature->ClearKillOrphanTimer();
+
+	// PV du record. Sentinelle négative = jamais blessé : on ne touche pas aux PV d'usine — on ne
+	// connaît pas le max d'une espèce sans sa classe, et écrire 100 amputerait un alpha à 250.
+	if (Record.Health >= 0.f)
+	{
+		if (UFGHealthComponent* Health = Creature->GetHealthComponent())
+		{
+			// `mCurrentHealth` est protected : même mur, même parade que `mNumberOfCreatures`.
+			static FFloatProperty* HealthProperty = nullptr;
+			static bool bHealthResolved = false;
+			if (!bHealthResolved)
+			{
+				bHealthResolved = true;
+				HealthProperty = FindFProperty<FFloatProperty>(
+					UFGHealthComponent::StaticClass(), TEXT("mCurrentHealth"));
+			}
+			if (HealthProperty)
+			{
+				HealthProperty->SetPropertyValue_InContainer(
+					Health, FMath::Min(Record.Health, Health->GetMaxHealth()));
+			}
+		}
+	}
+
+	// La mort retire le record (la promotion du suivant suit à la prochaine évaluation) ; une
+	// destruction qu'on n'a pas décidée rend le mob au numérique SANS le tuer.
+	if (UFGHealthComponent* Health = Creature->GetHealthComponent())
+	{
+		Health->DeathDelegate.AddDynamic(this, &AHP_FaunaDirector::OnInstancedMobDied);
+	}
+	Creature->OnDestroyed.AddDynamic(this, &AHP_FaunaDirector::OnInstancedMobDestroyed);
+
+	ApplyFormToActor(Creature, Form);
+	Record.Form = Form;
+	InstancedMobs.Add(Record.Id, Creature);
+
+	return Creature;
+}
+
+void AHP_FaunaDirector::ApplyFormToActor(AFGCreature* Creature, EHP_MobForm Form)
+{
+	USkeletalMeshComponent* Mesh = IsValid(Creature) ? Creature->GetMesh() : nullptr;
+	if (!Mesh)
+	{
+		return;
+	}
+
+	if (Form == EHP_MobForm::Visual)
+	{
+		// On retire l'ANIMATION, pas le rendu : le mesh reste dessiné, et c'est quasi gratuit
+		// (#70). Les trois drapeaux ensemble, sinon le rendu réveille la pose par un autre chemin.
+		Mesh->bNoSkeletonUpdate = true;
+		Mesh->VisibilityBasedAnimTickOption = EVisibilityBasedAnimTickOption::OnlyTickPoseWhenRendered;
+		Mesh->SetComponentTickEnabled(false);
+	}
+	else
+	{
+		const UHP_MobComponent* Tag = Creature->FindComponentByClass<UHP_MobComponent>();
+		Mesh->bNoSkeletonUpdate = false;
+		Mesh->VisibilityBasedAnimTickOption = Tag
+			? Tag->OriginalAnimTickOption
+			: EVisibilityBasedAnimTickOption::AlwaysTickPoseAndRefreshBones;
+		Mesh->SetComponentTickEnabled(true);
+	}
+}
+
+void AHP_FaunaDirector::ReabsorbMob(FHP_CreatureGroup& Group, FHP_MobRecord& Record, AFGCreature* Creature)
+{
+	if (IsValid(Creature))
+	{
+		// Le record est déjà à jour au fil de l'eau (SyncInstancedTick) : il ne reste que l'état
+		// de l'instant. Rien à photographier, rien à reconstruire.
+		Record.FormationOffset = Creature->GetActorLocation() - Group.Position;
+		if (const UFGHealthComponent* Health = Creature->GetHealthComponent())
+		{
+			Record.Health = Health->GetCurrentHealth();
+		}
+		ForgetInstancedActor(Creature, Record.Id);
+		Creature->Destroy();
+	}
+	else
+	{
+		InstancedMobs.Remove(Record.Id);
+	}
+	Record.Form = EHP_MobForm::Numeric;
+}
+
+bool AHP_FaunaDirector::FindMobByActor(AActor* Actor, FHP_CreatureGroup*& OutGroup, FHP_MobRecord*& OutRecord)
+{
+	OutGroup = nullptr;
+	OutRecord = nullptr;
+	if (!Actor)
+	{
+		return false;
+	}
+
+	const UHP_MobComponent* Tag = Actor->FindComponentByClass<UHP_MobComponent>();
+	if (!Tag)
+	{
+		return false;
+	}
+	FHP_CreatureGroup* Group = Groups.Find(Tag->GroupKey);
+	if (!Group)
+	{
+		return false;
+	}
+	FHP_MobRecord* Record = Group->Mobs.FindByPredicate(
+		[Tag](const FHP_MobRecord& R) { return R.Id == Tag->MobId; });
+	if (!Record)
+	{
+		return false;
+	}
+
+	OutGroup = Group;
+	OutRecord = Record;
+	return true;
+}
+
+void AHP_FaunaDirector::ForgetInstancedActor(AFGCreature* Creature, uint64 MobId)
+{
+	InstancedMobs.Remove(MobId);
+	if (IsValid(Creature))
+	{
+		Creature->OnDestroyed.RemoveDynamic(this, &AHP_FaunaDirector::OnInstancedMobDestroyed);
+		if (UFGHealthComponent* Health = Creature->GetHealthComponent())
+		{
+			Health->DeathDelegate.RemoveDynamic(this, &AHP_FaunaDirector::OnInstancedMobDied);
+		}
+	}
+}
+
+void AHP_FaunaDirector::OnInstancedMobDied(AActor* DeadActor)
+{
+	FHP_CreatureGroup* Group = nullptr;
+	FHP_MobRecord* Record = nullptr;
+	if (!FindMobByActor(DeadActor, Group, Record))
+	{
+		return;
+	}
+
+	// LA PERTE : le record disparaît — jamais un compteur décrémenté. Le cadavre, lui, appartient
+	// au jeu (ragdoll, butin). La promotion du mob numérique suivant n'est pas faite ici : la
+	// prochaine évaluation (0,5 s) verra le budget libéré et promouvra le plus proche — un seul
+	// chemin de promotion, pas deux.
+	const uint64 MobId = Record->Id;
+	ForgetInstancedActor(Cast<AFGCreature>(DeadActor), MobId);
+	Group->Mobs.RemoveAll([MobId](const FHP_MobRecord& R) { return R.Id == MobId; });
+}
+
+void AHP_FaunaDirector::OnInstancedMobDestroyed(AActor* DestroyedActor)
+{
+	// On n'arrive ici QUE si la destruction ne vient pas de nous : on se détache toujours avant de
+	// détruire. C'est donc le jeu (timer d'orphelin ?) — le mob n'est pas MORT, il redevient
+	// numérique, et le compteur dit combien de fois le jeu nous a doublés.
+	FHP_CreatureGroup* Group = nullptr;
+	FHP_MobRecord* Record = nullptr;
+	if (!FindMobByActor(DestroyedActor, Group, Record))
+	{
+		return;
+	}
+
+	++ExternallyDestroyedCount;
+	InstancedMobs.Remove(Record->Id);
+	Record->Form = EHP_MobForm::Numeric;
+}
+
+void AHP_FaunaDirector::SyncInstancedTick()
+{
+	for (TPair<FName, FHP_CreatureGroup>& Pair : Groups)
+	{
+		FHP_CreatureGroup& Group = Pair.Value;
+		for (FHP_MobRecord& Record : Group.Mobs)
+		{
+			if (Record.Form == EHP_MobForm::Numeric)
+			{
+				continue;
+			}
+
+			TWeakObjectPtr<AFGCreature>* Weak = InstancedMobs.Find(Record.Id);
+			AFGCreature* Creature = Weak ? Weak->Get() : nullptr;
+			if (!IsValid(Creature))
+			{
+				// Parti sans passer par nos délégués (déchargement...) : retour au numérique.
+				InstancedMobs.Remove(Record.Id);
+				Record.Form = EHP_MobForm::Numeric;
+				continue;
+			}
+
+			Record.FormationOffset = Creature->GetActorLocation() - Group.Position;
+			if (const UFGHealthComponent* Health = Creature->GetHealthComponent())
+			{
+				Record.Health = Health->GetCurrentHealth();
+			}
+			Creature->ClearKillOrphanTimer();
+		}
+	}
+}
+
+void AHP_FaunaDirector::GetFormCounts(int32& OutNumeric, int32& OutVisual, int32& OutInstantiated) const
+{
+	OutNumeric = 0;
+	OutVisual = 0;
+	OutInstantiated = 0;
+	for (const TPair<FName, FHP_CreatureGroup>& Pair : Groups)
+	{
+		for (const FHP_MobRecord& Record : Pair.Value.Mobs)
+		{
+			switch (Record.Form)
+			{
+			case EHP_MobForm::Visual:       ++OutVisual; break;
+			case EHP_MobForm::Instantiated: ++OutInstantiated; break;
+			default:                        ++OutNumeric; break;
+			}
+		}
+	}
+}
+
+float AHP_FaunaDirector::GetEstimatedCostMs() const
+{
+	int32 NumNumeric = 0, NumVisual = 0, NumInstantiated = 0;
+	GetFormCounts(NumNumeric, NumVisual, NumInstantiated);
+	return NumInstantiated * InstantiatedCostMs + NumVisual * VisualCostMs;
+}
+
+// --- Pilotage (#76, étape 3) -------------------------------------------------
+
+void AHP_FaunaDirector::SetSteerTest(const FVector& Destination)
+{
+	SteerTestDestination = Destination;
+	bSteerTestActive = true;
+	UpdateTickEnabled();
+	UE_LOG(LogHPFauna, Log, TEXT("[HP] Fauna: pilotage de test vers (%.0f, %.0f, %.0f) — %d creatures enrolees."),
+		Destination.X, Destination.Y, Destination.Z, GetSteerTestCreatureCount());
+}
+
+void AHP_FaunaDirector::StopSteerTest()
+{
+	bSteerTestActive = false;
+	UpdateTickEnabled();
+	UE_LOG(LogHPFauna, Log, TEXT("[HP] Fauna: pilotage de test arrete."));
+}
+
+int32 AHP_FaunaDirector::GetSteerTestCreatureCount() const
+{
+	int32 Count = 0;
+	for (const TWeakObjectPtr<AFGCreature>& Weak : SteerTestCreatures)
+	{
+		if (Weak.IsValid())
+		{
+			++Count;
+		}
+	}
+	return Count;
+}
+
+void AHP_FaunaDirector::SteerTick(float DeltaSeconds)
+{
+	FHP_SteeringParams Params;
+	Params.MaxSpeed = SteerMaxSpeed;
+	Params.SeparationRadius = SteerSeparationRadius;
+	Params.NeighborRadius = SteerNeighborRadius;
+
+	// Pousse une volée : une passe de boids, puis la vitesse désirée traduite en entrée de
+	// mouvement. `AddMovementInput` sans controller est DÉDUIT des sources du moteur (l'entrée
+	// vit sur le Pawn, pas sur le controller) — c'est précisément ce que `/fauna steer` prouve.
+	const auto Drive = [&Params](TArray<AFGCreature*>& Creatures, TArray<FHP_SteeringAgent>& Agents,
+		const FVector& Destination)
+	{
+		if (Agents.Num() == 0)
+		{
+			return;
+		}
+		HP_FaunaSteering::Steer(Agents, &Destination, Params);
+		for (int32 Index = 0; Index < Creatures.Num(); ++Index)
+		{
+			FVector Input = Agents[Index].DesiredVelocity / FMath::Max(Params.MaxSpeed, 1.f);
+			Input.Z = 0.f; // marcheurs : le Z attendra les volants (v0.5)
+			Creatures[Index]->AddMovementInput(Input);
+		}
+	};
+
+	// --- La volée de test (étape 3) : les créatures `bench noai`, vers le point du cheat.
+	if (bSteerTestActive)
+	{
+		TArray<AFGCreature*> Creatures;
+		TArray<FHP_SteeringAgent> Agents;
+		for (int32 Index = SteerTestCreatures.Num() - 1; Index >= 0; --Index)
+		{
+			AFGCreature* Creature = SteerTestCreatures[Index].Get();
+			if (!IsValid(Creature))
+			{
+				SteerTestCreatures.RemoveAtSwap(Index);
+				continue;
+			}
+			Creatures.Add(Creature);
+			FHP_SteeringAgent Agent;
+			Agent.Position = Creature->GetActorLocation();
+			Agent.Velocity = Creature->GetVelocity();
+			Agents.Add(Agent);
+		}
+		Drive(Creatures, Agents, SteerTestDestination);
+	}
+
+	// --- Les groupes : chaque groupe est une volée indépendante. Un résident gravite autour de
+	// son ancre ; un assaut marche vers sa destination.
+	if (bWindowEnabled && InstancedMobs.Num() > 0)
+	{
+		for (TPair<FName, FHP_CreatureGroup>& Pair : Groups)
+		{
+			FHP_CreatureGroup& Group = Pair.Value;
+			if (!Group.bInWindow)
+			{
+				continue;
+			}
+
+			TArray<AFGCreature*> Creatures;
+			TArray<FHP_SteeringAgent> Agents;
+			for (const FHP_MobRecord& Record : Group.Mobs)
+			{
+				if (Record.Form == EHP_MobForm::Numeric)
+				{
+					continue;
+				}
+				TWeakObjectPtr<AFGCreature>* Weak = InstancedMobs.Find(Record.Id);
+				AFGCreature* Creature = Weak ? Weak->Get() : nullptr;
+				if (!IsValid(Creature))
+				{
+					continue;
+				}
+				Creatures.Add(Creature);
+				FHP_SteeringAgent Agent;
+				Agent.Position = Creature->GetActorLocation();
+				Agent.Velocity = Creature->GetVelocity();
+				Agents.Add(Agent);
+			}
+
+			const FVector Destination = (Group.Role == EHP_GroupRole::Assault)
+				? Group.Destination
+				: Group.Position;
+			Drive(Creatures, Agents, Destination);
+		}
+	}
+}
+
 void AHP_FaunaDirector::NotifyVanillaSpawnBlocked(bool bSingle)
 {
 	if (bSingle)
@@ -1073,6 +1817,14 @@ TArray<FString> AHP_FaunaDirector::GetReport() const
 		bPopulateGroups ? TEXT("ON") : TEXT("OFF (/fauna groups on)"),
 		Groups.Num(), GetTotalMobCount(), *UnknownSuffix));
 
+	int32 NumNumeric = 0, NumVisual = 0, NumInstantiated = 0;
+	GetFormCounts(NumNumeric, NumVisual, NumInstantiated);
+	Lines.Add(FString::Printf(
+		TEXT("fenetre : %s — %d numeriques, %d visuels, %d animes — cout %.2f/%.1f ms, file %d, detruits par le jeu %d"),
+		bWindowEnabled ? TEXT("ON") : TEXT("OFF (/fauna window on)"),
+		NumNumeric, NumVisual, NumInstantiated,
+		GetEstimatedCostMs(), FrameBudgetMs, PendingSpawns.Num(), ExternallyDestroyedCount));
+
 	// Le compteur d'annulations est LA preuve que le hook est posé ET appelé. À zéro alors que le
 	// vanilla est coupé, deux lectures possibles — hook absent, ou aucun spawner n'a encore essayé —
 	// que seule l'exploration départage.
@@ -1116,6 +1868,9 @@ TArray<FString> AHP_FaunaDirector::GetDiagnostics() const
 		bPopulateGroups ? TEXT("ON") : TEXT("OFF <-- CAUSE si tu attends des groupes (/fauna groups on)"),
 		Groups.Num()));
 
+	Lines.Add(FString::Printf(TEXT("fenetre : %s"),
+		bWindowEnabled ? TEXT("ON") : TEXT("OFF <-- CAUSE si tu attends des creatures instanciees (/fauna window on)")));
+
 	// La reflection est le seul maillon qui peut casser silencieusement à une mise à jour du jeu :
 	// une propriété renommée, et le filet ne fait plus rien sans que rien ne le dise.
 	const bool bReflectionOk = (FindFProperty<FStructProperty>(
@@ -1134,7 +1889,10 @@ void AHP_FaunaDirector::RefreshHudCache()
 		Inventory.Num(), GetLoadedSpawnerCount(),
 		bVanillaSpawnEnabled ? TEXT("libre") : TEXT("COUPE"),
 		BlockedSpawnCalls + BlockedSingleCalls));
-	FaunaHudCache.Add(FString::Printf(TEXT("faune : %d groupes, %d mobs numeriques (peuplement %s)"),
-		Groups.Num(), GetTotalMobCount(),
-		bPopulateGroups ? TEXT("on") : TEXT("off")));
+	int32 NumNumeric = 0, NumVisual = 0, NumInstantiated = 0;
+	GetFormCounts(NumNumeric, NumVisual, NumInstantiated);
+	FaunaHudCache.Add(FString::Printf(TEXT("faune : %d groupes, %d mobs (%d anim, %d vis) — peuplement %s, fenetre %s"),
+		Groups.Num(), GetTotalMobCount(), NumInstantiated, NumVisual,
+		bPopulateGroups ? TEXT("on") : TEXT("off"),
+		bWindowEnabled ? TEXT("on") : TEXT("off")));
 }

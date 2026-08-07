@@ -55,8 +55,13 @@ struct FHP_MobRecord
 	UPROPERTY(SaveGame)
 	uint8 SpeciesIndex = 0;
 
+	/**
+	 * PV du mob. NÉGATIF = jamais blessé, « pleine santé quelle qu'elle soit » : on ne connaît pas
+	 * les PV max d'une espèce sans charger sa classe, et écrire une valeur fixe amputerait un
+	 * alpha. La première synchronisation (mob instancié) écrit la vraie valeur.
+	 */
 	UPROPERTY(SaveGame)
-	float Health = 100.f;
+	float Health = -1.f;
 
 	UPROPERTY(SaveGame)
 	EHP_MobForm Form = EHP_MobForm::Numeric;
@@ -135,4 +140,16 @@ struct FHP_CreatureGroup
 	 * soulagements — aucune date absolue en sauvegarde, `GetTimeSeconds()` repart de zéro.
 	 */
 	float GrowthAccumulator = 0.f;
+
+	// --- État de fenêtre (#73), runtime pur — remis à zéro à chaque chargement, et c'est bien :
+	// la fenêtre se réévalue en une demi-seconde, la sauvegarder ne dirait rien de vrai.
+
+	/** Le groupe est-il dans la fenêtre d'instanciation d'un joueur ? Se juge AU GROUPE, jamais au mob. */
+	bool bInWindow = false;
+
+	/**
+	 * Temps monde du moment où le groupe est sorti de la fenêtre (hystérésis dépassée), négatif si
+	 * dedans. La ré-absorption n'agit qu'après `DeinstantiateDelay` secondes hors fenêtre.
+	 */
+	float OutOfWindowSince = -1.f;
 };

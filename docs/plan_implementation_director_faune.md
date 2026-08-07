@@ -502,6 +502,15 @@ une régression de ciblage serait indistinguable d'une erreur de renommage.
     (bench + fenêtre) et le cheat brut `/spawn` (POC, assumé).
   - **PV des nids par phase** (`NestBodyHealthByPhase`) calibrés sur la mesure du Zapper (5/coup,
     observé) : 50/75/100/150/200 — phase 1 = 10 coups, moitié de l'ancien réglage « trop long ».
+- 2026-08-08 — décision de design (retour de test) : **`/siege` n'existe plus** — un assaut part
+  d'un nid, point ; `AHP_SiegeCommand` et `AHP_SiegeSubsystem` (déjà réduit à une coquille) sont
+  supprimés, `/wave` et `/nest attack` couvrent les cheats. Et **l'effectif d'assaut devient la
+  fraction de jauge appliquée à la population du nid** : un nid à 50 % envoie 50 % de son effectif
+  disponible (records numériques — les mobs sous les yeux du joueur restent), à 100 % il envoie
+  tout, et l'assaut **vide la jauge** dans tous les cas. L'ancien forfait
+  (`Strength/StrengthPerCreature`, plafonné à 6) ne sert plus que de repli quand le nid n'a pas de
+  population résidente. La chaîne est donc : menace → jauge du nid (#32) → arbitrage (#33) →
+  fraction de la population → groupe `Assault` du director.
 - 2026-08-08 — retuning après 15 min de jeu : **l'early débordait**. `PopulationByPhase` revient au
   gabarit vanilla en phase 1 (2–4 par nid, puis 3–6 / 5–9 / 8–14 / 12–20). Les cibles des groupes
   sont **re-tirées à chaque changement de phase** (et au premier tick d'une session — sans ça, une

@@ -6,8 +6,6 @@
 #include "Threat/HP_ThreatSubsystem.h"
 #include "Siege/HP_DamageCommand.h"
 #include "Integrity/HP_RepairCommand.h"
-#include "Siege/HP_SiegeCommand.h"
-#include "Siege/HP_SiegeSubsystem.h"
 #include "Turrets/HP_TurretCommand.h"
 #include "Turrets/HP_TurretSchematic.h"
 #include "Chat/HP_HistoryCommand.h"
@@ -33,7 +31,6 @@ UHP_GameWorldModule::UHP_GameWorldModule()
 	mChatCommands.Add(AHP_SpawnCommand::StaticClass()); // /spawn -> POC créatures
 	mChatCommands.Add(AHP_ThreatCommand::StaticClass()); // /threat -> lire/forcer le Threat Level (module A)
 	mChatCommands.Add(AHP_DamageCommand::StaticClass()); // /dmg -> boucle de siège étape 1 : HP + destruction bâtiment
-	mChatCommands.Add(AHP_SiegeCommand::StaticClass()); // /siege -> boucle de siège étape 2 : mobs qui pathent vers un bâtiment
 	mChatCommands.Add(AHP_TurretCommand::StaticClass()); // /turret -> boucle tourelles étape 1 : un bâtiment existant tire sur les créatures
 	mChatCommands.Add(AHP_HistoryCommand::StaticClass()); // /hist -> outil de dev : inspecte l'historique du chat (UHP_ChatDevSubsystem)
 	mChatCommands.Add(AHP_NestCommand::StaticClass()); // /nest -> nids : spawner de créatures runtime (docs/nid-buildable-spawner.md)
@@ -59,7 +56,6 @@ UHP_GameWorldModule::UHP_GameWorldModule()
 	// C'est ce qui fait survivre la valeur de Threat à un save/load.
 	ModSubsystems.Add(AHP_ThreatSubsystem::StaticClass());
 	// Chef d'orchestre des vagues de siège, piloté par /siege (start/stop).
-	ModSubsystems.Add(AHP_SiegeSubsystem::StaticClass());
 	// Outil de dév : donne l'accès à tous les schematics du mod au chargement. Un schematic
 	// enregistré n'est PAS débloqué tout seul — sans lui, le contenu du mod reste introuvable
 	// dans le menu de construction. À couper quand la vraie progression arrivera (#58).

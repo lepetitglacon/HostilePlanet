@@ -11,7 +11,6 @@
 #include "Fauna/HP_FaunaDirector.h"
 #include "Nests/HP_NestComponent.h"
 #include "Nests/HP_NestDirector.h"
-#include "Siege/HP_SiegeSubsystem.h"
 #include "Threat/HP_ThreatSubsystem.h"
 #include "Fauna/HP_FaunaDirector.h"
 
@@ -239,18 +238,6 @@ namespace
 			{ TEXT("Cheat (vise)"),   TEXT("repair cheat"),     TEXT("Gratuit") },
 			{ TEXT("Cheat (tout)"),   TEXT("repair cheat all"), TEXT("Gratuit, toute la carte") },
 			{ TEXT("Kit"),            TEXT("repair kit") },
-		});
-
-		Declare(TEXT("siege"), TEXT("Siege"),
-		{
-			{ TEXT("Cercle"), TEXT("siege circle on"), TEXT("siege circle off"), TEXT(""),
-				SubsystemSwitch(&AHP_SiegeSubsystem::IsCirclingEnabled) },
-		},
-		{
-			{ TEXT("Assaut x5"),   TEXT("siege 5"), TEXT("Un assaut du nid le plus proche, via le director") },
-			{ TEXT("Debug"),       TEXT("siege debug") },
-			{ TEXT("Persist on"),  TEXT("siege persist on"),  TEXT("Eteint par defaut depuis deux crashes") },
-			{ TEXT("Persist off"), TEXT("siege persist off") },
 		});
 
 		Declare(TEXT("turrets"), TEXT("Tourelles"), {},

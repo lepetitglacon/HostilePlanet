@@ -354,12 +354,30 @@ int32 UHP_NestComponent::TryLaunchAssault(bool bForce)
 		return 0;
 	}
 
-	const int32 Wanted = FMath::Clamp(
-		FMath::FloorToInt(Strength / FMath::Max(StrengthPerCreature, 0.01f)),
-		1, FMath::Max(1, MaxCreaturesPerAssault));
+	// L'EFFECTIF EST LA FRACTION DE JAUGE APPLIQUÉE À LA POPULATION DU NID (décision 2026-08-08) :
+	// un nid à 50 % envoie 50 % de son effectif disponible, à 100 % il envoie tout — et l'assaut
+	// VIDE LA JAUGE quoi qu'il emporte. La force ne fabrique plus des créatures au forfait
+	// (l'ancien Strength/StrengthPerCreature) : elle décide quelle part de la population EXISTANTE
+	// part au front. Seuls les numériques comptent — les mobs sous les yeux du joueur restent.
+	const FName NestKey = AHP_NestDirector::MakeNestKey(GetOwner());
+	const float Fraction = GetStrengthFraction();
+	const int32 Available = Fauna->GetAvailableResidentCount(NestKey);
 
-	const int32 Sent = Fauna->LaunchAssault(
-		AHP_NestDirector::MakeNestKey(GetOwner()), GetNestLocation(), TargetLocation, Wanted);
+	int32 Wanted;
+	if (Available > 0)
+	{
+		Wanted = FMath::Max(1, FMath::FloorToInt(Fraction * Available));
+	}
+	else
+	{
+		// Pas de population résidente (peuplement éteint, nid tout neuf) : repli sur l'ancien
+		// forfait, sinon un /nest attack de test n'enverrait jamais rien.
+		Wanted = FMath::Clamp(
+			FMath::FloorToInt(Strength / FMath::Max(StrengthPerCreature, 0.01f)),
+			1, FMath::Max(1, MaxCreaturesPerAssault));
+	}
+
+	const int32 Sent = Fauna->LaunchAssault(NestKey, GetNestLocation(), TargetLocation, Wanted);
 	if (Sent <= 0)
 	{
 		// Plafond d'assauts atteint : on ne dépense RIEN. Sinon un nid se viderait à répétition sans
@@ -368,7 +386,7 @@ int32 UHP_NestComponent::TryLaunchAssault(bool bForce)
 		return 0;
 	}
 
-	AddStrength(-Sent * StrengthPerCreature);
+	SetStrength(0.f);
 	LastTargetCell = TargetCell;
 	++AssaultCount;
 

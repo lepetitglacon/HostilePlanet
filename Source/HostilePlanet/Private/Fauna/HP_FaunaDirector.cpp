@@ -1057,6 +1057,25 @@ int32 AHP_FaunaDirector::LaunchAssault(FName SourceNestKey, const FVector& Origi
 	return Count;
 }
 
+int32 AHP_FaunaDirector::GetAvailableResidentCount(FName NestKey) const
+{
+	const FHP_CreatureGroup* Group = Groups.Find(NestKey);
+	if (!Group)
+	{
+		return 0;
+	}
+
+	int32 Available = 0;
+	for (const FHP_MobRecord& Record : Group->Mobs)
+	{
+		if (Record.Form == EHP_MobForm::Numeric)
+		{
+			++Available;
+		}
+	}
+	return Available;
+}
+
 int32 AHP_FaunaDirector::GetAssaultGroupCount() const
 {
 	int32 Count = 0;

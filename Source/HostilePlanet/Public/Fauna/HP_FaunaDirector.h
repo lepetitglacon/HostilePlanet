@@ -340,6 +340,12 @@ public:
 
 	int32 GetAssaultGroupCount() const;
 
+	/**
+	 * Effectif DISPONIBLE du groupe résident d'un nid : ses records numériques. C'est ce qu'un
+	 * assaut peut emporter — les mobs instanciés (sous les yeux du joueur) ne partent jamais.
+	 */
+	int32 GetAvailableResidentCount(FName NestKey) const;
+
 	/** Dissout tous les assauts (`/wave kill`) : les acteurs sont ré-absorbés, les groupes supprimés. */
 	int32 DisbandAssaults();
 

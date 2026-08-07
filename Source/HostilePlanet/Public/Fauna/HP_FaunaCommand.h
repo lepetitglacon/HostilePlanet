@@ -13,6 +13,11 @@ class UCommandSender;
  * planète. Première étape (#69) : empêcher le JEU d'en faire naître. Ces commandes servent à
  * l'allumer, à vérifier que ça marche, et à faire le vide pour pouvoir l'observer.
  *
+ *   /fauna bench <n> [r_m] [retraits...]
+ *                            fait naitre n creatures autour de toi, pour MESURER ce qu'elles coutent.
+ *                            retraits COMBINABLES : noai | nomove | noanim | nocollision | notick,
+ *                            plus le raccourci `static` (tout). Ex : `noanim` seul garde l'IA et le
+ *                            navmesh — mille mobs qui se deplacent vraiment, mais n'animent pas.
  *   /fauna kill [rayon_m]    DÉTRUIT les creatures hostiles chargees (rayon en metres, sinon toutes)
  *   /fauna vanilla on|off    ON = le jeu spawne normalement (defaut) ; OFF = le mod coupe ses naissances
  *   /fauna list              etat : actif/inerte, spawners connus, naissances annulees
@@ -58,6 +63,7 @@ private:
 	EExecutionStatus HandleActive(UCommandSender* Sender, bool bActive);
 	EExecutionStatus HandleSweep(UCommandSender* Sender);
 	EExecutionStatus HandleKill(UCommandSender* Sender, const TArray<FString>& Arguments);
+	EExecutionStatus HandleBench(UCommandSender* Sender, const TArray<FString>& Arguments);
 	EExecutionStatus HandleVanilla(UCommandSender* Sender, const TArray<FString>& Arguments);
 	EExecutionStatus HandlePop(UCommandSender* Sender, const TArray<FString>& Arguments);
 	EExecutionStatus HandleDiag(UCommandSender* Sender);

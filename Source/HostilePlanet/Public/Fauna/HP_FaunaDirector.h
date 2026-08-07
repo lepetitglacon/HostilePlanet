@@ -2,10 +2,42 @@
 
 #include "CoreMinimal.h"
 #include "UObject/ObjectKey.h"
+#include "Templates/SubclassOf.h"
 #include "Subsystem/ModSubsystem.h"
 #include "HP_FaunaDirector.generated.h"
 
+class AFGCreature;
 class AFGCreatureSpawner;
+
+/**
+ * Ce qu'on retire à une créature de benchmark — des drapeaux COMBINABLES (#70).
+ *
+ * ⚠️ COMBINABLES ET NON CUMULATIFS, ET C'EST TOUT L'INTÉRÊT. Le premier jet proposait une échelle
+ * descendante (full → noai → nomove → noanim → static) : elle mesure bien où passe le temps, mais
+ * elle ne sait pas répondre à la seule question qui décide du GAMEPLAY — « est-ce que je peux avoir
+ * mille créatures qui se DÉPLACENT vraiment, si elles n'animent pas ? ». Cette configuration-là
+ * n'est nulle part sur l'échelle : elle garde l'IA et le navmesh, et ne retire que l'animation.
+ *
+ * Chaque drapeau se pose indépendamment ; `/fauna bench 1000 30 noanim` garde donc tout le reste.
+ *
+ * ⚠️ CE N'EST PAS UNE IMPLÉMENTATION DES SILHOUETTES DE #76, c'est la mesure qui décide de leur
+ * forme. On démonte une créature du jeu ; on ne construit aucun rendu nouveau.
+ */
+enum class EHP_BenchStrip : uint8
+{
+	None        = 0,
+	/** Ni controller ni behavior tree : retire l'IA et les requêtes de navmesh. */
+	NoAI        = 1 << 0,
+	/** `CharacterMovementComponent` désactivé : retire les balayages de collision et tests de sol. */
+	NoMove      = 1 << 1,
+	/** Évaluation d'animation coupée : retire l'anim graph et le skinning. */
+	NoAnim      = 1 << 2,
+	/** Collision d'acteur coupée. */
+	NoCollision = 1 << 3,
+	/** Tick d'acteur coupé. */
+	NoTick      = 1 << 4,
+};
+ENUM_CLASS_FLAGS(EHP_BenchStrip);
 
 /**
  * Ce que le mod retient d'un spawner vanilla.
@@ -60,6 +92,8 @@ class HOSTILEPLANET_API AHP_FaunaDirector : public AModSubsystem
 	GENERATED_BODY()
 
 public:
+	AHP_FaunaDirector();
+
 	static AHP_FaunaDirector* Get(const UObject* WorldContext);
 
 	// --- Ce que les hooks demandent -------------------------------------------
@@ -127,6 +161,49 @@ public:
 	 * plus cher, mais c'est un cheat ponctuel et il ne peut RIEN rater de ce qui est chargé.
 	 */
 	FKillReport KillHostileCreatures(const FVector& Center, float RadiusCm);
+
+	// --- Benchmark (#70) -------------------------------------------------------
+
+	/**
+	 * Fait naître `Count` créatures en anneau autour de `Center`, pour MESURER ce qu'elles coûtent.
+	 *
+	 * TOUT LE PLAN DU DIRECTOR REPOSE SUR UN SEUL CHIFFRE DUR — `mMaxNumCreatures = 20`, le plafond
+	 * de Coffee Stain — et sur des estimations déduites de l'architecture pour tout le reste. Le
+	 * budget d'instanciation de #73, la distance d'instanciation, et l'ambition des hordes de #76 en
+	 * dépendent tous. Les mesurer coûte une commande ; les deviner coûterait une refonte.
+	 *
+	 * Créatures NUES, sans composant de siège : on mesure le coût d'une `AFGCreature` (skeletal mesh,
+	 * CharacterMovementComponent, navmesh), pas celui de notre logique par-dessus.
+	 *
+	 * ⚠️ ET ÇA RÉPOND À UNE QUESTION DE #68 : le plafond du jeu s'applique-t-il à NOS spawns ?
+	 * Faire naître 50 créatures puis compter trente secondes plus tard tranche — si le compte
+	 * retombe à 20, le subsystem nous plafonne aussi, et #73 comme #76 changent de nature.
+	 */
+	int32 SpawnBenchmarkCreatures(const FVector& Center, int32 Count, float RadiusCm,
+		EHP_BenchStrip Strip = EHP_BenchStrip::None);
+
+	/** Créatures hostiles vivantes actuellement chargées. C'est la mesure qui compte après un bench. */
+	int32 CountHostileCreatures() const;
+
+	/**
+	 * Pourquoi le dernier `bench` a rendu moins de créatures que demandé.
+	 *
+	 * Un effectif amputé en silence est un benchmark qui MENT : on croit mesurer 300 créatures
+	 * alors qu'il y en a 40, et tous les chiffres qui suivent sont faux. « Sans sol » désigne
+	 * presque toujours une cellule de world partition non chargée — c'est-à-dire un rayon trop
+	 * grand pour l'endroit où l'on se tient.
+	 */
+	int32 GetLastBenchNoGround() const { return LastBenchNoGround; }
+	int32 GetLastBenchRefused() const { return LastBenchRefused; }
+
+	/**
+	 * Classe utilisée par le benchmark (le hog du jeu, résolue en code dans le constructeur).
+	 *
+	 * ⚠️ `ConstructorHelpers` UNIQUEMENT dans le constructeur : ailleurs, ça compile et ça plante
+	 * fatalement au chargement. Piège déjà payé par le mod.
+	 */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "HostilePlanet|Fauna")
+	TSubclassOf<AFGCreature> BenchCreatureClass;
 
 	/** Spawners connus, chargés ou non — c'est ce qui prouve que l'inventaire fonctionne. */
 	int32 GetKnownSpawnerCount() const { return Inventory.Num(); }
@@ -197,6 +274,35 @@ private:
 
 	/** Recalcule le texte du HUD. Le fournisseur Slate, lui, est appelé à chaque frame. */
 	void RefreshHudCache();
+
+	/**
+	 * Recompte les créatures chargées, à 1 Hz, et rafraîchit le HUD.
+	 *
+	 * ⚠️ SÉPARÉ DU BALAYAGE D'INVENTAIRE, et actif MÊME QUAND LE DIRECTOR EST INERTE : le compteur
+	 * de créatures sert au benchmark (#70), qui n'a aucune raison d'allumer l'inventaire des
+	 * spawners pour compter des mobs.
+	 *
+	 * ⚠️ ET SURTOUT PAS DANS LE FOURNISSEUR SLATE : celui-ci est appelé à CHAQUE FRAME, et compter
+	 * les créatures demande de parcourir les acteurs du monde. À 60 fps sur une carte avec une
+	 * usine, ce serait le HUD de mesure qui ferait chuter la mesure.
+	 */
+	void CountTick();
+
+	FTimerHandle CountTimerHandle;
+
+	/** Dernier comptage connu. Le HUD lit CETTE valeur, il ne recompte jamais. */
+	int32 CachedCreatureCount = 0;
+
+	int32 LastBenchNoGround = 0;
+	int32 LastBenchRefused = 0;
+
+	/**
+	 * Temps de frame lissé (s), mis à jour par le fournisseur de HUD.
+	 *
+	 * Lissage exponentiel : la valeur brute saute trop pour être lue à l'œil, et c'est justement
+	 * pendant les mesures qu'on a besoin d'un nombre stable.
+	 */
+	float SmoothedDeltaTime = 0.f;
 
 	TMap<FObjectKey, FHP_SpawnerEntry> Inventory;
 

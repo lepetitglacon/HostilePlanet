@@ -8,11 +8,15 @@
 #include "Creature/Enemy/FGEnemy.h"
 #include "FGCreatureSubsystem.h"
 
+#include "Components/SkeletalMeshComponent.h"
+#include "Misc/App.h" // FApp::GetDeltaTime pour le compteur de fps du HUD
 #include "Engine/Engine.h"
 #include "Engine/World.h"
 #include "EngineUtils.h" // TActorIterator
+#include "GameFramework/CharacterMovementComponent.h"
 #include "Subsystem/SubsystemActorManager.h"
 #include "TimerManager.h"
+#include "UObject/ConstructorHelpers.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogHPFauna, Log, All);
 
@@ -53,6 +57,50 @@ namespace
 
 		return NumberProperty->ContainerPtrToValuePtr<FInt32Interval>(Spawner);
 	}
+
+	/**
+	 * Pose une position sur le terrain. Duplique volontairement `AHP_WaveSubsystem::ProjectToGround`.
+	 *
+	 * Les deux disparaîtront ensemble en #74, quand le director absorbera les vagues ; factoriser
+	 * maintenant créerait une dépendance du director vers un système qu'on est en train de démonter.
+	 *
+	 * On part de très haut et on descend très bas : le point demandé peut être sous le terrain.
+	 */
+	FVector ProjectToGround(const UWorld* World, const FVector& Location, bool& bOutFoundGround)
+	{
+		bOutFoundGround = false;
+		if (!World)
+		{
+			return Location;
+		}
+
+		FHitResult GroundHit;
+		const FVector TraceStart = Location + FVector(0.f, 0.f, 20000.f);
+		const FVector TraceEnd = Location - FVector(0.f, 0.f, 20000.f);
+		if (World->LineTraceSingleByChannel(GroundHit, TraceStart, TraceEnd, ECC_WorldStatic))
+		{
+			bOutFoundGround = true;
+			return GroundHit.ImpactPoint + FVector(0.f, 0.f, 100.f); // au-dessus du sol, pas dedans
+		}
+
+		// ⚠️ PAS DE SOL TROUVÉ = LE PLUS SOUVENT UNE CELLULE NON CHARGÉE, pas un trou dans la carte.
+		// Le compter et le DIRE, parce que sans ça un benchmark à grand rayon rend un effectif
+		// silencieusement amputé — et on croit mesurer 300 créatures alors qu'il y en a 40.
+		return Location;
+	}
+}
+
+AHP_FaunaDirector::AHP_FaunaDirector()
+{
+	// ⚠️ RÉSOLUTION EN CODE, ET SEULEMENT ICI. `ConstructorHelpers` hors constructeur compile mais
+	// plante fatalement au chargement — piège déjà payé par le mod. Même chemin que le siège : le
+	// director prendra sa suite en #72, autant qu'il possède sa classe de créature dès maintenant.
+	static ConstructorHelpers::FClassFinder<AFGCreature> HogClass(
+		TEXT("/Game/FactoryGame/Character/Creature/Enemy/Hog/Char_Hog.Char_Hog_C"));
+	if (HogClass.Succeeded())
+	{
+		BenchCreatureClass = HogClass.Class;
+	}
 }
 
 AHP_FaunaDirector* AHP_FaunaDirector::Get(const UObject* WorldContext)
@@ -83,9 +131,33 @@ void AHP_FaunaDirector::BeginPlay()
 	FHP_DebugHud::RegisterSection(TEXT("fauna"), FHP_DebugSectionDelegate::CreateWeakLambda(
 		this, [this](TArray<FString>& Out)
 		{
+			// Le FPS se calcule ICI parce que ce fournisseur est appelé à chaque frame — c'est le
+			// seul endroit qui voit passer le temps. Deux opérations, aucun parcours : c'est ce que
+			// « bon marché » veut dire pour un fournisseur de HUD.
+			const float Delta = FApp::GetDeltaTime();
+			SmoothedDeltaTime = (SmoothedDeltaTime <= 0.f)
+				? Delta
+				: FMath::Lerp(SmoothedDeltaTime, Delta, 0.1f);
+
+			const float Fps = (SmoothedDeltaTime > 0.f) ? (1.f / SmoothedDeltaTime) : 0.f;
+
+			// Le compteur de creatures et les fps cote a cote : c'est exactement le couple qu'on
+			// lit pendant un benchmark, et l'avoir a l'ecran evite l'aller-retour par la console.
+			Out.Add(FString::Printf(TEXT("mobs %d  |  %.0f fps (%.1f ms)"),
+				CachedCreatureCount, Fps, SmoothedDeltaTime * 1000.f));
+
 			Out.Append(FaunaHudCache);
 		}));
 
+	// Compteur toujours actif, meme director inerte : le benchmark en a besoin sans avoir a
+	// allumer l'inventaire des spawners.
+	if (UWorld* World = GetWorld())
+	{
+		World->GetTimerManager().SetTimer(
+			CountTimerHandle, this, &AHP_FaunaDirector::CountTick, 1.f, /*bLoop=*/true);
+	}
+
+	CountTick();
 	RefreshHudCache();
 
 	UE_LOG(LogHPFauna, Log, TEXT("[HP] Fauna director pret, INERTE (bActive=false). /fauna on pour demarrer l'inventaire."));
@@ -113,6 +185,11 @@ void AHP_FaunaDirector::EndPlay(const EEndPlayReason::Type EndPlayReason)
 	// une coupure survivrait à la partie et étoufferait la faune dès le chargement de la suivante,
 	// avant même qu'un director existe pour le dire.
 	SetVanillaSpawnEnabled(true);
+
+	if (UWorld* World = GetWorld())
+	{
+		World->GetTimerManager().ClearTimer(CountTimerHandle);
+	}
 
 	Super::EndPlay(EndPlayReason);
 }
@@ -272,6 +349,12 @@ void AHP_FaunaDirector::SweepTick()
 	SweepOnce();
 }
 
+void AHP_FaunaDirector::CountTick()
+{
+	CachedCreatureCount = CountHostileCreatures();
+	RefreshHudCache();
+}
+
 AHP_FaunaDirector::FKillReport AHP_FaunaDirector::KillHostileCreatures(const FVector& Center, float RadiusCm)
 {
 	FKillReport Report;
@@ -344,6 +427,151 @@ AHP_FaunaDirector::FKillReport AHP_FaunaDirector::KillHostileCreatures(const FVe
 
 	RefreshHudCache();
 	return Report;
+}
+
+int32 AHP_FaunaDirector::CountHostileCreatures() const
+{
+	const UWorld* World = GetWorld();
+	if (!World)
+	{
+		return 0;
+	}
+
+	int32 Count = 0;
+	for (TActorIterator<AFGCreature> It(const_cast<UWorld*>(World)); It; ++It)
+	{
+		const AFGCreature* Creature = *It;
+		if (IsValid(Creature) && (!Creature->IsPassiveCreature() || Creature->IsA<AFGEnemy>()))
+		{
+			++Count;
+		}
+	}
+	return Count;
+}
+
+int32 AHP_FaunaDirector::SpawnBenchmarkCreatures(const FVector& Center, int32 Count, float RadiusCm,
+	EHP_BenchStrip Strip)
+{
+	UWorld* World = GetWorld();
+	if (!World || !BenchCreatureClass)
+	{
+		UE_LOG(LogHPFauna, Warning, TEXT("[HP] Fauna bench: monde ou classe de creature absent."));
+		return 0;
+	}
+
+	// Drapeaux indépendants : chacun se pose sans entraîner les autres.
+	auto Has = [Strip](EHP_BenchStrip Flag)
+	{
+		return EnumHasAnyFlags(Strip, Flag);
+	};
+
+	const float Radius = FMath::Max(RadiusCm, 200.f);
+
+	int32 Spawned = 0;
+	int32 NoGround = 0;
+	int32 SpawnRefused = 0;
+
+	// ⚠️ DISQUE UNIFORME BORNÉ AU RAYON DEMANDÉ (spirale de Vogel, dite « du tournesol »).
+	//
+	// Le premier jet posait les créatures sur un anneau dont le rayon GRANDISSAIT tous les douze
+	// spawns : à 300 créatures et 200 m demandés, la dernière atterrissait à 920 m. Le monde n'est
+	// pas chargé si loin, donc le trace au sol ne trouvait rien et la plupart des spawns
+	// échouaient — 40 survivantes sur 300, alignées sur l'arc où le terrain existait encore. Un
+	// benchmark qui ment sur son effectif ne mesure rien.
+	//
+	// `sqrt(t)` et non `t` : c'est ce qui donne une densité UNIFORME sur le disque. Sans la racine,
+	// tout s'agglutine au centre — et on remesurerait la bousculade au lieu du coût d'une créature.
+	// L'angle d'or répartit les directions sans jamais aligner deux voisines.
+	constexpr float GoldenAngle = 2.39996323f;
+
+	for (int32 Index = 0; Index < Count; ++Index)
+	{
+		const float T = (Count > 1) ? ((static_cast<float>(Index) + 0.5f) / Count) : 0.f;
+		const float Ring = Radius * FMath::Sqrt(T);
+		const float Angle = Index * GoldenAngle;
+		const FVector Offset(FMath::Cos(Angle) * Ring, FMath::Sin(Angle) * Ring, 0.f);
+
+		bool bFoundGround = false;
+		const FVector Location = ProjectToGround(World, Center + Offset, bFoundGround);
+		if (!bFoundGround)
+		{
+			++NoGround;
+		}
+		const FTransform SpawnTransform(FRotator::ZeroRotator, Location);
+
+		// ⚠️ SPAWN DIFFÉRÉ, ET C'EST NÉCESSAIRE POUR `NoAI`. `AutoPossessAI` décide de la création du
+		// controller au moment du `BeginPlay` : le régler après un `SpawnActor` classique arriverait
+		// trop tard, le controller existerait déjà. Le spawn différé ouvre exactement la fenêtre où
+		// la propriété compte encore.
+		//
+		// Spawn NU par ailleurs : ni Owner ni OverrideLevel, donc PersistentLevel — la créature ne
+		// part pas avec une cellule de streaming. Et aucun composant de siège : on mesure une
+		// créature du jeu, pas notre logique par-dessus.
+		AFGCreature* Creature = World->SpawnActorDeferred<AFGCreature>(
+			BenchCreatureClass, SpawnTransform, nullptr, nullptr,
+			ESpawnActorCollisionHandlingMethod::AdjustIfPossibleButAlwaysSpawn);
+		if (!Creature)
+		{
+			++SpawnRefused;
+			continue;
+		}
+
+		if (Has(EHP_BenchStrip::NoAI))
+		{
+			Creature->AutoPossessAI = EAutoPossessAI::Disabled;
+		}
+
+		Creature->FinishSpawning(SpawnTransform);
+
+		if (Has(EHP_BenchStrip::NoMove))
+		{
+			if (UCharacterMovementComponent* Movement = Creature->GetCharacterMovement())
+			{
+				Movement->DisableMovement();
+				Movement->SetComponentTickEnabled(false);
+			}
+		}
+
+		if (Has(EHP_BenchStrip::NoAnim))
+		{
+			if (USkeletalMeshComponent* Mesh = Creature->GetMesh())
+			{
+				// ⚠️ LES TROIS ENSEMBLE, ET DANS CET ORDRE. Couper le tick du composant devrait
+				// suffire, mais le rendu peut réveiller l'évaluation de pose par un autre chemin :
+				// `bNoSkeletonUpdate` coupe la mise à jour du squelette, et l'option de visibilité
+				// empêche que « redevenu visible » relance tout. On veut mesurer une absence
+				// d'animation, pas une animation intermittente.
+				//
+				// La créature garde son mesh et reste donc DESSINÉE : c'est voulu. On isole le coût
+				// de l'ANIMATION (anim graph + skinning), pas celui du rendu.
+				Mesh->bNoSkeletonUpdate = true;
+				Mesh->VisibilityBasedAnimTickOption = EVisibilityBasedAnimTickOption::OnlyTickPoseWhenRendered;
+				Mesh->SetComponentTickEnabled(false);
+			}
+		}
+
+		if (Has(EHP_BenchStrip::NoCollision))
+		{
+			Creature->SetActorEnableCollision(false);
+		}
+
+		if (Has(EHP_BenchStrip::NoTick))
+		{
+			Creature->SetActorTickEnabled(false);
+		}
+
+		++Spawned;
+	}
+
+	LastBenchNoGround = NoGround;
+	LastBenchRefused = SpawnRefused;
+
+	UE_LOG(LogHPFauna, Log,
+		TEXT("[HP] Fauna bench: %d/%d spawnees, retraits=0x%02x, rayon %.0f m, %d sans sol, %d refusees."),
+		Spawned, Count, static_cast<uint8>(Strip), Radius / 100.f, NoGround, SpawnRefused);
+
+	CountTick(); // le HUD doit refleter le nouvel effectif tout de suite, pas dans une seconde
+	return Spawned;
 }
 
 void AHP_FaunaDirector::ApplyPopulationPolicy(FHP_SpawnerEntry& Entry)
@@ -478,6 +706,11 @@ TArray<FString> AHP_FaunaDirector::GetReport() const
 
 	Lines.Add(FString::Printf(TEXT("director : %s — %d balayages"),
 		bActive ? TEXT("ACTIF") : TEXT("INERTE (/fauna on)"), SweepCount));
+
+	// Le compte de créatures VIVANTES est ce qui répond à la question de #68 : le plafond du jeu
+	// (`mMaxNumCreatures = 20`) s'applique-t-il à nos spawns ? Après `/fauna bench 50`, si ce nombre
+	// retombe à 20 en trente secondes, la réponse est oui — et #73 comme #76 changent de nature.
+	Lines.Add(FString::Printf(TEXT("creatures hostiles chargees : %d"), CountHostileCreatures()));
 
 	Lines.Add(FString::Printf(TEXT("spawners : %d connus, %d charges, %d a zero"),
 		Inventory.Num(), GetLoadedSpawnerCount(), GetZeroedSpawnerCount()));

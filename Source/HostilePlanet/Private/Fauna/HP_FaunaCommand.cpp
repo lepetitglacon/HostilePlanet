@@ -8,7 +8,7 @@
 AHP_FaunaCommand::AHP_FaunaCommand()
 {
 	CommandName = TEXT("fauna");
-	Usage = FText::FromString(TEXT("/fauna kill [rayon_m] | vanilla [on|off] | list | on | off | sweep | pop [on|off] | diag"));
+	Usage = FText::FromString(TEXT("/fauna bench <n> [r_m] [noai|nomove|noanim|nocollision|notick|static ...] | kill [rayon_m] | vanilla [on|off] | list | on | off | sweep | pop [on|off] | diag"));
 	MinNumberOfArguments = 1;
 	bOnlyUsableByPlayer = true;
 }
@@ -17,6 +17,7 @@ EExecutionStatus AHP_FaunaCommand::ExecuteCommand_Implementation(UCommandSender*
 {
 	const FString SubCommand = Arguments[0].ToLower();
 
+	if (SubCommand == TEXT("bench"))   return HandleBench(Sender, Arguments);
 	if (SubCommand == TEXT("kill"))    return HandleKill(Sender, Arguments);
 	if (SubCommand == TEXT("list"))    return HandleList(Sender);
 	if (SubCommand == TEXT("on"))      return HandleActive(Sender, true);
@@ -26,7 +27,7 @@ EExecutionStatus AHP_FaunaCommand::ExecuteCommand_Implementation(UCommandSender*
 	if (SubCommand == TEXT("pop"))     return HandlePop(Sender, Arguments);
 	if (SubCommand == TEXT("diag"))    return HandleDiag(Sender);
 
-	Sender->SendChatMessage(TEXT("Usage : /fauna kill [rayon_m] | vanilla [on|off] | list | on | off | sweep | pop [on|off] | diag"), FLinearColor::Yellow);
+	Sender->SendChatMessage(TEXT("Usage : /fauna bench <n> [r_m] [noai|nomove|noanim|nocollision|notick|static ...] | kill [rayon_m] | vanilla [on|off] | list | on | off | sweep | pop [on|off] | diag"), FLinearColor::Yellow);
 	return EExecutionStatus::BAD_ARGUMENTS;
 }
 
@@ -98,6 +99,101 @@ EExecutionStatus AHP_FaunaCommand::HandleSweep(UCommandSender* Sender)
 		FString::Printf(TEXT("Balayage OK : %d spawners valides, %d connus au total."),
 			Seen, Fauna->GetKnownSpawnerCount()),
 		FLinearColor::Green);
+
+	return EExecutionStatus::COMPLETED;
+}
+
+EExecutionStatus AHP_FaunaCommand::HandleBench(UCommandSender* Sender, const TArray<FString>& Arguments)
+{
+	AHP_FaunaDirector* Fauna = AHP_FaunaDirector::Get(this);
+	if (!Fauna)
+	{
+		Sender->SendChatMessage(TEXT("Director de faune introuvable."), FLinearColor::Red);
+		return EExecutionStatus::UNCOMPLETED;
+	}
+
+	const AFGPlayerController* PlayerController = Sender->GetPlayer();
+	if (!PlayerController)
+	{
+		Sender->SendChatMessage(TEXT("Cette commande doit etre lancee par un joueur."), FLinearColor::Red);
+		return EExecutionStatus::UNCOMPLETED;
+	}
+
+	// Borne haute a 10000 et non 1000 : la forme « horde » (sans anim ni IA) tient 3000 creatures a
+	// 35 fps, donc un plafond a 1000 ECRETAIT SILENCIEUSEMENT la mesure — on tapait 3000, on en
+	// obtenait 1000, et le chiffre rond passait pour un resultat. Le spawn d'un gros lot fige la
+	// frame une seconde ou deux : c'est le prix d'un cheat, pas un probleme.
+	const int32 Count = (Arguments.Num() >= 2)
+		? FMath::Clamp(FCString::Atoi(*Arguments[1]), 1, 10000)
+		: 50;
+
+	const float RadiusCm = (Arguments.Num() >= 3)
+		? FMath::Max(2.f, FCString::Atof(*Arguments[2])) * 100.f
+		: 2000.f;
+
+	// LES RETRAITS SE COMBINENT : tous les arguments a partir du 4e sont cumules. C'est ce qui
+	// permet « garde le navmesh, retire les animations » (/fauna bench 1000 30 noanim), la seule
+	// configuration qui reponde a la question de gameplay — et qu'une echelle par paliers, elle,
+	// ne peut pas exprimer.
+	EHP_BenchStrip Strip = EHP_BenchStrip::None;
+	TArray<FString> StripLabels;
+	for (int32 i = 3; i < Arguments.Num(); ++i)
+	{
+		const FString Asked = Arguments[i].ToLower();
+		if (Asked == TEXT("noai"))            { Strip |= EHP_BenchStrip::NoAI;        StripLabels.Add(TEXT("IA+navmesh")); }
+		else if (Asked == TEXT("nomove"))     { Strip |= EHP_BenchStrip::NoMove;      StripLabels.Add(TEXT("deplacement")); }
+		else if (Asked == TEXT("noanim"))     { Strip |= EHP_BenchStrip::NoAnim;      StripLabels.Add(TEXT("animation")); }
+		else if (Asked == TEXT("nocollision")){ Strip |= EHP_BenchStrip::NoCollision; StripLabels.Add(TEXT("collision")); }
+		else if (Asked == TEXT("notick"))     { Strip |= EHP_BenchStrip::NoTick;      StripLabels.Add(TEXT("tick")); }
+		else if (Asked == TEXT("static"))
+		{
+			// Raccourci : tout retirer d'un coup, au plus pres d'une silhouette purement visuelle.
+			Strip |= EHP_BenchStrip::NoAI | EHP_BenchStrip::NoMove | EHP_BenchStrip::NoAnim
+				| EHP_BenchStrip::NoCollision | EHP_BenchStrip::NoTick;
+			StripLabels.Add(TEXT("tout (silhouette)"));
+		}
+		else if (Asked != TEXT("full"))
+		{
+			Sender->SendChatMessage(
+				TEXT("Retraits (combinables) : noai | nomove | noanim | nocollision | notick | static | full"),
+				FLinearColor::Yellow);
+			return EExecutionStatus::BAD_ARGUMENTS;
+		}
+	}
+
+	const FString StripLabel = StripLabels.Num() > 0
+		? FString::Join(StripLabels, TEXT(" + "))
+		: FString(TEXT("rien (creature vanilla complete)"));
+
+	const int32 Before = Fauna->CountHostileCreatures();
+	const int32 Spawned = Fauna->SpawnBenchmarkCreatures(PlayerController->GetPawnLocation(), Count, RadiusCm, Strip);
+
+	Sender->SendChatMessage(
+		FString::Printf(TEXT("%d/%d creatures spawnees, retire : %s (il y en avait %d avant)."),
+			Spawned, Count, *StripLabel, Before),
+		Spawned > 0 ? FLinearColor::Green : FLinearColor::Red);
+
+	// UN EFFECTIF AMPUTE EN SILENCE REND TOUTE LA MESURE FAUSSE : on croit compter 300 creatures,
+	// il y en a 40, et les fps releves ne veulent plus rien dire. On dit donc POURQUOI.
+	if (Spawned < Count)
+	{
+		Sender->SendChatMessage(
+			FString::Printf(TEXT("  Manque %d : %d sans sol (cellule non chargee), %d refusees par le jeu."),
+				Count - Spawned, Fauna->GetLastBenchNoGround(), Fauna->GetLastBenchRefused()),
+			FLinearColor::Red);
+
+		if (Fauna->GetLastBenchNoGround() > 0)
+		{
+			Sender->SendChatMessage(
+				TEXT("  -> rayon trop grand pour ici : reduis-le, ou va dans une zone plus ouverte et deja exploree."),
+				FLinearColor::Yellow);
+		}
+	}
+
+	// LE PROTOCOLE EST DANS LA COMMANDE, pas dans un document qu'on relira jamais au bon moment.
+	Sender->SendChatMessage(TEXT("  /hud on affiche les mobs et les fps en direct : plus besoin de la console pour comparer."), FLinearColor::White);
+	Sender->SendChatMessage(TEXT("  Les retraits se COMBINENT : 'noanim' seul garde l'IA et le navmesh (mille mobs qui marchent sans animer)."), FLinearColor::White);
+	Sender->SendChatMessage(TEXT("  /fauna kill, puis meme effectif avec un retrait de plus : l'ECART = le cout de ce qu'on vient d'enlever."), FLinearColor::White);
 
 	return EExecutionStatus::COMPLETED;
 }

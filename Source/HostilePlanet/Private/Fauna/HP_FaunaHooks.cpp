@@ -2,8 +2,12 @@
 
 #include "Fauna/HP_FaunaDirector.h"
 
+#include "Creature/FGCreatureMovementComponent.h"
 #include "Creature/FGCreatureSpawner.h"
 #include "Patching/NativeHookManager.h"
+
+#include "GameFramework/Character.h"
+#include "GameFramework/CharacterMovementComponent.h"
 
 #include <atomic>
 
@@ -24,6 +28,12 @@ DEFINE_LOG_CATEGORY_STATIC(LogHPFaunaHooks, Log, All);
  * était ailleurs, quelques secondes plus tard.)
  */
 #define HP_FAUNA_ENABLE_SPAWN_HOOKS 1
+
+/**
+ * Hook anti-crash sur `UFGCreatureMovementComponent::OnMovementModeChanged`. Même sortie de
+ * secours que ci-dessus : à passer à 0 si le jeu ne démarre plus après un Ship.
+ */
+#define HP_FAUNA_ENABLE_MOVEMENT_HOOK 1
 
 namespace
 {
@@ -115,6 +125,48 @@ void HP_RegisterFaunaHooks()
 			[](auto& Scope, AFGCreatureSpawner* Self)
 			{
 				HandleSpawnCall(Scope, Self, /*bSingle=*/true);
+			});
+	}
+#endif
+
+#if HP_FAUNA_ENABLE_MOVEMENT_HOOK
+	// LE CRASH DU 2026-08-07, PILE SYMBOLISÉE ET DÉSASSEMBLÉE : à chaque changement de mode de
+	// mouvement (marcher -> tomber en quittant un rebord, atterrir...), le movement component des
+	// créatures appelle `mCreatureController->OnCreatureMovementModeChanged` SANS test de nullité —
+	// le jeu vérifie la créature, vérifie son rôle, mais jamais le controller, parce qu'une
+	// créature vanilla en a toujours un. Les créatures du director n'en ont JAMAIS (c'est 87 % du
+	// coût, #70) : le premier mob qui tombait d'un rebord tuait le jeu (~2 min 30 après /hp on).
+	//
+	// LE DÉTOUR NE PRIVE LE JEU DE RIEN : controller présent = l'original s'exécute à l'identique.
+	// Sans controller, on refait NOUS-MÊMES l'appel au Super moteur — la comptabilité de mouvement
+	// (atterrissage, état de chute) doit tourner — et on ne saute que la notification fautive.
+	if (!WITH_EDITOR)
+	{
+		SUBSCRIBE_METHOD_VIRTUAL(UFGCreatureMovementComponent::OnMovementModeChanged,
+			GetDefault<UFGCreatureMovementComponent>(),
+			[](auto& Scope, UFGCreatureMovementComponent* Self, EMovementMode PreviousMovementMode, uint8 PreviousCustomMode)
+			{
+				const ACharacter* Character = Self ? Self->GetCharacterOwner() : nullptr;
+				if (!Character || Character->GetController() != nullptr)
+				{
+					return; // chemin vanilla : on n'existe pas
+				}
+
+				Scope.Cancel();
+				// Appel QUALIFIÉ = dispatch statique vers l'implémentation MOTEUR : pas de
+				// récursion possible dans le hook (qui patche l'implémentation du jeu, pas celle
+				// du moteur). Le static_cast vers la struct dérivée est le tour de passe-passe
+				// habituel pour atteindre un membre protected — l'objet n'est jamais de ce type,
+				// mais aucun membre n'est ajouté et l'accès est purement une règle de compilation.
+				struct FHP_MovementSuperCaller : public UCharacterMovementComponent
+				{
+					void CallEngineOnMovementModeChanged(EMovementMode InPreviousMode, uint8 InPreviousCustomMode)
+					{
+						UCharacterMovementComponent::OnMovementModeChanged(InPreviousMode, InPreviousCustomMode);
+					}
+				};
+				static_cast<FHP_MovementSuperCaller*>(static_cast<UCharacterMovementComponent*>(Self))
+					->CallEngineOnMovementModeChanged(PreviousMovementMode, PreviousCustomMode);
 			});
 	}
 #endif

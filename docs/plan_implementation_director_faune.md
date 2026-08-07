@@ -443,6 +443,18 @@ une régression de ciblage serait indistinguable d'une erreur de renommage.
      observée 300→273 entre deux commandes) → désarmé pour tout bench ; et l'offset de formation
      garde un Z aplati à la ré-absorption — un acteur tombé (sol déchargé) aurait enterré son point
      de respawn sous le terrain, sol introuvable à jamais.
+- 2026-08-07 — **troisième crash observé, et le plus instructif** : ~2 min 30 après `/hp on`, accès
+  nul dans `AFGCreatureController::OnCreatureMovementModeChanged` (pile symbolisée via le PDB du
+  jeu, appel désassemblé). À chaque changement de mode de mouvement (rebord → chute, atterrissage),
+  `UFGCreatureMovementComponent::OnMovementModeChanged` notifie `mCreatureController` **sans test
+  de nullité** — vérifié instruction par instruction : la créature est testée, son rôle aussi,
+  jamais le controller. Une créature vanilla en a toujours un ; les nôtres jamais. Parade : hook
+  `SUBSCRIBE_METHOD_VIRTUAL` (drapeau de secours `HP_FAUNA_ENABLE_MOVEMENT_HOOK`) — controller
+  présent = original intact ; absent = on refait l'appel au Super moteur (comptabilité de mouvement)
+  et on saute la seule notification fautive. Outil nouveau au passage :
+  [`docs/pdb_resolve.py`](pdb_resolve.py) — le PDB de 295 Mo livré à côté de la DLL du jeu se parse
+  en ~30 s et symbolise n'importe quel offset de crash FactoryGame
+  (`python3 docs/pdb_resolve.py 4adcd1 5c32f8`).
 - 2026-08-07 — **`/hp on|off`, l'interrupteur maître** (demande d'ergonomie : quatre commandes par
   session, c'était le prix de la convention « tout éteint »). Bascule ensemble inventaire, coupure
   vanilla, peuplement et fenêtre ; **retenu en sauvegarde** (`bMasterEnabled`, SaveGame) et réarmé

@@ -21,6 +21,10 @@ class UCommandSender;
  *   /fauna kill [rayon_m]    DÉTRUIT les creatures hostiles chargees (rayon en metres, sinon toutes)
  *   /fauna vanilla on|off    ON = le jeu spawne normalement (defaut) ; OFF = le mod coupe ses naissances
  *   /fauna list              etat : actif/inerte, spawners connus, naissances annulees
+ *   /fauna groups            les groupes du director : effectifs, especes, roles (#72)
+ *   /fauna groups on|off     allume le peuplement numerique : un groupe resident par spawner
+ *                            hostile connu, rempli de mobs en RAM ; naissances lentes vers la cible
+ *   /fauna groups cull <n>   retire n records — prouve la perte, puis on OBSERVE la repopulation
  *   /fauna on | off          allume l'inventaire des spawners (delegues + balayage 5 s)
  *   /fauna sweep             UN balayage d'inventaire, tout de suite
  *   /fauna pop [on|off]      filet : met la population des spawners a 0 (secondaire, voir #69)
@@ -60,6 +64,7 @@ public:
 
 private:
 	EExecutionStatus HandleList(UCommandSender* Sender);
+	EExecutionStatus HandleGroups(UCommandSender* Sender, const TArray<FString>& Arguments);
 	EExecutionStatus HandleActive(UCommandSender* Sender, bool bActive);
 	EExecutionStatus HandleSweep(UCommandSender* Sender);
 	EExecutionStatus HandleKill(UCommandSender* Sender, const TArray<FString>& Arguments);

@@ -2,6 +2,7 @@
 
 #include "Debug/HP_DebugHud.h"
 #include "Fauna/HP_FaunaHooks.h"
+#include "Nests/HP_NestComponent.h" // IsHostileCreatureClass : seule la faune hostile se groupe
 #include "Nests/HP_NestDirector.h"
 
 #include "Creature/FGCreatureSpawner.h"
@@ -101,6 +102,36 @@ AHP_FaunaDirector::AHP_FaunaDirector()
 	{
 		BenchCreatureClass = HogClass.Class;
 	}
+
+	// La table d'espèces (#72). Chemins VÉRIFIÉS sur le disque (Content/FactoryGame/Character/
+	// Creature/Enemy/), pas devinés — et souples, pas des FClassFinder : voir l'avertissement sur
+	// `SpeciesTable` dans le .h. ⚠️ AJOUTER EN FIN UNIQUEMENT : l'index est sauvegardé.
+	const TCHAR* SpeciesPaths[] = {
+		TEXT("/Game/FactoryGame/Character/Creature/Enemy/Hog/Char_Hog.Char_Hog_C"),                                          // 0 — aussi le repli des inconnues
+		TEXT("/Game/FactoryGame/Character/Creature/Enemy/Hog/AlphaHog/Char_AlphaHog.Char_AlphaHog_C"),                       // 1
+		TEXT("/Game/FactoryGame/Character/Creature/Enemy/Hog/CliffHog/Char_CliffHog.Char_CliffHog_C"),                       // 2
+		TEXT("/Game/FactoryGame/Character/Creature/Enemy/Hog/NuclearHog/Char_NuclearHog.Char_NuclearHog_C"),                 // 3
+		TEXT("/Game/FactoryGame/Character/Creature/Enemy/Hog/Johnny/Char_Johnny.Char_Johnny_C"),                             // 4
+		TEXT("/Game/FactoryGame/Character/Creature/Enemy/Stinger/Char_Stinger.Char_Stinger_C"),                              // 5
+		TEXT("/Game/FactoryGame/Character/Creature/Enemy/Stinger/SmallStinger/Char_Stinger_Child.Char_Stinger_Child_C"),     // 6
+		TEXT("/Game/FactoryGame/Character/Creature/Enemy/Stinger/BigStinger/Char_EliteStinger.Char_EliteStinger_C"),         // 7
+		TEXT("/Game/FactoryGame/Character/Creature/Enemy/Spitter/SpitterForest/Char_SpitterForestSmall.Char_SpitterForestSmall_C"),          // 8
+		TEXT("/Game/FactoryGame/Character/Creature/Enemy/Spitter/SpitterForest/Char_SpitterForestAlpha.Char_SpitterForestAlpha_C"),          // 9
+		TEXT("/Game/FactoryGame/Character/Creature/Enemy/Spitter/SpitterForestRed/Char_SpitterForestRedSmall.Char_SpitterForestRedSmall_C"), // 10
+		TEXT("/Game/FactoryGame/Character/Creature/Enemy/Spitter/SpitterForestRed/Char_SpitterForestRedAlpha.Char_SpitterForestRedAlpha_C"), // 11
+		TEXT("/Game/FactoryGame/Character/Creature/Enemy/Spitter/SpitterDesert/Char_SpitterDesertSmall.Char_SpitterDesertSmall_C"),          // 12
+		TEXT("/Game/FactoryGame/Character/Creature/Enemy/Spitter/SpitterDesert/Char_SpitterDesertAlpha.Char_SpitterDesertAlpha_C"),          // 13
+		TEXT("/Game/FactoryGame/Character/Creature/Enemy/Spitter/SpitterAquatic/Char_SpitterAquaticSmall.Char_SpitterAquaticSmall_C"),       // 14
+		TEXT("/Game/FactoryGame/Character/Creature/Enemy/Spitter/SpitterAquatic/Char_SpitterAquaticAlpha.Char_SpitterAquaticAlpha_C"),       // 15
+		TEXT("/Game/FactoryGame/Character/Creature/Enemy/CrabHatcher/Char_CrabHatcher.Char_CrabHatcher_C"),                  // 16
+		TEXT("/Game/FactoryGame/Character/Creature/Enemy/CrabHatcher/Char_BigCrabHatcher.Char_BigCrabHatcher_C"),            // 17
+	};
+
+	SpeciesTable.Reserve(UE_ARRAY_COUNT(SpeciesPaths));
+	for (const TCHAR* Path : SpeciesPaths)
+	{
+		SpeciesTable.Add(TSoftClassPtr<AFGCreature>(FSoftObjectPath(Path)));
+	}
 }
 
 AHP_FaunaDirector* AHP_FaunaDirector::Get(const UObject* WorldContext)
@@ -189,6 +220,7 @@ void AHP_FaunaDirector::EndPlay(const EEndPlayReason::Type EndPlayReason)
 	if (UWorld* World = GetWorld())
 	{
 		World->GetTimerManager().ClearTimer(CountTimerHandle);
+		World->GetTimerManager().ClearTimer(GrowthTimerHandle);
 	}
 
 	Super::EndPlay(EndPlayReason);
@@ -304,6 +336,11 @@ void AHP_FaunaDirector::TrackSpawner(AFGCreatureSpawner* Spawner)
 	}
 
 	ApplyPopulationPolicy(Entry);
+
+	// Le peuplement suit l'inventaire : chaque spawner rencontré (délégué ou balayage) reçoit son
+	// groupe résident s'il n'en a pas. C'est le même geste que la promotion des nids — le world
+	// partition décide de ce qu'on voit, on peuple au fil de l'eau.
+	EnsureGroupForSpawner(Spawner);
 }
 
 int32 AHP_FaunaDirector::SweepOnce()
@@ -620,6 +657,310 @@ void AHP_FaunaDirector::ApplyPopulationPolicy(FHP_SpawnerEntry& Entry)
 	}
 }
 
+// --- Peuplement numérique (#72) ---------------------------------------------
+
+void AHP_FaunaDirector::SetPopulateGroups(bool bPopulate)
+{
+	if (bPopulateGroups == bPopulate)
+	{
+		return;
+	}
+
+	bPopulateGroups = bPopulate;
+	UWorld* World = GetWorld();
+
+	if (bPopulate)
+	{
+		// Une passe immédiate sur les spawners déjà connus : sans elle, il faudrait attendre le
+		// prochain balayage — ou pire, l'inventaire est éteint et rien n'arriverait jamais.
+		for (TPair<FObjectKey, FHP_SpawnerEntry>& Pair : Inventory)
+		{
+			EnsureGroupForSpawner(Pair.Value.Spawner.Get());
+		}
+
+		if (World)
+		{
+			World->GetTimerManager().SetTimer(
+				GrowthTimerHandle, this, &AHP_FaunaDirector::GrowthTick, 1.f, /*bLoop=*/true);
+		}
+
+		UE_LOG(LogHPFauna, Log, TEXT("[HP] Fauna: peuplement ON — %d groupes, %d mobs numeriques."),
+			Groups.Num(), GetTotalMobCount());
+	}
+	else
+	{
+		if (World)
+		{
+			World->GetTimerManager().ClearTimer(GrowthTimerHandle);
+		}
+
+		// Les groupes existants RESTENT : éteindre le peuplement arrête les créations et les
+		// naissances, il n'efface pas une population sauvegardée.
+		UE_LOG(LogHPFauna, Log, TEXT("[HP] Fauna: peuplement OFF — les %d groupes existants sont conserves."),
+			Groups.Num());
+	}
+
+	RefreshHudCache();
+}
+
+void AHP_FaunaDirector::EnsureGroupForSpawner(AFGCreatureSpawner* Spawner)
+{
+	if (!bPopulateGroups || !IsValid(Spawner))
+	{
+		return;
+	}
+
+	// Seule la faune HOSTILE nous regarde : les lézards-biches et autres passifs restent au jeu.
+	if (!UHP_NestComponent::IsHostileCreatureClass(Spawner->GetCreatureClass()))
+	{
+		return;
+	}
+
+	const FName Key = AHP_NestDirector::MakeNestKey(Spawner);
+	if (Key.IsNone() || Groups.Contains(Key))
+	{
+		return;
+	}
+
+	AHP_NestDirector* Nests = AHP_NestDirector::Get(this);
+
+	// Un nid détruit par le joueur ne se repeuple pas : c'est la récompense du nettoyage (#37).
+	if (Nests && Nests->IsNestDestroyed(Key))
+	{
+		return;
+	}
+
+	// Effectif tiré de la phase du Space Elevator. Sans NestDirector (très tôt au chargement),
+	// on prend l'intervalle de la phase 1 : sous-estimer est le bon défaut.
+	const FInt32Interval Target = Nests ? Nests->GetTargetPopulation() : FInt32Interval(5, 10);
+
+	FHP_CreatureGroup Group;
+	Group.Key = Key;
+	Group.Role = EHP_GroupRole::Resident;
+	Group.AnchorKey = Key;
+	Group.Position = Spawner->GetActorLocation();
+	Group.SpeciesIndex = ResolveSpeciesIndex(Spawner->GetCreatureClass());
+	Group.TargetCount = FMath::RandRange(Target.Min, FMath::Max(Target.Min, Target.Max));
+
+	Group.Mobs.Reserve(Group.TargetCount);
+	for (int32 Index = 0; Index < Group.TargetCount; ++Index)
+	{
+		Group.Mobs.Add(MakeMobRecord(Group.SpeciesIndex));
+	}
+
+	Groups.Add(Key, MoveTemp(Group));
+}
+
+void AHP_FaunaDirector::GrowthTick()
+{
+	// Période FIXE du timer plutôt que le temps réel : une naissance toutes les ~45 s n'a pas
+	// besoin de mieux, et ça évite de garder une « dernière visite » par groupe.
+	constexpr float TickPeriod = 1.f;
+
+	int32 Births = 0;
+	for (TPair<FName, FHP_CreatureGroup>& Pair : Groups)
+	{
+		FHP_CreatureGroup& Group = Pair.Value;
+
+		// Seuls les résidents se repeuplent : un assaut est une dépense, pas une pépinière.
+		if (Group.Role != EHP_GroupRole::Resident || Group.Mobs.Num() >= Group.TargetCount)
+		{
+			// Un groupe au complet n'amasse pas d'avance : sinon la première perte serait
+			// remplacée instantanément par des naissances « en banque ».
+			Group.GrowthAccumulator = 0.f;
+			continue;
+		}
+
+		Group.GrowthAccumulator += TickPeriod;
+		while (Group.GrowthAccumulator >= GroupBirthInterval && Group.Mobs.Num() < Group.TargetCount)
+		{
+			Group.GrowthAccumulator -= GroupBirthInterval;
+			Group.Mobs.Add(MakeMobRecord(Group.SpeciesIndex));
+			++Births;
+		}
+	}
+
+	if (Births > 0)
+	{
+		RefreshHudCache();
+	}
+}
+
+FHP_MobRecord AHP_FaunaDirector::MakeMobRecord(uint8 SpeciesIndex)
+{
+	FHP_MobRecord Record;
+	Record.Id = NextMobId++;
+	Record.SpeciesIndex = SpeciesIndex;
+
+	// `sqrt` pour une densité uniforme sur le disque — même raison que la spirale du benchmark :
+	// sans la racine, tout s'agglutine au centre. Et la séparation n'est pas un luxe : des mobs
+	// entassés coûtent le double de mobs étalés une fois instanciés (#70).
+	const float Angle = FMath::FRandRange(0.f, 2.f * PI);
+	const float Ring = FMath::Max(FormationRadius, 0.f) * FMath::Sqrt(FMath::FRand());
+	Record.FormationOffset = FVector(FMath::Cos(Angle) * Ring, FMath::Sin(Angle) * Ring, 0.f);
+
+	return Record;
+}
+
+uint8 AHP_FaunaDirector::ResolveSpeciesIndex(const UClass* CreatureClass)
+{
+	if (!CreatureClass)
+	{
+		return 0;
+	}
+
+	const FName CacheKey = CreatureClass->GetFName();
+	if (const uint8* Cached = SpeciesIndexCache.Find(CacheKey))
+	{
+		return *Cached;
+	}
+
+	// Correspondance exacte d'abord, puis en remontant les parents : une variante inconnue
+	// (Blueprint enfant, mise à jour du jeu) se range avec son archétype plutôt que de finir hog.
+	uint8 Resolved = 0;
+	bool bFound = false;
+	for (const UClass* Current = CreatureClass; Current && !bFound; Current = Current->GetSuperClass())
+	{
+		const FSoftObjectPath CurrentPath(Current);
+		for (int32 Index = 0; Index < SpeciesTable.Num(); ++Index)
+		{
+			if (SpeciesTable[Index].ToSoftObjectPath() == CurrentPath)
+			{
+				Resolved = static_cast<uint8>(Index);
+				bFound = true;
+				break;
+			}
+		}
+	}
+
+	if (!bFound)
+	{
+		// Compté et dit (`/fauna list`) : un repli silencieux ferait passer un trou de la table
+		// pour une carte peuplée de hogs.
+		++UnknownSpeciesCount;
+		UE_LOG(LogHPFauna, Warning, TEXT("[HP] Fauna: espece inconnue de la table : %s (repli sur l'index 0)."),
+			*CreatureClass->GetPathName());
+	}
+
+	SpeciesIndexCache.Add(CacheKey, Resolved);
+	return Resolved;
+}
+
+int32 AHP_FaunaDirector::GetTotalMobCount() const
+{
+	int32 Total = 0;
+	for (const TPair<FName, FHP_CreatureGroup>& Pair : Groups)
+	{
+		Total += Pair.Value.Mobs.Num();
+	}
+	return Total;
+}
+
+int32 AHP_FaunaDirector::CullMobs(int32 Count)
+{
+	int32 Removed = 0;
+
+	// En tourniquet sur les groupes, un record chacun par tour : retirer N au premier groupe venu
+	// viderait un seul nid — on veut voir la repopulation repartir un peu partout.
+	while (Removed < Count)
+	{
+		bool bRemovedThisPass = false;
+		for (TPair<FName, FHP_CreatureGroup>& Pair : Groups)
+		{
+			if (Removed >= Count)
+			{
+				break;
+			}
+			TArray<FHP_MobRecord>& Mobs = Pair.Value.Mobs;
+			if (Mobs.Num() > 0)
+			{
+				// La perte est un RECORD RETIRÉ, jamais un compteur décrémenté (#72).
+				Mobs.RemoveAt(Mobs.Num() - 1);
+				++Removed;
+				bRemovedThisPass = true;
+			}
+		}
+		if (!bRemovedThisPass)
+		{
+			break; // plus rien à retirer nulle part
+		}
+	}
+
+	if (Removed > 0)
+	{
+		UE_LOG(LogHPFauna, Log, TEXT("[HP] Fauna: cull — %d mobs retires, %d restants."),
+			Removed, GetTotalMobCount());
+		RefreshHudCache();
+	}
+	return Removed;
+}
+
+TArray<FString> AHP_FaunaDirector::GetGroupReport(int32 MaxGroups) const
+{
+	TArray<FString> Lines;
+
+	Lines.Add(FString::Printf(TEXT("peuplement : %s — %d groupes, %d mobs numeriques"),
+		bPopulateGroups ? TEXT("ACTIF") : TEXT("ETEINT (/fauna groups on)"),
+		Groups.Num(), GetTotalMobCount()));
+
+	int32 Shown = 0;
+	for (const TPair<FName, FHP_CreatureGroup>& Pair : Groups)
+	{
+		if (Shown >= MaxGroups)
+		{
+			Lines.Add(FString::Printf(TEXT("  ... et %d autres groupes"), Groups.Num() - Shown));
+			break;
+		}
+
+		const FHP_CreatureGroup& Group = Pair.Value;
+
+		// Le nom d'objet suffit à identifier le spawner dans un log ; le chemin complet noierait le chat.
+		FString ShortKey = Group.Key.ToString();
+		int32 DotIndex = INDEX_NONE;
+		if (ShortKey.FindLastChar(TEXT('.'), DotIndex))
+		{
+			ShortKey.MidInline(DotIndex + 1);
+		}
+
+		const FString Species = SpeciesTable.IsValidIndex(Group.SpeciesIndex)
+			? SpeciesTable[Group.SpeciesIndex].ToSoftObjectPath().GetAssetName()
+			: FString::Printf(TEXT("espece %d ?"), Group.SpeciesIndex);
+
+		Lines.Add(FString::Printf(TEXT("  %s : %d/%d %s (%s)"),
+			*ShortKey, Group.Mobs.Num(), Group.TargetCount, *Species,
+			Group.Role == EHP_GroupRole::Assault ? TEXT("assaut") : TEXT("resident")));
+		++Shown;
+	}
+
+	return Lines;
+}
+
+void AHP_FaunaDirector::PreSaveGame_Implementation(int32 saveVersion, int32 gameVersion)
+{
+	// Aplatir : la TMap ne passe pas la sérialisation par tag, le TArray si. Même geste que
+	// `AHP_NestDirector::PreSaveGame`, payé une fois par sauvegarde.
+	SavedGroups.Reset(Groups.Num());
+	for (const TPair<FName, FHP_CreatureGroup>& Pair : Groups)
+	{
+		SavedGroups.Add(Pair.Value);
+	}
+}
+
+void AHP_FaunaDirector::PostLoadGame_Implementation(int32 saveVersion, int32 gameVersion)
+{
+	// ⚠️ RESTAURATION DE DONNÉES UNIQUEMENT. On est dans `AFGGameMode::InitGameState()`, le monde
+	// n'a pas commencé à jouer : aucun timer, aucun spawn, aucune API de gameplay ici — ce piège a
+	// déjà fait planter le chargement de toute sauvegarde du mod.
+	Groups.Reset();
+	for (const FHP_CreatureGroup& Group : SavedGroups)
+	{
+		if (!Group.Key.IsNone())
+		{
+			Groups.Add(Group.Key, Group);
+		}
+	}
+}
+
 void AHP_FaunaDirector::NotifyVanillaSpawnBlocked(bool bSingle)
 {
 	if (bSingle)
@@ -722,6 +1063,16 @@ TArray<FString> AHP_FaunaDirector::GetReport() const
 	Lines.Add(FString::Printf(TEXT("filet population : %s"),
 		bZeroSpawnerPopulation ? TEXT("ON (populations forcees a 0)") : TEXT("OFF")));
 
+	// L'effectif affiché est TOUJOURS recalculé (somme des Mobs.Num()) — jamais un compteur.
+	FString UnknownSuffix;
+	if (UnknownSpeciesCount > 0)
+	{
+		UnknownSuffix = FString::Printf(TEXT(", %d especes inconnues -> hog"), UnknownSpeciesCount);
+	}
+	Lines.Add(FString::Printf(TEXT("peuplement : %s — %d groupes, %d mobs numeriques%s"),
+		bPopulateGroups ? TEXT("ON") : TEXT("OFF (/fauna groups on)"),
+		Groups.Num(), GetTotalMobCount(), *UnknownSuffix));
+
 	// Le compteur d'annulations est LA preuve que le hook est posé ET appelé. À zéro alors que le
 	// vanilla est coupé, deux lectures possibles — hook absent, ou aucun spawner n'a encore essayé —
 	// que seule l'exploration départage.
@@ -761,6 +1112,10 @@ TArray<FString> AHP_FaunaDirector::GetDiagnostics() const
 			? TEXT("  (0 = hook jamais appele : soit il n'est pas pose, soit aucun spawner n'a essaye)")
 			: TEXT("")));
 
+	Lines.Add(FString::Printf(TEXT("peuplement : %s — %d groupes"),
+		bPopulateGroups ? TEXT("ON") : TEXT("OFF <-- CAUSE si tu attends des groupes (/fauna groups on)"),
+		Groups.Num()));
+
 	// La reflection est le seul maillon qui peut casser silencieusement à une mise à jour du jeu :
 	// une propriété renommée, et le filet ne fait plus rien sans que rien ne le dise.
 	const bool bReflectionOk = (FindFProperty<FStructProperty>(
@@ -779,4 +1134,7 @@ void AHP_FaunaDirector::RefreshHudCache()
 		Inventory.Num(), GetLoadedSpawnerCount(),
 		bVanillaSpawnEnabled ? TEXT("libre") : TEXT("COUPE"),
 		BlockedSpawnCalls + BlockedSingleCalls));
+	FaunaHudCache.Add(FString::Printf(TEXT("faune : %d groupes, %d mobs numeriques (peuplement %s)"),
+		Groups.Num(), GetTotalMobCount(),
+		bPopulateGroups ? TEXT("on") : TEXT("off")));
 }

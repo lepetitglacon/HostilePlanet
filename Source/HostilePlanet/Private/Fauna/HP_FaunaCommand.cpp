@@ -8,7 +8,7 @@
 AHP_FaunaCommand::AHP_FaunaCommand()
 {
 	CommandName = TEXT("fauna");
-	Usage = FText::FromString(TEXT("/fauna bench <n> [r_m] [noai|nomove|noanim|nocollision|notick|static ...] | kill [rayon_m] | vanilla [on|off] | list | on | off | sweep | pop [on|off] | diag"));
+	Usage = FText::FromString(TEXT("/fauna bench <n> [r_m] [noai|nomove|noanim|nocollision|notick|static ...] | kill [rayon_m] | vanilla [on|off] | list | groups [on|off|cull <n>] | on | off | sweep | pop [on|off] | diag"));
 	MinNumberOfArguments = 1;
 	bOnlyUsableByPlayer = true;
 }
@@ -20,6 +20,7 @@ EExecutionStatus AHP_FaunaCommand::ExecuteCommand_Implementation(UCommandSender*
 	if (SubCommand == TEXT("bench"))   return HandleBench(Sender, Arguments);
 	if (SubCommand == TEXT("kill"))    return HandleKill(Sender, Arguments);
 	if (SubCommand == TEXT("list"))    return HandleList(Sender);
+	if (SubCommand == TEXT("groups"))  return HandleGroups(Sender, Arguments);
 	if (SubCommand == TEXT("on"))      return HandleActive(Sender, true);
 	if (SubCommand == TEXT("off"))     return HandleActive(Sender, false);
 	if (SubCommand == TEXT("sweep"))   return HandleSweep(Sender);
@@ -27,7 +28,78 @@ EExecutionStatus AHP_FaunaCommand::ExecuteCommand_Implementation(UCommandSender*
 	if (SubCommand == TEXT("pop"))     return HandlePop(Sender, Arguments);
 	if (SubCommand == TEXT("diag"))    return HandleDiag(Sender);
 
-	Sender->SendChatMessage(TEXT("Usage : /fauna bench <n> [r_m] [noai|nomove|noanim|nocollision|notick|static ...] | kill [rayon_m] | vanilla [on|off] | list | on | off | sweep | pop [on|off] | diag"), FLinearColor::Yellow);
+	Sender->SendChatMessage(TEXT("Usage : /fauna bench <n> [r_m] [noai|nomove|noanim|nocollision|notick|static ...] | kill [rayon_m] | vanilla [on|off] | list | groups [on|off|cull <n>] | on | off | sweep | pop [on|off] | diag"), FLinearColor::Yellow);
+	return EExecutionStatus::BAD_ARGUMENTS;
+}
+
+EExecutionStatus AHP_FaunaCommand::HandleGroups(UCommandSender* Sender, const TArray<FString>& Arguments)
+{
+	AHP_FaunaDirector* Fauna = AHP_FaunaDirector::Get(this);
+	if (!Fauna)
+	{
+		Sender->SendChatMessage(TEXT("Director de faune introuvable."), FLinearColor::Red);
+		return EExecutionStatus::UNCOMPLETED;
+	}
+
+	// `/fauna groups` sans argument : l'etat, c'est la reponse par defaut.
+	if (Arguments.Num() < 2)
+	{
+		for (const FString& Line : Fauna->GetGroupReport())
+		{
+			Sender->SendChatMessage(Line, FLinearColor::White);
+		}
+		return EExecutionStatus::COMPLETED;
+	}
+
+	const FString Action = Arguments[1].ToLower();
+
+	if (Action == TEXT("on") || Action == TEXT("off"))
+	{
+		const bool bOn = (Action == TEXT("on"));
+
+		// Le message part AVANT l'action, comme pour /fauna on : si le peuplement plante, le chat
+		// aura montre qu'on en est la.
+		Sender->SendChatMessage(
+			bOn ? TEXT("Activation du peuplement numerique...") : TEXT("Extinction du peuplement..."),
+			FLinearColor::Yellow);
+
+		Fauna->SetPopulateGroups(bOn);
+
+		if (bOn)
+		{
+			Sender->SendChatMessage(FString::Printf(
+				TEXT("Peuplement ACTIF : %d groupes, %d mobs numeriques. Les groupes suivent les balayages (%s)."),
+				Fauna->GetGroupCount(), Fauna->GetTotalMobCount(),
+				Fauna->IsActive() ? TEXT("inventaire actif") : TEXT("inventaire ETEINT : /fauna on pour en decouvrir d'autres")),
+				FLinearColor::Green);
+		}
+		else
+		{
+			Sender->SendChatMessage(FString::Printf(
+				TEXT("Peuplement ETEINT. Les %d groupes existants restent en memoire et en sauvegarde."),
+				Fauna->GetGroupCount()), FLinearColor::Green);
+		}
+		return EExecutionStatus::COMPLETED;
+	}
+
+	if (Action == TEXT("cull"))
+	{
+		const int32 Wanted = (Arguments.Num() >= 3) ? FCString::Atoi(*Arguments[2]) : 0;
+		if (Wanted <= 0)
+		{
+			Sender->SendChatMessage(TEXT("Usage : /fauna groups cull <n>  (n > 0)"), FLinearColor::Yellow);
+			return EExecutionStatus::BAD_ARGUMENTS;
+		}
+
+		const int32 Removed = Fauna->CullMobs(Wanted);
+		Sender->SendChatMessage(FString::Printf(
+			TEXT("%d mobs retires (%d demandes). Restants : %d — la repopulation se lit sur /fauna list."),
+			Removed, Wanted, Fauna->GetTotalMobCount()),
+			Removed > 0 ? FLinearColor::Green : FLinearColor::Yellow);
+		return EExecutionStatus::COMPLETED;
+	}
+
+	Sender->SendChatMessage(TEXT("Usage : /fauna groups [on|off|cull <n>]"), FLinearColor::Yellow);
 	return EExecutionStatus::BAD_ARGUMENTS;
 }
 

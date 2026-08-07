@@ -2,8 +2,11 @@
 
 #include "CoreMinimal.h"
 #include "UObject/ObjectKey.h"
+#include "UObject/SoftObjectPtr.h"
 #include "Templates/SubclassOf.h"
 #include "Subsystem/ModSubsystem.h"
+#include "FGSaveInterface.h"
+#include "Fauna/HP_CreatureGroup.h"
 #include "HP_FaunaDirector.generated.h"
 
 class AFGCreature;
@@ -87,7 +90,7 @@ struct FHP_SpawnerEntry
  * d'emblée, « plus rien n'apparaît » ne prouve rien sur le mécanisme.
  */
 UCLASS()
-class HOSTILEPLANET_API AHP_FaunaDirector : public AModSubsystem
+class HOSTILEPLANET_API AHP_FaunaDirector : public AModSubsystem, public IFGSaveInterface
 {
 	GENERATED_BODY()
 
@@ -95,6 +98,18 @@ public:
 	AHP_FaunaDirector();
 
 	static AHP_FaunaDirector* Get(const UObject* WorldContext);
+
+	// Begin IFGSaveInterface — même patron que AHP_NestDirector : TMap en jeu, TArray aplati dans
+	// la sauvegarde. ⚠️ `ShouldSave` doit être `const`, sans quoi la compilation échoue avec un
+	// message peu parlant.
+	virtual bool ShouldSave_Implementation() const override { return true; }
+	virtual void PreSaveGame_Implementation(int32 saveVersion, int32 gameVersion) override;
+	virtual void PostSaveGame_Implementation(int32 saveVersion, int32 gameVersion) override {}
+	virtual void PreLoadGame_Implementation(int32 saveVersion, int32 gameVersion) override {}
+	virtual void PostLoadGame_Implementation(int32 saveVersion, int32 gameVersion) override;
+	virtual void GatherDependencies_Implementation(TArray<UObject*>& out_dependentObjects) override {}
+	virtual bool NeedTransform_Implementation() override { return false; }
+	// End IFGSaveInterface
 
 	// --- Ce que les hooks demandent -------------------------------------------
 	// Un hook natif est global au processus : il ne peut pas garder d'état, et doit retrouver le
@@ -161,6 +176,49 @@ public:
 	 * plus cher, mais c'est un cheat ponctuel et il ne peut RIEN rater de ce qui est chargé.
 	 */
 	FKillReport KillHostileCreatures(const FVector& Center, float RadiusCm);
+
+	// --- Peuplement numérique (#72) --------------------------------------------
+	// La moitié POSITIVE du travail : la planète se peuple de mobs qui n'existent qu'en RAM,
+	// rangés en groupes ancrés sur les nids. Aucun acteur n'est créé ici — l'instanciation
+	// est #73. Comme tout le reste du director, ça démarre ÉTEINT et s'allume à la main
+	// (`/fauna groups on`) : c'est l'outil de bisection qui a permis de situer le crash du
+	// 2026-08-07, on ne le jette pas maintenant.
+
+	/** Allume/éteint la création de groupes (au fil des balayages) et la vie numérique (naissances). */
+	void SetPopulateGroups(bool bPopulate);
+
+	bool IsPopulatingGroups() const { return bPopulateGroups; }
+
+	int32 GetGroupCount() const { return Groups.Num(); }
+
+	/** Somme des `Mobs.Num()` — l'effectif n'est JAMAIS stocké, toujours dérivé. */
+	int32 GetTotalMobCount() const;
+
+	/**
+	 * Retire `Count` records, en tourniquet sur les groupes. C'est le cheat qui prouve les deux
+	 * moitiés de la vie numérique : la perte (record retiré, jamais un compteur décrémenté) et la
+	 * repopulation qu'on observe ensuite sur `/fauna list`.
+	 */
+	int32 CullMobs(int32 Count);
+
+	/** Lignes de `/fauna groups` : les premiers groupes, puis le total. */
+	TArray<FString> GetGroupReport(int32 MaxGroups = 12) const;
+
+	/** Peuplement actif ? FAUX par défaut, comme tout le director (voir le commentaire de classe). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HostilePlanet|Fauna|Groups")
+	bool bPopulateGroups = false;
+
+	/** Rayon (cm) du tirage des offsets de formation autour de l'ancre. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HostilePlanet|Fauna|Groups")
+	float FormationRadius = 3000.f;
+
+	/**
+	 * Secondes entre deux naissances dans un groupe sous son effectif cible. Lent à dessein : la
+	 * repopulation est une pression de fond, pas un robinet — un groupe décimé doit rester décimé
+	 * assez longtemps pour que le nettoyage ait valu quelque chose.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HostilePlanet|Fauna|Groups")
+	float GroupBirthInterval = 45.f;
 
 	// --- Benchmark (#70) -------------------------------------------------------
 
@@ -271,6 +329,68 @@ private:
 
 	/** Applique (ou retire) le zéro de population sur une entrée. */
 	void ApplyPopulationPolicy(FHP_SpawnerEntry& Entry);
+
+	// --- Peuplement numérique (#72) -------------------------------------------
+
+	/**
+	 * Crée le groupe résident de ce spawner s'il n'existe pas encore. Appelé depuis `TrackSpawner`,
+	 * donc au fil des balayages et des délégués : le peuplement suit le world partition, comme la
+	 * promotion des nids — une passe unique au démarrage ne verrait qu'une poignée de spawners.
+	 */
+	void EnsureGroupForSpawner(AFGCreatureSpawner* Spawner);
+
+	/**
+	 * Fait vivre les groupes : les résidents sous leur effectif cible gagnent un record toutes les
+	 * `GroupBirthInterval` secondes. Tous les groupes à chaque tick de 1 s — PAS de tourniquet,
+	 * contrairement aux nids : ici c'est deux additions par groupe, pas un échantillonnage de
+	 * menace, et 500 groupes à 1 Hz ne se mesurent pas.
+	 */
+	void GrowthTick();
+
+	/** Fabrique un record : id du compteur global, offset tiré dans le disque de formation. */
+	FHP_MobRecord MakeMobRecord(uint8 SpeciesIndex);
+
+	/**
+	 * Index d'espèce d'une classe de créature : correspondance exacte d'abord, puis en remontant
+	 * les classes parentes (Char_AlphaHog → Char_Hog). Introuvable = 0 (hog), et compté — un repli
+	 * silencieux ferait passer un trou de la table pour une carte peuplée de hogs.
+	 */
+	uint8 ResolveSpeciesIndex(const UClass* CreatureClass);
+
+	/**
+	 * Les groupes, indexés par clé stable (celle du nid). TMap en jeu pour la recherche, TArray
+	 * aplati dans la sauvegarde — même patron que `AHP_NestDirector::NestStates`.
+	 */
+	TMap<FName, FHP_CreatureGroup> Groups;
+
+	UPROPERTY(SaveGame)
+	TArray<FHP_CreatureGroup> SavedGroups;
+
+	/** Compteur d'identité des mobs. Sauvegardé : deux mobs ne partagent JAMAIS un id, même entre sessions. */
+	UPROPERTY(SaveGame)
+	uint64 NextMobId = 1;
+
+	/**
+	 * La table d'espèces : `SpeciesIndex` d'un record est un index DANS CE TABLEAU.
+	 *
+	 * ⚠️ L'ORDRE EST UNE IDENTITÉ SAUVEGARDÉE : ne jamais réordonner ni insérer — on AJOUTE EN FIN,
+	 * sinon toutes les sauvegardes existantes changent d'espèces en silence.
+	 *
+	 * ⚠️ DES CHEMINS SOUPLES, PAS DES `FClassFinder`, et c'est un écart assumé au plan : un
+	 * `FClassFinder` raté est FATAL au chargement, et résoudre 18 classes de créatures dans le
+	 * constructeur chargerait leurs meshes et anim BP alors que la phase numérique n'instancie
+	 * rien. L'instanciation (#73) fera le `LoadSynchronous` à la première promotion — légal hors
+	 * constructeur, contrairement à `ConstructorHelpers`.
+	 */
+	TArray<TSoftClassPtr<AFGCreature>> SpeciesTable;
+
+	/** Résolutions déjà faites (classe → index) : le balayage repasse sur les mêmes classes en boucle. */
+	TMap<FName, uint8> SpeciesIndexCache;
+
+	/** Classes de spawner jamais trouvées dans la table (repli sur 0). Dit dans `/fauna list`. */
+	int32 UnknownSpeciesCount = 0;
+
+	FTimerHandle GrowthTimerHandle;
 
 	/** Recalcule le texte du HUD. Le fournisseur Slate, lui, est appelé à chaque frame. */
 	void RefreshHudCache();

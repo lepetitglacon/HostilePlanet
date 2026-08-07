@@ -883,7 +883,7 @@ void AHP_FaunaDirector::EnsureGroupForSpawner(AFGCreatureSpawner* Spawner)
 
 	// Effectif tiré de la phase du Space Elevator. Sans NestDirector (très tôt au chargement),
 	// on prend l'intervalle de la phase 1 : sous-estimer est le bon défaut.
-	const FInt32Interval Target = Nests ? Nests->GetTargetPopulation() : FInt32Interval(5, 10);
+	const FInt32Interval Target = Nests ? Nests->GetTargetPopulation() : FInt32Interval(2, 4);
 
 	FHP_CreatureGroup Group;
 	Group.Key = Key;
@@ -908,13 +908,35 @@ void AHP_FaunaDirector::GrowthTick()
 	// besoin de mieux, et ça évite de garder une « dernière visite » par groupe.
 	constexpr float TickPeriod = 1.f;
 
+	// Les cibles suivent la PHASE. Re-tirées au changement — et au premier tick d'une session
+	// (LastPhaseSeen = -2) : c'est ce qui fait qu'un retuning de `PopulationByPhase` s'applique
+	// aussi aux groupes d'une sauvegarde existante, au lieu d'y rester figé pour toujours.
+	if (const AHP_NestDirector* Nests = AHP_NestDirector::Get(this))
+	{
+		const int32 Phase = Nests->GetGamePhaseIndex();
+		if (Phase != LastPhaseSeen)
+		{
+			LastPhaseSeen = Phase;
+			const FInt32Interval Target = Nests->GetTargetPopulation();
+			for (TPair<FName, FHP_CreatureGroup>& Pair : Groups)
+			{
+				if (Pair.Value.Role == EHP_GroupRole::Resident)
+				{
+					Pair.Value.TargetCount = FMath::RandRange(Target.Min, FMath::Max(Target.Min, Target.Max));
+				}
+			}
+			UE_LOG(LogHPFauna, Log, TEXT("[HP] Fauna: cibles re-tirees pour la phase %d (%d-%d par groupe)."),
+				Phase, Target.Min, Target.Max);
+		}
+	}
+
 	int32 Births = 0;
 	for (TPair<FName, FHP_CreatureGroup>& Pair : Groups)
 	{
 		FHP_CreatureGroup& Group = Pair.Value;
 
-		// Seuls les résidents se repeuplent : un assaut est une dépense, pas une pépinière.
-		if (Group.Role != EHP_GroupRole::Resident || Group.Mobs.Num() >= Group.TargetCount)
+		// Seuls les résidents vivent : un assaut est une dépense, pas une pépinière.
+		if (Group.Role != EHP_GroupRole::Resident || Group.Mobs.Num() == Group.TargetCount)
 		{
 			// Un groupe au complet n'amasse pas d'avance : sinon la première perte serait
 			// remplacée instantanément par des naissances « en banque ».
@@ -923,11 +945,33 @@ void AHP_FaunaDirector::GrowthTick()
 		}
 
 		Group.GrowthAccumulator += TickPeriod;
-		while (Group.GrowthAccumulator >= GroupBirthInterval && Group.Mobs.Num() < Group.TargetCount)
+
+		if (Group.Mobs.Num() < Group.TargetCount)
 		{
-			Group.GrowthAccumulator -= GroupBirthInterval;
-			Group.Mobs.Add(MakeMobRecord(Group.SpeciesIndex));
-			++Births;
+			while (Group.GrowthAccumulator >= GroupBirthInterval && Group.Mobs.Num() < Group.TargetCount)
+			{
+				Group.GrowthAccumulator -= GroupBirthInterval;
+				Group.Mobs.Add(MakeMobRecord(Group.SpeciesIndex));
+				++Births;
+			}
+		}
+		else
+		{
+			// Cible abaissée (retuning, changement de phase à la baisse) : le groupe DÉGONFLE au
+			// même rythme lent que la repopulation — et uniquement des records NUMÉRIQUES.
+			// Retirer le record d'un acteur vivant fabriquerait un fantôme hors registre.
+			while (Group.GrowthAccumulator >= GroupBirthInterval && Group.Mobs.Num() > Group.TargetCount)
+			{
+				Group.GrowthAccumulator -= GroupBirthInterval;
+				const int32 NumericIndex = Group.Mobs.FindLastByPredicate(
+					[](const FHP_MobRecord& R) { return R.Form == EHP_MobForm::Numeric; });
+				if (NumericIndex == INDEX_NONE)
+				{
+					break; // tout le surplus est instancié : on attend la ré-absorption
+				}
+				Group.Mobs.RemoveAt(NumericIndex);
+				++Births; // le HUD doit bouger aussi à la baisse
+			}
 		}
 	}
 

@@ -502,6 +502,13 @@ private:
 	/** Classes de spawner jamais trouvées dans la table (repli sur 0). Dit dans `/fauna list`. */
 	int32 UnknownSpeciesCount = 0;
 
+	/**
+	 * Phase vue au dernier GrowthTick, -2 = jamais. Au changement (et au premier tick d'une
+	 * session), les cibles des groupes résidents sont RE-TIRÉES de l'intervalle de la phase — sans
+	 * ça, un retuning de `PopulationByPhase` ne toucherait jamais une sauvegarde existante.
+	 */
+	int32 LastPhaseSeen = -2;
+
 	FTimerHandle GrowthTimerHandle;
 
 	// --- Fenêtre & formes (#73, #76) ------------------------------------------

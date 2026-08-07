@@ -480,3 +480,9 @@ une régression de ciblage serait indistinguable d'une erreur de renommage.
      dégâts des armes vivent dans les BP du jeu, illisibles : **chaque coup reçu est loggué**
      (montant, type, auteur) — le premier coup de Zapper en jeu donnera sa valeur, et `MaxHealth`
      sera calibré dessus. PV non sauvegardés (v1, assumé).
+- 2026-08-08 — retuning après 15 min de jeu : **l'early débordait**. `PopulationByPhase` revient au
+  gabarit vanilla en phase 1 (2–4 par nid, puis 3–6 / 5–9 / 8–14 / 12–20). Les cibles des groupes
+  sont **re-tirées à chaque changement de phase** (et au premier tick d'une session — sans ça, une
+  sauvegarde garderait ses cibles 5–10 pour toujours), et un groupe au-dessus de sa cible
+  **dégonfle** au rythme de la repopulation, en ne retirant que des records numériques (retirer le
+  record d'un acteur vivant fabriquerait un fantôme hors registre).

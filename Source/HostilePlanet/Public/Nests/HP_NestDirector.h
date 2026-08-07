@@ -323,11 +323,13 @@ public:
 	 */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HostilePlanet|Nests|Population")
 	TArray<FInt32Interval> PopulationByPhase = {
-		FInt32Interval(5, 10),   // phase 1 — le joueur a un fusil à clous et trois plaques
-		FInt32Interval(7, 13),   // phase 2
-		FInt32Interval(9, 17),   // phase 3
-		FInt32Interval(12, 22),  // phase 4
-		FInt32Interval(15, 28)   // phase 5 et au-delà
+		// Retuning du 2026-08-08 (15 min de jeu) : l'early débordait — retour au gabarit vanilla
+		// (2-4 par nid), la montée vient avec les phases.
+		FInt32Interval(2, 4),    // phase 1 — le joueur a un fusil à clous et trois plaques
+		FInt32Interval(3, 6),    // phase 2
+		FInt32Interval(5, 9),    // phase 3
+		FInt32Interval(8, 14),   // phase 4
+		FInt32Interval(12, 20)   // phase 5 et au-delà
 	};
 
 	/** Population visée à la phase courante. */

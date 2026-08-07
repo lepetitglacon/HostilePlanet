@@ -4,7 +4,7 @@
 #include "Nests/HP_NestDirector.h"
 
 #include "Components/StaticMeshComponent.h"
-#include "Engine/EngineTypes.h" // FDamageEvent complet (le .h de AActor ne fait que le declarer)
+#include "Engine/DamageEvents.h" // FDamageEvent complet — deplace hors d'EngineTypes.h en UE5
 #include "Engine/StaticMesh.h"
 #include "UObject/ConstructorHelpers.h"
 

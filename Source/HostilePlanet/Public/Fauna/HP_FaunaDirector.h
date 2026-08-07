@@ -652,8 +652,12 @@ private:
 	/** Fait naître l'acteur d'un record. Renvoie nullptr si le sol ou la classe manquent. */
 	AFGCreature* SpawnMobActor(FHP_CreatureGroup& Group, FHP_MobRecord& Record, EHP_MobForm Form);
 
-	/** Applique une forme à un acteur vivant (drapeaux d'animation). Ne spawne ni ne détruit rien. */
-	void ApplyFormToActor(AFGCreature* Creature, EHP_MobForm Form);
+	/**
+	 * Applique une forme à un acteur vivant. Le GROUPE décide du cerveau de la forme Vanilla :
+	 * un résident est possédé par l'IA du jeu (aggro joueur), un ASSAILLANT reçoit le composant
+	 * de siège — il attaque les bâtiments, pas le joueur.
+	 */
+	void ApplyFormToActor(const FHP_CreatureGroup& Group, AFGCreature* Creature, EHP_MobForm Form);
 
 	/** Ré-absorbe UN mob : offset recalculé, acteur détruit, record en `Numeric`. */
 	void ReabsorbMob(FHP_CreatureGroup& Group, FHP_MobRecord& Record, AFGCreature* Creature);

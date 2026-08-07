@@ -1846,7 +1846,13 @@ void AHP_FaunaDirector::EvaluateWindows()
 				continue; // SyncInstancedTick fera le ménage
 			}
 
-			const float MobDist = MinDistTo(Creature->GetActorLocation());
+			float MobDist = MinDistTo(Creature->GetActorLocation());
+			// Un assaillant passe en combat près du JOUEUR ou près de sa CIBLE : une base attaquée
+			// pendant que le joueur regarde à 100 m doit brûler quand même.
+			if (Group.Role == EHP_GroupRole::Assault)
+			{
+				MobDist = FMath::Min(MobDist, FVector::Dist(Creature->GetActorLocation(), Group.Destination));
+			}
 
 			// Les paliers : < VanillaDistance = possédé qui combat ; au-delà = Visual en boids.
 			// La marge ×1,2 vaut pour la rétrogradation seulement — l'anti-clignotement par mob.
@@ -1873,7 +1879,7 @@ void AHP_FaunaDirector::EvaluateWindows()
 			}
 
 			CostMs += DeltaCost;
-			ApplyFormToActor(Creature, Wanted);
+			ApplyFormToActor(Group, Creature, Wanted);
 			Record.Form = Wanted;
 		}
 
@@ -1890,7 +1896,13 @@ void AHP_FaunaDirector::EvaluateWindows()
 			{
 				continue;
 			}
-			Candidates.Add({ &Record, MinDistTo(Group.Position + Record.FormationOffset) });
+			float CandidateDist = MinDistTo(Group.Position + Record.FormationOffset);
+			if (Group.Role == EHP_GroupRole::Assault)
+			{
+				CandidateDist = FMath::Min(CandidateDist,
+					FVector::Dist(Group.Position + Record.FormationOffset, Group.Destination));
+			}
+			Candidates.Add({ &Record, CandidateDist });
 		}
 		Candidates.Sort([](const FNumericCandidate& A, const FNumericCandidate& B)
 		{
@@ -2052,7 +2064,7 @@ AFGCreature* AHP_FaunaDirector::SpawnMobActor(FHP_CreatureGroup& Group, FHP_MobR
 	}
 	Creature->OnDestroyed.AddDynamic(this, &AHP_FaunaDirector::OnInstancedMobDestroyed);
 
-	ApplyFormToActor(Creature, Form);
+	ApplyFormToActor(Group, Creature, Form);
 	Record.Form = Form;
 	InstancedMobs.Add(Record.Id, Creature);
 	++SpawnedTotal;
@@ -2060,7 +2072,7 @@ AFGCreature* AHP_FaunaDirector::SpawnMobActor(FHP_CreatureGroup& Group, FHP_MobR
 	return Creature;
 }
 
-void AHP_FaunaDirector::ApplyFormToActor(AFGCreature* Creature, EHP_MobForm Form)
+void AHP_FaunaDirector::ApplyFormToActor(const FHP_CreatureGroup& Group, AFGCreature* Creature, EHP_MobForm Form)
 {
 	if (!IsValid(Creature))
 	{
@@ -2089,24 +2101,42 @@ void AHP_FaunaDirector::ApplyFormToActor(AFGCreature* Creature, EHP_MobForm Form
 		}
 	}
 
-	// --- Le cerveau : la forme Vanilla est POSSÉDÉE par l'IA du jeu (aggro, attaques), les autres
-	// n'ont pas de controller du tout. La possession de créatures sans spawner est un chemin déjà
-	// éprouvé par le mod (/siege, vagues) — seul le timer d'orphelin les menaçait, et il est
-	// désarmé par ailleurs.
+	// --- Le cerveau : le GROUPE décide de ce qu'est la forme Vanilla.
+	// Un RÉSIDENT est possédé par l'IA du jeu (aggro, attaques — le comportement vanilla).
+	// Un ASSAILLANT reçoit le composant de SIÈGE : il cible les BÂTIMENTS, l'un après l'autre,
+	// coupe lui-même le behavior tree qui viserait le joueur, et assure son propre controller.
 	if (Form == EHP_MobForm::Vanilla)
 	{
-		if (!Creature->GetController())
+		if (Group.Role == EHP_GroupRole::Assault)
+		{
+			if (!Creature->FindComponentByClass<UHP_SiegeComponent>())
+			{
+				UHP_SiegeComponent* Siege = NewObject<UHP_SiegeComponent>(Creature);
+				// La destination du groupe est le repli du composant quand plus rien n'est
+				// attaquable ; à poser AVANT RegisterComponent (contrat du composant).
+				Siege->SetMarchTarget(Group.Destination);
+				Siege->RegisterComponent();
+			}
+		}
+		else if (!Creature->GetController())
 		{
 			Creature->SpawnDefaultController();
 		}
 	}
-	else if (AController* Controller = Creature->GetController())
+	else
 	{
-		// Rétrogradation : l'IA rend les clés. Détruire le controller (et pas seulement
-		// déposséder) : un AIController orphelin continuerait de payer perception et behavior
-		// tree — exactement les 87 % qu'on rétrograde pour économiser.
-		Controller->UnPossess();
-		Controller->Destroy();
+		// Rétrogradation : le cerveau rend les clés, quel qu'il soit. Le composant de siège
+		// d'abord (c'est lui qui tient le controller d'un assaillant), puis le controller
+		// lui-même — un AIController orphelin continuerait de payer perception et behavior tree.
+		if (UHP_SiegeComponent* Siege = Creature->FindComponentByClass<UHP_SiegeComponent>())
+		{
+			Siege->DestroyComponent();
+		}
+		if (AController* Controller = Creature->GetController())
+		{
+			Controller->UnPossess();
+			Controller->Destroy();
+		}
 		// Sans controller, les trois verrous du mouvement retombent : on les repose.
 		EnableUnpossessedMovement(Creature);
 	}

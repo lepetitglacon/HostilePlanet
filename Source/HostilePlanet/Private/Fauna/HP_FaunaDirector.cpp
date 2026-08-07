@@ -93,6 +93,48 @@ namespace
 		// silencieusement amputé — et on croit mesurer 300 créatures alors qu'il y en a 40.
 		return Location;
 	}
+
+	/**
+	 * Désarme le timer d'orphelin d'une créature, par reflection sur `mKillOrphanHandle`.
+	 *
+	 * ⚠️ ON N'APPELLE PAS `AFGCreature::ClearKillOrphanTimer()`, ET C'EST UN CRASH VÉCU (2026-08-07,
+	 * pile désassemblée : l'appel importé plantait dans le jeu). Cette fonction est prévue pour le
+	 * « recouplage » par un spawner existant — sur une créature du director, au `mOwningSpawner`
+	 * nul, elle déréférence du vide. Désarmer NOTRE façon ne touche que le handle : `ClearTimer`
+	 * sur un handle jamais armé est un no-op, donc l'appel est sûr quel que soit le moment.
+	 */
+	void ClearOrphanTimer(AFGCreature* Creature)
+	{
+		if (!IsValid(Creature))
+		{
+			return;
+		}
+
+		static FStructProperty* HandleProperty = nullptr;
+		static bool bHandleResolved = false;
+		if (!bHandleResolved)
+		{
+			bHandleResolved = true;
+			HandleProperty = FindFProperty<FStructProperty>(
+				AFGCreature::StaticClass(), TEXT("mKillOrphanHandle"));
+			// Comparaison par NOM : FTimerHandle n'a pas de TBaseStructure, et on ne veut pas
+			// dépendre de son code généré pour un simple garde-fou.
+			if (HandleProperty && (!HandleProperty->Struct
+				|| HandleProperty->Struct->GetFName() != FName(TEXT("TimerHandle"))))
+			{
+				HandleProperty = nullptr;
+			}
+		}
+		if (!HandleProperty)
+		{
+			return; // le jeu a changé : on laisse faire, ExternallyDestroyedCount le dira
+		}
+
+		if (FTimerHandle* Handle = HandleProperty->ContainerPtrToValuePtr<FTimerHandle>(Creature))
+		{
+			Creature->GetWorldTimerManager().ClearTimer(*Handle);
+		}
+	}
 }
 
 AHP_FaunaDirector::AHP_FaunaDirector()
@@ -610,8 +652,14 @@ int32 AHP_FaunaDirector::SpawnBenchmarkCreatures(const FVector& Center, int32 Co
 
 		// Enrôlée pour le pilotage de test (étape 3) : sans controller, seule une commande
 		// `/fauna steer` peut la faire bouger — c'est exactement ce qu'on veut prouver.
+		// `bRunPhysicsWithNoController` est indispensable : sans lui le moteur jette l'entrée
+		// d'un pawn non possédé, et le pilotage « ne fait rien » (vécu).
 		if (Has(EHP_BenchStrip::NoAI))
 		{
+			if (UCharacterMovementComponent* Movement = Creature->GetCharacterMovement())
+			{
+				Movement->bRunPhysicsWithNoController = true;
+			}
 			SteerTestCreatures.Add(Creature);
 		}
 
@@ -1357,10 +1405,19 @@ AFGCreature* AHP_FaunaDirector::SpawnMobActor(FHP_CreatureGroup& Group, FHP_MobR
 	}
 	Tag->RegisterComponent();
 
+	// Sans controller, le CharacterMovementComponent IGNORE l'entrée de mouvement
+	// (`ControlledCharacterMove` est court-circuité par le moteur) : ce drapeau est ce qui rend
+	// les boids possibles. Trouvé en jeu — sans lui, `/fauna steer` « ne fait rien ».
+	if (UCharacterMovementComponent* Movement = Creature->GetCharacterMovement())
+	{
+		Movement->bRunPhysicsWithNoController = true;
+	}
+
 	// Le timer d'orphelin supprimerait cette créature « sans spawner » en quelques dizaines de
-	// secondes (observé : 1500 -> 1140 tout seuls). DÉDUIT que cet appel suffit — le SyncTick le
-	// répète en ceinture, et ExternallyDestroyedCount dira la vérité.
-	Creature->ClearKillOrphanTimer();
+	// secondes (observé : 1500 -> 1140 tout seuls). Désarmé par reflection — voir ClearOrphanTimer
+	// pour le crash qui interdit la fonction du jeu. Le SyncTick le répète en ceinture, et
+	// ExternallyDestroyedCount dira la vérité.
+	ClearOrphanTimer(Creature);
 
 	// PV du record. Sentinelle négative = jamais blessé : on ne touche pas aux PV d'usine — on ne
 	// connaît pas le max d'une espèce sans sa classe, et écrire 100 amputerait un alpha à 250.
@@ -1554,7 +1611,7 @@ void AHP_FaunaDirector::SyncInstancedTick()
 			{
 				Record.Health = Health->GetCurrentHealth();
 			}
-			Creature->ClearKillOrphanTimer();
+			ClearOrphanTimer(Creature);
 		}
 	}
 }

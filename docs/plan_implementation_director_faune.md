@@ -419,3 +419,13 @@ une régression de ciblage serait indistinguable d'une erreur de renommage.
     pas les PV max d'une espèce sans charger sa classe, écrire 100 amputerait un alpha.
   Cheats : `/fauna window [on|off]` (fenêtre + formes + coût), `/fauna steer [off]` (boids vers
   soi). Tout démarre éteint, comme le reste.
+- 2026-08-07 — premier test en jeu : deux bugs, deux **observations** qui remplacent des déductions.
+  1. **`AFGCreature::ClearKillOrphanTimer()` est FATALE sur une créature sans spawner** — crash à
+     la première promotion, pile désassemblée jusqu'à l'instruction (l'appel importé plante dans
+     le jeu ; la fonction est prévue pour le « recouplage », `mOwningSpawner` nul n'y survit pas).
+     Parade : `mKillOrphanHandle` est une `UPROPERTY()` → on désarme le timer par reflection
+     (`ClearOrphanTimer` dans le .cpp), `ClearTimer` sur un handle vierge étant un no-op.
+  2. **Sans controller, le moteur JETTE l'entrée de mouvement** (`ControlledCharacterMove` n'est
+     appelé que possédé) : `/fauna steer` « ne faisait rien ». Parade :
+     `bRunPhysicsWithNoController = true` sur le `CharacterMovementComponent` de toute créature du
+     director (spawns fenêtre + bench `noai`).

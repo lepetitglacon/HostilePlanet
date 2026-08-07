@@ -18,6 +18,10 @@
 #include "Nests/HP_NestDirector.h"
 #include "Debug/HP_HudCommand.h"
 #include "Core/HP_DevUnlockSubsystem.h"
+#include "Waves/HP_WaveCommand.h"
+#include "Waves/HP_WaveSubsystem.h"
+#include "Fauna/HP_FaunaCommand.h"
+#include "Fauna/HP_FaunaDirector.h"
 
 UHP_GameWorldModule::UHP_GameWorldModule()
 {
@@ -35,6 +39,8 @@ UHP_GameWorldModule::UHP_GameWorldModule()
 	mChatCommands.Add(AHP_NestCommand::StaticClass()); // /nest -> nids : spawner de créatures runtime (docs/nid-buildable-spawner.md)
 	mChatCommands.Add(AHP_RepairCommand::StaticClass()); // /repair -> integrite : payer et remettre en etat (#45/#46)
 	mChatCommands.Add(AHP_HudCommand::StaticClass()); // /hud -> HUD de debug extensible : chaque système y déclare sa section
+	mChatCommands.Add(AHP_WaveCommand::StaticClass()); // /wave -> vagues qui voyagent hors champ (#50/#51)
+	mChatCommands.Add(AHP_FaunaCommand::StaticClass()); // /fauna -> le mod reprend l'autorite sur la faune (#67/#69)
 
 	// Chaîne buildable du nid : SML remonte tout seul recette + descripteur depuis le schematic
 	// (AutoRegisterSchematicReferences) -> une ligne pour Schematic -> Recipe -> Descriptor -> Buildable.
@@ -60,4 +66,12 @@ UHP_GameWorldModule::UHP_GameWorldModule()
 	// Arbitre des attaques de nids : sans lui, cinq nids charges attaquent la meme minute.
 	ModSubsystems.Add(AHP_NestDirector::StaticClass());
 	ModSubsystems.Add(AHP_IntegritySubsystem::StaticClass()); // #43 : memoire des batiments abimes
+	// Vagues (#50/#51) : une attaque de nid devient un objet qui voyage, previent au depart, et se
+	// resout tout seul si personne n'est la. A enregistrer APRES le siege : c'est lui qu'une vague
+	// appelle en se materialisant.
+	ModSubsystems.Add(AHP_WaveSubsystem::StaticClass());
+	// Director de faune (#67) : tient l'inventaire des spawners du jeu et coupe leur spawn (#69).
+	// APRES le director des nids : c'est lui qu'on desarme quand le filet de population s'allume,
+	// les deux ecrivant dans le meme entier en sens inverse.
+	ModSubsystems.Add(AHP_FaunaDirector::StaticClass());
 }

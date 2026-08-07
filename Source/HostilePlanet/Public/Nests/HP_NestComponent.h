@@ -183,6 +183,20 @@ public:
 
 	AFGCreatureSpawner* GetLinkedSpawner() const;
 
+	// --- Corps destructible (chemin légitime de destruction) -------------------
+
+	/**
+	 * Pose le corps frappable du nid (`AHP_NestBody`) s'il n'existe pas encore. Appelé par le
+	 * tourniquet de promotion du director — pas par BeginPlay, qui court AVANT que le director ait
+	 * posé `bFromWorldSpawner` et la faction.
+	 */
+	void EnsureBody();
+
+	void DestroyBody();
+
+	/** Interrupteur global (`/nest body on|off`), non sauvegardé. ON par défaut : les nids se voient. */
+	static bool bNestBodiesEnabled;
+
 protected:
 	virtual void BeginPlay() override;
 	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
@@ -190,6 +204,9 @@ protected:
 private:
 	/** Le spawner qui produit les créatures : le spawner vanilla porteur, ou celui du buildable. */
 	TWeakObjectPtr<AFGCreatureSpawner> LinkedSpawner;
+
+	/** Le corps frappable. Weak : il peut mourir de son côté (destruction à l'arme). */
+	TWeakObjectPtr<class AHP_NestBody> Body;
 
 	static TArray<TWeakObjectPtr<UHP_NestComponent>> ActiveNests;
 };

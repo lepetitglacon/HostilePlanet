@@ -460,3 +460,23 @@ une régression de ciblage serait indistinguable d'une erreur de renommage.
   vanilla, peuplement et fenêtre ; **retenu en sauvegarde** (`bMasterEnabled`, SaveGame) et réarmé
   seul 2 s après BeginPlay — jamais dans PostLoadGame. Les leviers fins `/fauna` restent l'outil de
   bisection ; `/hp` sans argument affiche l'état des quatre.
+- 2026-08-07 — **étapes 1–6 validées en jeu** (« tout fonctionne bien »), et trois évolutions de
+  design demandées au retour de test :
+  1. **Les paliers deviennent : < 100 m = `Vanilla`** — le mob est POSSÉDÉ (`SpawnDefaultController`)
+     et retrouve le comportement du jeu, aggro et attaques comprises — **100–250 m = `Visual`**
+     (boids, sans controller), **au-delà = numérique**. `Vanilla` est ajouté EN FIN d'enum (valeurs
+     sauvegardées) à 0,232 ms au barème : l'enveloppe plafonne d'elle-même à ~25 combattants.
+     `AnimateDistance` → `VanillaDistance` (100 m). La forme `Instantiated` subsiste en héritage et
+     converge vers les deux autres à l'évaluation. Les boids ne touchent JAMAIS un mob possédé.
+     La rétrogradation détruit le controller (un AIController orphelin continuerait de payer BT et
+     perception) et repose les trois verrous du mouvement.
+  2. **Variété des boids** : cible personnelle par agent dans le module (`SeekTarget`), et chaque
+     résident tire de son id une orbite (rayon/sens/vitesse/phase) autour de l'ancre, un pas
+     (×0,7–1,3) et des pauses (~1/3 du temps, cycles décalés). Les assauts marchent droit.
+  3. **Le nid a un corps frappable** : `AHP_NestBody` (mesh `SM_CrabHatcher_closed_01` du jeu,
+     collision bloquante, 100 PV par défaut), posé par le tourniquet de promotion sur chaque nid
+     issu d'un spawner (`/nest body on|off`, ON par défaut), détruit avec sa cellule (EndPlay).
+     À 0 PV → le MÊME `DestroyNest` que le cheat (soulagement, rancune, jamais re-promu). ⚠️ Les
+     dégâts des armes vivent dans les BP du jeu, illisibles : **chaque coup reçu est loggué**
+     (montant, type, auteur) — le premier coup de Zapper en jeu donnera sa valeur, et `MaxHealth`
+     sera calibré dessus. PV non sauvegardés (v1, assumé).

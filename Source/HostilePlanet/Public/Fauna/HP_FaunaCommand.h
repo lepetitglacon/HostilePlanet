@@ -25,9 +25,10 @@ class UCommandSender;
  *   /fauna groups on|off     allume le peuplement numerique : un groupe resident par spawner
  *                            hostile connu, rempli de mobs en RAM ; naissances lentes vers la cible
  *   /fauna groups cull <n>   retire n records — prouve la perte, puis on OBSERVE la repopulation
- *   /fauna window [on|off]   la fenetre d'instanciation (#73) : les groupes proches deviennent des
- *                            acteurs SANS controller, sous budget (ms) ; s'eloigner re-absorbe.
- *                            Sans argument : etat, formes, cout estime
+ *   /fauna window [on|off]   la fenetre d'instanciation (#73), trois paliers : < 100 m = VANILLA
+ *                            (possede par l'IA du jeu, attaque), 100-250 m = VISUAL (dessine, en
+ *                            boids, sans controller), au-dela = numerique. Le tout sous budget
+ *                            (ms) ; s'eloigner re-absorbe. Sans argument : etat, formes, cout
  *   /fauna steer [off]       pilote les creatures `bench noai` vers TOI, en boids (#76) — la
  *                            preuve que des creatures sans controller avancent en formation
  *   /fauna on | off          allume l'inventaire des spawners (delegues + balayage 5 s)

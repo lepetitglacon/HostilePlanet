@@ -267,7 +267,10 @@ public:
 	bool IsWindowEnabled() const { return bWindowEnabled; }
 
 	/** Répartition des formes, toujours DÉRIVÉE des records — jamais des compteurs. */
-	void GetFormCounts(int32& OutNumeric, int32& OutVisual, int32& OutInstantiated) const;
+	void GetFormCounts(int32& OutNumeric, int32& OutVisual, int32& OutInstantiated, int32& OutVanilla) const;
+
+	/** Poids (ms) d'une forme au barème du budget. */
+	float GetFormCostMs(EHP_MobForm Form) const;
 
 	/** Coût estimé (ms) des acteurs vivants, au barème du budget. */
 	float GetEstimatedCostMs() const;
@@ -291,12 +294,12 @@ public:
 	float DeinstantiateDelay = 10.f;
 
 	/**
-	 * Distance (cm) joueur→mob en deçà de laquelle un mob promu est `Instantiated` (animé) plutôt
-	 * que `Visual`. Hypothèse de #76 : une créature qui glisse sans animer est invisible au-delà de
-	 * ~150 m — c'est un choix esthétique, il se juge en jouant, d'où le réglage.
+	 * Distance (cm) joueur→mob en deçà de laquelle un mob devient `Vanilla` : possédé par l'IA du
+	 * jeu, il attaque et se déplace comme une créature normale. Les trois paliers (validés en jeu,
+	 * 2026-08-07) : < 100 m = vanilla complet, 100–250 m = `Visual` en boids, au-delà = numérique.
 	 */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HostilePlanet|Fauna|Window")
-	float AnimateDistance = 15000.f;
+	float VanillaDistance = 10000.f;
 
 	/**
 	 * L'enveloppe, en millisecondes de frame estimées. UNE enveloppe et pas deux plafonds : elle
@@ -309,6 +312,10 @@ public:
 	/** Poids (ms) d'un mob animé sans controller — le haut de la fourchette mesurée en #70. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HostilePlanet|Fauna|Window")
 	float InstantiatedCostMs = 0.014f;
+
+	/** Poids (ms) d'un mob vanilla complet, controller compris — mesuré en #70. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HostilePlanet|Fauna|Window")
+	float VanillaCostMs = 0.232f;
 
 	/** Poids (ms) d'un mob dessiné sans animation (#70). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HostilePlanet|Fauna|Window")

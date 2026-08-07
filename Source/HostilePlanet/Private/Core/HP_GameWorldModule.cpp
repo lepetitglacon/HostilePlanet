@@ -22,6 +22,7 @@
 #include "Waves/HP_WaveSubsystem.h"
 #include "Fauna/HP_FaunaCommand.h"
 #include "Fauna/HP_FaunaDirector.h"
+#include "UI/HP_PanelCommand.h"
 
 UHP_GameWorldModule::UHP_GameWorldModule()
 {
@@ -41,6 +42,7 @@ UHP_GameWorldModule::UHP_GameWorldModule()
 	mChatCommands.Add(AHP_HudCommand::StaticClass()); // /hud -> HUD de debug extensible : chaque système y déclare sa section
 	mChatCommands.Add(AHP_WaveCommand::StaticClass()); // /wave -> vagues qui voyagent hors champ (#50/#51)
 	mChatCommands.Add(AHP_FaunaCommand::StaticClass()); // /fauna -> le mod reprend l'autorite sur la faune (#67/#69)
+	mChatCommands.Add(AHP_PanelCommand::StaticClass()); // /panel -> panneau de dev a onglets : le HUD, mais cliquable
 
 	// Chaîne buildable du nid : SML remonte tout seul recette + descripteur depuis le schematic
 	// (AutoRegisterSchematicReferences) -> une ligne pour Schematic -> Recipe -> Descriptor -> Buildable.

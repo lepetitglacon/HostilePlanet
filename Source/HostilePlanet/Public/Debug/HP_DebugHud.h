@@ -53,6 +53,16 @@ public:
 	/** Texte complet du panneau, recomposé à chaque frame par le widget. */
 	static FText BuildText();
 
+	/**
+	 * Lignes d'UNE seule section, telles que son fournisseur les produit. Vide si la clé est
+	 * inconnue ou si la section n'a rien à dire.
+	 *
+	 * Sert au panneau de dev (FHP_DevPanel), qui donne un onglet à chaque section. On ignore
+	 * volontairement `bEnabled` ici : `/hud <section> off` sert à désencombrer l'overlay permanent,
+	 * pas à vider un onglet qu'on vient d'ouvrir exprès pour le lire.
+	 */
+	static void BuildSectionLines(FName Key, TArray<FString>& OutLines);
+
 	/** Retire le widget du viewport (fin de partie). */
 	static void Shutdown();
 };

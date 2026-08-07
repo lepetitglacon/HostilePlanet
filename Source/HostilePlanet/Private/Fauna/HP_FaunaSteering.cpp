@@ -89,9 +89,10 @@ void HP_FaunaSteering::Steer(TArrayView<FHP_SteeringAgent> Agents, const FVector
 			Desired += Alignment * Params.AlignmentWeight + Cohesion * Params.CohesionWeight;
 		}
 
-		if (Destination)
+		const FVector* Target = Agent.bUseSeekTarget ? &Agent.SeekTarget : Destination;
+		if (Target)
 		{
-			const FVector ToDest = *Destination - P;
+			const FVector ToDest = *Target - P;
 			const float Dist = ToDest.Size();
 			if (Dist > 1.f)
 			{

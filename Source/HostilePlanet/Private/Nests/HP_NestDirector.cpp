@@ -731,6 +731,20 @@ void AHP_NestDirector::PromoteWorldSpawners()
 	{
 		PromotedCount += Promoted;
 	}
+
+	// Les corps frappables se posent au rythme de la promotion : un nid déjà promu dont la cellule
+	// vient de recharger a perdu son corps (EndPlay), ce passage le lui rend. C'est aussi ici — et
+	// pas dans le BeginPlay du composant — que `bFromWorldSpawner` est déjà posé.
+	if (UHP_NestComponent::bNestBodiesEnabled)
+	{
+		for (const TWeakObjectPtr<UHP_NestComponent>& Weak : UHP_NestComponent::GetAll())
+		{
+			if (UHP_NestComponent* Nest = Weak.Get())
+			{
+				Nest->EnsureBody();
+			}
+		}
+	}
 }
 
 void AHP_NestDirector::AccumulateTick()

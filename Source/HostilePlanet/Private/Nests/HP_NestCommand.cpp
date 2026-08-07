@@ -20,7 +20,7 @@
 AHP_NestCommand::AHP_NestCommand()
 {
 	CommandName = TEXT("nest");
-	Usage = FText::FromString(TEXT("/nest spawn [type] | list | force | clear | unlock | attack | kill | biome | grudge [n] | pop [min] [max] | scan | debug show | director on|off | auto on|off | strength <n> [all] | faction <f> [all]"));
+	Usage = FText::FromString(TEXT("/nest spawn [type] | list | force | clear | unlock | attack | kill | biome | grudge [n] | pop [min] [max] | scan | debug show | director on|off | auto on|off | body on|off | strength <n> [all] | faction <f> [all]"));
 	MinNumberOfArguments = 1;
 	bOnlyUsableByPlayer = true;
 
@@ -96,6 +96,20 @@ EExecutionStatus AHP_NestCommand::ExecuteCommand_Implementation(UCommandSender* 
 		                                           : (Arguments[1].ToLower() == TEXT("on") || Arguments[1] == TEXT("1"));
 		UHP_NestComponent::bAccumulationEnabled = bEnable;
 		Sender->SendChatMessage(bEnable ? TEXT("Accumulation des nids ON.") : TEXT("Accumulation des nids FIGEE."),
+			FLinearColor::Green);
+		return EExecutionStatus::COMPLETED;
+	}
+	if (SubCommand == TEXT("body"))
+	{
+		// Le corps frappable des nids (chemin legitime de destruction). OFF n'efface pas les corps
+		// deja poses — ils partiront avec leur cellule ; ON les fait reapparaitre au tourniquet de
+		// promotion (~5 s).
+		const bool bEnable = (Arguments.Num() < 2) ? !UHP_NestComponent::bNestBodiesEnabled
+		                                           : (Arguments[1].ToLower() == TEXT("on") || Arguments[1] == TEXT("1"));
+		UHP_NestComponent::bNestBodiesEnabled = bEnable;
+		Sender->SendChatMessage(bEnable
+			? TEXT("Corps de nids ON : chaque nid promu recoit son monticule frappable (~5 s).")
+			: TEXT("Corps de nids OFF : plus de nouveaux corps (les poses partiront avec leur cellule)."),
 			FLinearColor::Green);
 		return EExecutionStatus::COMPLETED;
 	}

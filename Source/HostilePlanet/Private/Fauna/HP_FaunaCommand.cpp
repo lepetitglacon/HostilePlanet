@@ -117,12 +117,12 @@ EExecutionStatus AHP_FaunaCommand::HandleWindow(UCommandSender* Sender, const TA
 	// Sans argument : l'etat et les formes — c'est la ligne qu'on lit en boucle pendant les tests.
 	if (Arguments.Num() < 2)
 	{
-		int32 NumNumeric = 0, NumVisual = 0, NumInstantiated = 0;
-		Fauna->GetFormCounts(NumNumeric, NumVisual, NumInstantiated);
+		int32 NumNumeric = 0, NumVisual = 0, NumInstantiated = 0, NumVanilla = 0;
+		Fauna->GetFormCounts(NumNumeric, NumVisual, NumInstantiated, NumVanilla);
 		Sender->SendChatMessage(FString::Printf(
-			TEXT("Fenetre : %s — %d numeriques, %d visuels, %d animes — cout estime %.2f/%.1f ms — %d detruits par le jeu."),
+			TEXT("Fenetre : %s — %d numeriques, %d visuels, %d vanilla — cout estime %.2f/%.1f ms — %d detruits par le jeu."),
 			Fauna->IsWindowEnabled() ? TEXT("ACTIVE") : TEXT("ETEINTE (/fauna window on)"),
-			NumNumeric, NumVisual, NumInstantiated,
+			NumNumeric, NumVisual, NumVanilla,
 			Fauna->GetEstimatedCostMs(), Fauna->FrameBudgetMs,
 			Fauna->GetExternallyDestroyedCount()), FLinearColor::White);
 		return EExecutionStatus::COMPLETED;

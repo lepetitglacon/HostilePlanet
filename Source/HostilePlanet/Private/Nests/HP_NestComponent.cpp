@@ -1,5 +1,6 @@
 #include "Nests/HP_NestComponent.h"
 
+#include "Nests/HP_NestBody.h"
 #include "Nests/HP_NestDirector.h"
 #include "Threat/HP_ThreatSubsystem.h"
 #include "Waves/HP_WaveSubsystem.h"
@@ -11,6 +12,7 @@
 
 TArray<TWeakObjectPtr<UHP_NestComponent>> UHP_NestComponent::ActiveNests;
 bool UHP_NestComponent::bAccumulationEnabled = true;
+bool UHP_NestComponent::bNestBodiesEnabled = true;
 
 UHP_NestComponent::UHP_NestComponent()
 {
@@ -148,7 +150,45 @@ void UHP_NestComponent::EndPlay(const EEndPlayReason::Type EndPlayReason)
 		return !Weak.IsValid() || Weak.Get() == this;
 	});
 
+	// Le corps suit la cellule de son nid : le laisser derriere donnerait des monticules
+	// frappables dont le nid n'existe plus.
+	DestroyBody();
+
 	Super::EndPlay(EndPlayReason);
+}
+
+void UHP_NestComponent::EnsureBody()
+{
+	if (!bNestBodiesEnabled || Body.IsValid() || !bFromWorldSpawner)
+	{
+		return; // les nids POSES par le joueur ont deja un batiment pour corps
+	}
+
+	UWorld* World = GetWorld();
+	if (!World)
+	{
+		return;
+	}
+
+	// Orientation aleatoire : cinquante monticules alignes plein nord se liraient comme un copier-
+	// coller. Spawn NU (PersistentLevel) : c'est l'EndPlay du composant qui gere sa duree de vie.
+	const FTransform BodyTransform(
+		FRotator(0.f, FMath::FRandRange(0.f, 360.f), 0.f), GetNestLocation());
+	AHP_NestBody* NewBody = World->SpawnActor<AHP_NestBody>(AHP_NestBody::StaticClass(), BodyTransform);
+	if (NewBody)
+	{
+		NewBody->SetOwningNest(this);
+		Body = NewBody;
+	}
+}
+
+void UHP_NestComponent::DestroyBody()
+{
+	if (AHP_NestBody* ExistingBody = Body.Get())
+	{
+		ExistingBody->Destroy();
+	}
+	Body = nullptr;
 }
 
 FVector UHP_NestComponent::GetNestLocation() const

@@ -22,8 +22,15 @@ enum class EHP_MobForm : uint8
 	Numeric,
 	/** Acteur au mesh dessiné, ni controller ni animation : la chair des hordes (#76). */
 	Visual,
-	/** Acteur animé qui combat — toujours SANS controller, c'est lui qui coûte 87 % du budget (#70). */
+	/** Acteur animé SANS controller (forme historique, en voie de disparition — voir `Vanilla`). */
 	Instantiated,
+	/**
+	 * Acteur POSSÉDÉ par l'IA du jeu : comportement vanilla complet — aggro, attaques,
+	 * déplacements du behavior tree. La forme de combat au contact (< ~100 m), et la plus chère
+	 * (0,232 ms mesurés, #70) : c'est l'enveloppe en ms qui en limite le nombre, ~25 à budget
+	 * plein. ⚠️ AJOUTÉE EN FIN d'enum : les valeurs précédentes sont sauvegardées.
+	 */
+	Vanilla,
 };
 
 /**

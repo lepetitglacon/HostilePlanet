@@ -29,6 +29,14 @@ struct FHP_SteeringAgent
 	FVector Position = FVector::ZeroVector;
 	FVector Velocity = FVector::ZeroVector;
 	FVector DesiredVelocity = FVector::ZeroVector;
+
+	/**
+	 * Cible PERSONNELLE de cet agent — prioritaire sur la destination commune de la passe quand
+	 * `bUseSeekTarget` est levé. C'est ce qui permet à un troupeau résident de vaquer (une orbite
+	 * par mob) au lieu de converger en tas vers un point unique.
+	 */
+	FVector SeekTarget = FVector::ZeroVector;
+	bool bUseSeekTarget = false;
 };
 
 /**

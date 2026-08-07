@@ -443,3 +443,8 @@ une régression de ciblage serait indistinguable d'une erreur de renommage.
      observée 300→273 entre deux commandes) → désarmé pour tout bench ; et l'offset de formation
      garde un Z aplati à la ré-absorption — un acteur tombé (sol déchargé) aurait enterré son point
      de respawn sous le terrain, sol introuvable à jamais.
+- 2026-08-07 — **`/hp on|off`, l'interrupteur maître** (demande d'ergonomie : quatre commandes par
+  session, c'était le prix de la convention « tout éteint »). Bascule ensemble inventaire, coupure
+  vanilla, peuplement et fenêtre ; **retenu en sauvegarde** (`bMasterEnabled`, SaveGame) et réarmé
+  seul 2 s après BeginPlay — jamais dans PostLoadGame. Les leviers fins `/fauna` restent l'outil de
+  bisection ; `/hp` sans argument affiche l'état des quatre.

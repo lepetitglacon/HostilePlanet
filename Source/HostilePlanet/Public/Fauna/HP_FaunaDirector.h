@@ -128,6 +128,18 @@ public:
 	/** Un appel de spawn vient d'être annulé. `bSingle` distingue les deux points d'entrée. */
 	void NotifyVanillaSpawnBlocked(bool bSingle);
 
+	// --- Interrupteur maître (`/hp on|off`) ------------------------------------
+	// La convention « tout démarre éteint » a payé sa dette de bisection ; taper quatre commandes
+	// à chaque session est le prix qu'on ne veut plus payer. Le maître bascule TOUS les leviers de
+	// la faune d'un coup, et il est SAUVEGARDÉ : une fois par partie, plus jamais ensuite — au
+	// rechargement, il se réarme seul (2 s après BeginPlay, jamais dans PostLoadGame). Les leviers
+	// fins restent : `/hp off` puis l'allumage brique par brique redonne l'outil de bisection.
+
+	/** Bascule inventaire + coupure vanilla + peuplement + fenêtre, et retient le choix en sauvegarde. */
+	void SetMasterEnabled(bool bEnabled);
+
+	bool IsMasterEnabled() const { return bMasterEnabled; }
+
 	// --- Pilotage (`/fauna`) ---------------------------------------------------
 
 	/** Allume/éteint l'inventaire : délégués + balayage périodique. Éteint, le director ne fait RIEN. */
@@ -540,6 +552,15 @@ private:
 
 	/** Interrupteur du système fenêtre. Runtime pur, pas sauvegardé : se rallume à la main. */
 	bool bWindowEnabled = false;
+
+	/** L'état du maître, et LUI est sauvegardé : le choix du joueur survit au rechargement. */
+	UPROPERTY(SaveGame)
+	bool bMasterEnabled = false;
+
+	/** Applique (ou retire) les quatre leviers du maître, sans toucher au drapeau sauvegardé. */
+	void ApplyMasterLevers(bool bEnabled);
+
+	FTimerHandle MasterArmTimerHandle;
 
 	// --- Télémétrie (2026-08-07) : « steer ne fait rien » et « pas de respawn » partagent le même
 	// organe (le Tick). Ces compteurs existent pour que le LOG désigne le maillon cassé au lieu de

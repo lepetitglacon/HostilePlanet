@@ -270,12 +270,29 @@ void AHP_FaunaDirector::BeginPlay()
 	{
 		World->GetTimerManager().SetTimer(
 			CountTimerHandle, this, &AHP_FaunaDirector::CountTick, 1.f, /*bLoop=*/true);
+
+		// Le maître sauvegardé se réarme SEUL — mais pas dans BeginPlay même : l'allumage touche
+		// des subsystems du jeu pendant que le monde finit de se mettre en place. Deux secondes
+		// plus tard tout le monde est là (même délai que la promotion des nids).
+		if (bMasterEnabled)
+		{
+			World->GetTimerManager().SetTimer(MasterArmTimerHandle,
+				FTimerDelegate::CreateWeakLambda(this, [this]()
+				{
+					UE_LOG(LogHPFauna, Log, TEXT("[HP] Fauna: maitre sauvegarde ON — reallumage automatique."));
+					ApplyMasterLevers(true);
+				}),
+				2.f, /*bLoop=*/false);
+		}
 	}
 
 	CountTick();
 	RefreshHudCache();
 
-	UE_LOG(LogHPFauna, Log, TEXT("[HP] Fauna director pret, INERTE (bActive=false). /fauna on pour demarrer l'inventaire."));
+	UE_LOG(LogHPFauna, Log, TEXT("[HP] Fauna director pret, %s"),
+		bMasterEnabled
+			? TEXT("maitre sauvegarde ON (reallumage dans 2 s).")
+			: TEXT("INERTE. /hp on pour tout allumer, /fauna pour les leviers fins."));
 
 	// Si quelqu'un a mis bActive=true dans les defaults, on respecte — mais en le disant.
 	if (bActive)
@@ -307,9 +324,43 @@ void AHP_FaunaDirector::EndPlay(const EEndPlayReason::Type EndPlayReason)
 		World->GetTimerManager().ClearTimer(GrowthTimerHandle);
 		World->GetTimerManager().ClearTimer(WindowTimerHandle);
 		World->GetTimerManager().ClearTimer(SyncTimerHandle);
+		World->GetTimerManager().ClearTimer(MasterArmTimerHandle);
 	}
 
 	Super::EndPlay(EndPlayReason);
+}
+
+void AHP_FaunaDirector::SetMasterEnabled(bool bEnabled)
+{
+	// Le drapeau d'abord, les leviers ensuite : si un levier plante, la sauvegarde retiendra quand
+	// même l'intention du joueur, et le prochain chargement retentera — ce qui rend le crash
+	// reproductible au lieu de le faire disparaître derrière un état à moitié appliqué.
+	bMasterEnabled = bEnabled;
+	ApplyMasterLevers(bEnabled);
+	UE_LOG(LogHPFauna, Log, TEXT("[HP] Fauna: maitre %s (retenu en sauvegarde)."),
+		bEnabled ? TEXT("ON") : TEXT("OFF"));
+}
+
+void AHP_FaunaDirector::ApplyMasterLevers(bool bEnabled)
+{
+	if (bEnabled)
+	{
+		// L'ordre du flux de test manuel : couper le jeu, connaître les spawners, peupler,
+		// matérialiser.
+		SetVanillaSpawnEnabled(false);
+		SetActive(true);
+		SetPopulateGroups(true);
+		SetWindowEnabled(true);
+	}
+	else
+	{
+		// L'ordre inverse : rendre les acteurs au numérique d'abord, rendre le spawn au jeu en
+		// dernier.
+		SetWindowEnabled(false);
+		SetPopulateGroups(false);
+		SetActive(false);
+		SetVanillaSpawnEnabled(true);
+	}
 }
 
 void AHP_FaunaDirector::SetActive(bool bNewActive)
@@ -1925,6 +1976,9 @@ TArray<FString> AHP_FaunaDirector::GetReport() const
 
 	Lines.Add(FString::Printf(TEXT("director : %s — %d balayages"),
 		bActive ? TEXT("ACTIF") : TEXT("INERTE (/fauna on)"), SweepCount));
+
+	Lines.Add(FString::Printf(TEXT("maitre : %s"),
+		bMasterEnabled ? TEXT("ON (sauvegarde — se rearme au chargement)") : TEXT("OFF (/hp on pour tout allumer)")));
 
 	// Le compte de créatures VIVANTES est ce qui répond à la question de #68 : le plafond du jeu
 	// (`mMaxNumCreatures = 20`) s'applique-t-il à nos spawns ? Après `/fauna bench 50`, si ce nombre

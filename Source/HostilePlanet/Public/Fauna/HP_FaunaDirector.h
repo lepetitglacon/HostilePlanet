@@ -541,6 +541,22 @@ private:
 	/** Interrupteur du système fenêtre. Runtime pur, pas sauvegardé : se rallume à la main. */
 	bool bWindowEnabled = false;
 
+	// --- Télémétrie (2026-08-07) : « steer ne fait rien » et « pas de respawn » partagent le même
+	// organe (le Tick). Ces compteurs existent pour que le LOG désigne le maillon cassé au lieu de
+	// nous laisser deviner — même philosophie que /fauna diag.
+
+	uint64 TickCount = 0;
+
+	float LastTickTime = -1.f;
+
+	/** Armé par SetSteerTest : le premier SteerTick loggue l'état complet d'une créature pilotée. */
+	bool bSteerDiagPending = false;
+
+	int32 SpawnedTotal = 0;
+	int32 SpawnFailNoGround = 0;
+	int32 SpawnFailClass = 0;
+	int32 ReabsorbedTotal = 0;
+
 	/** Les acteurs vivants du director, par id de mob. Weak : le registre n'empêche rien de mourir. */
 	TMap<uint64, TWeakObjectPtr<AFGCreature>> InstancedMobs;
 

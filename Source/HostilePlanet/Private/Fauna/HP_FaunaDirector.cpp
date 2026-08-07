@@ -135,6 +135,39 @@ namespace
 			Creature->GetWorldTimerManager().ClearTimer(*Handle);
 		}
 	}
+
+	/**
+	 * Prépare une créature SANS controller à être déplacée par le director.
+	 *
+	 * Trois verrous, tous nécessaires, tous trouvés en cherchant pourquoi « ça ne bouge pas » :
+	 * - `bRunPhysicsWithNoController` : sans lui le moteur jette l'entrée d'un pawn non possédé ;
+	 * - le tick du movement component, que le jeu peut couper pour les créatures non possédées ;
+	 * - le mode de mouvement : il n'est initialisé qu'à la POSSESSION — jamais possédé = jamais
+	 *   de mode, et `PerformMovement` ne fait rien en MOVE_None.
+	 */
+	void EnableUnpossessedMovement(AFGCreature* Creature)
+	{
+		UCharacterMovementComponent* Movement = IsValid(Creature) ? Creature->GetCharacterMovement() : nullptr;
+		if (!Movement)
+		{
+			return;
+		}
+		Movement->bRunPhysicsWithNoController = true;
+		Movement->SetComponentTickEnabled(true);
+		Movement->SetDefaultMovementMode();
+	}
+
+	/** Nom court d'une clé de groupe (le nom d'objet), pour les logs. */
+	FString ShortGroupKey(const FName& Key)
+	{
+		FString Short = Key.ToString();
+		int32 DotIndex = INDEX_NONE;
+		if (Short.FindLastChar(TEXT('.'), DotIndex))
+		{
+			Short.MidInline(DotIndex + 1);
+		}
+		return Short;
+	}
 }
 
 AHP_FaunaDirector::AHP_FaunaDirector()
@@ -650,16 +683,16 @@ int32 AHP_FaunaDirector::SpawnBenchmarkCreatures(const FVector& Center, int32 Co
 			Creature->SetActorTickEnabled(false);
 		}
 
+		// Le timer d'orphelin mangeait les créatures de bench en ~60 s (observé : 300 -> 273 -> 271
+		// perdues entre deux commandes) : un bench qui fond ne mesure rien, et un test de pilotage
+		// encore moins. Désarmé pour TOUTES les créatures de bench.
+		ClearOrphanTimer(Creature);
+
 		// Enrôlée pour le pilotage de test (étape 3) : sans controller, seule une commande
 		// `/fauna steer` peut la faire bouger — c'est exactement ce qu'on veut prouver.
-		// `bRunPhysicsWithNoController` est indispensable : sans lui le moteur jette l'entrée
-		// d'un pawn non possédé, et le pilotage « ne fait rien » (vécu).
 		if (Has(EHP_BenchStrip::NoAI))
 		{
-			if (UCharacterMovementComponent* Movement = Creature->GetCharacterMovement())
-			{
-				Movement->bRunPhysicsWithNoController = true;
-			}
+			EnableUnpossessedMovement(Creature);
 			SteerTestCreatures.Add(Creature);
 		}
 
@@ -1038,6 +1071,14 @@ void AHP_FaunaDirector::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
 
+	// Ces deux valeurs existent pour /fauna diag : « tick = 0 » et « il tourne mais rien ne
+	// bouge » sont deux enquêtes complètement différentes.
+	++TickCount;
+	if (const UWorld* World = GetWorld())
+	{
+		LastTickTime = World->GetTimeSeconds();
+	}
+
 	if (bWindowEnabled)
 	{
 		ProcessSpawnQueue();
@@ -1179,6 +1220,10 @@ void AHP_FaunaDirector::EvaluateWindows()
 			{
 				Group.bInWindow = true;
 				Group.OutOfWindowSince = -1.f;
+				// Rare (une fois par approche) : le log raconte ainsi tout le cycle de vie d'une
+				// fenêtre, et « pas de respawn » devient lisible d'un grep.
+				UE_LOG(LogHPFauna, Log, TEXT("[HP] Fauna: groupe %s ENTRE dans la fenetre (%.0f m, %d mobs)."),
+					*ShortGroupKey(Group.Key), Dist / 100.f, Group.Mobs.Num());
 			}
 		}
 		else if (Dist > ExitDistance)
@@ -1191,6 +1236,7 @@ void AHP_FaunaDirector::EvaluateWindows()
 			{
 				// La ré-absorption n'est PAS une optimisation : sans elle, le timer d'orphelin du
 				// jeu ferait fondre la population (observé, 1500 -> 1140 tout seuls).
+				int32 Reabsorbed = 0;
 				for (FHP_MobRecord& Record : Group.Mobs)
 				{
 					if (Record.Form == EHP_MobForm::Numeric)
@@ -1200,9 +1246,12 @@ void AHP_FaunaDirector::EvaluateWindows()
 					CostMs -= (Record.Form == EHP_MobForm::Instantiated) ? InstantiatedCostMs : VisualCostMs;
 					TWeakObjectPtr<AFGCreature>* Weak = InstancedMobs.Find(Record.Id);
 					ReabsorbMob(Group, Record, Weak ? Weak->Get() : nullptr);
+					++Reabsorbed;
 				}
 				Group.bInWindow = false;
 				Group.OutOfWindowSince = -1.f;
+				UE_LOG(LogHPFauna, Log, TEXT("[HP] Fauna: groupe %s SORT de la fenetre (%.0f m) — %d re-absorbes."),
+					*ShortGroupKey(Group.Key), Dist / 100.f, Reabsorbed);
 			}
 		}
 		else
@@ -1362,6 +1411,7 @@ AFGCreature* AHP_FaunaDirector::SpawnMobActor(FHP_CreatureGroup& Group, FHP_MobR
 	UClass* SpeciesClass = SpeciesTable[Record.SpeciesIndex].LoadSynchronous();
 	if (!SpeciesClass)
 	{
+		++SpawnFailClass;
 		UE_LOG(LogHPFauna, Warning, TEXT("[HP] Fauna: classe d'espece %d introuvable (%s)."),
 			Record.SpeciesIndex, *SpeciesTable[Record.SpeciesIndex].ToString());
 		return nullptr;
@@ -1373,6 +1423,7 @@ AFGCreature* AHP_FaunaDirector::SpawnMobActor(FHP_CreatureGroup& Group, FHP_MobR
 	{
 		// Le plus souvent une cellule non chargée : on n'insiste pas, l'évaluation suivante
 		// retentera. Spawner sans sol, c'est naître en l'air ou dans la roche.
+		++SpawnFailNoGround;
 		return nullptr;
 	}
 
@@ -1405,13 +1456,8 @@ AFGCreature* AHP_FaunaDirector::SpawnMobActor(FHP_CreatureGroup& Group, FHP_MobR
 	}
 	Tag->RegisterComponent();
 
-	// Sans controller, le CharacterMovementComponent IGNORE l'entrée de mouvement
-	// (`ControlledCharacterMove` est court-circuité par le moteur) : ce drapeau est ce qui rend
-	// les boids possibles. Trouvé en jeu — sans lui, `/fauna steer` « ne fait rien ».
-	if (UCharacterMovementComponent* Movement = Creature->GetCharacterMovement())
-	{
-		Movement->bRunPhysicsWithNoController = true;
-	}
+	// Les trois verrous du mouvement sans controller — voir EnableUnpossessedMovement.
+	EnableUnpossessedMovement(Creature);
 
 	// Le timer d'orphelin supprimerait cette créature « sans spawner » en quelques dizaines de
 	// secondes (observé : 1500 -> 1140 tout seuls). Désarmé par reflection — voir ClearOrphanTimer
@@ -1453,6 +1499,7 @@ AFGCreature* AHP_FaunaDirector::SpawnMobActor(FHP_CreatureGroup& Group, FHP_MobR
 	ApplyFormToActor(Creature, Form);
 	Record.Form = Form;
 	InstancedMobs.Add(Record.Id, Creature);
+	++SpawnedTotal;
 
 	return Creature;
 }
@@ -1490,7 +1537,13 @@ void AHP_FaunaDirector::ReabsorbMob(FHP_CreatureGroup& Group, FHP_MobRecord& Rec
 	{
 		// Le record est déjà à jour au fil de l'eau (SyncInstancedTick) : il ne reste que l'état
 		// de l'instant. Rien à photographier, rien à reconstruire.
-		Record.FormationOffset = Creature->GetActorLocation() - Group.Position;
+		//
+		// ⚠️ L'offset est une donnée de FORMATION, donc 2D : le Z vient du trace au respawn. Garder
+		// le Z d'un acteur qui est tombé (sol déchargé sous ses pieds) enterrerait le point de
+		// respawn sous le terrain, et le trace ne trouverait plus jamais de sol.
+		FVector Offset = Creature->GetActorLocation() - Group.Position;
+		Offset.Z = 0.f;
+		Record.FormationOffset = Offset;
 		if (const UFGHealthComponent* Health = Creature->GetHealthComponent())
 		{
 			Record.Health = Health->GetCurrentHealth();
@@ -1503,6 +1556,7 @@ void AHP_FaunaDirector::ReabsorbMob(FHP_CreatureGroup& Group, FHP_MobRecord& Rec
 		InstancedMobs.Remove(Record.Id);
 	}
 	Record.Form = EHP_MobForm::Numeric;
+	++ReabsorbedTotal;
 }
 
 bool AHP_FaunaDirector::FindMobByActor(AActor* Actor, FHP_CreatureGroup*& OutGroup, FHP_MobRecord*& OutRecord)
@@ -1606,7 +1660,10 @@ void AHP_FaunaDirector::SyncInstancedTick()
 				continue;
 			}
 
-			Record.FormationOffset = Creature->GetActorLocation() - Group.Position;
+			// Z aplati : même règle que la ré-absorption — l'offset est une donnée de formation.
+			FVector Offset = Creature->GetActorLocation() - Group.Position;
+			Offset.Z = 0.f;
+			Record.FormationOffset = Offset;
 			if (const UFGHealthComponent* Health = Creature->GetHealthComponent())
 			{
 				Record.Health = Health->GetCurrentHealth();
@@ -1648,6 +1705,7 @@ void AHP_FaunaDirector::SetSteerTest(const FVector& Destination)
 {
 	SteerTestDestination = Destination;
 	bSteerTestActive = true;
+	bSteerDiagPending = true;
 	UpdateTickEnabled();
 	UE_LOG(LogHPFauna, Log, TEXT("[HP] Fauna: pilotage de test vers (%.0f, %.0f, %.0f) — %d creatures enrolees."),
 		Destination.X, Destination.Y, Destination.Z, GetSteerTestCreatureCount());
@@ -1718,6 +1776,25 @@ void AHP_FaunaDirector::SteerTick(float DeltaSeconds)
 			Agent.Velocity = Creature->GetVelocity();
 			Agents.Add(Agent);
 		}
+
+		// L'autopsie du « ça ne bouge pas » : l'état complet d'UNE créature pilotée, une fois par
+		// commande. Chaque champ correspond à un verrou déjà rencontré ou soupçonné.
+		if (bSteerDiagPending && Creatures.Num() > 0)
+		{
+			bSteerDiagPending = false;
+			const AFGCreature* Sample = Creatures[0];
+			const UCharacterMovementComponent* Movement = Sample->GetCharacterMovement();
+			UE_LOG(LogHPFauna, Log,
+				TEXT("[HP] Fauna steer diag: tick=%llu, mode=%d, tickCompMvt=%d, mvtActif=%d, physSansController=%d, controller=%s, vel=%.0f cm/s"),
+				TickCount,
+				Movement ? static_cast<int32>(Movement->MovementMode.GetValue()) : -1,
+				Movement ? (Movement->IsComponentTickEnabled() ? 1 : 0) : -1,
+				Movement ? (Movement->IsActive() ? 1 : 0) : -1,
+				Movement ? (Movement->bRunPhysicsWithNoController ? 1 : 0) : -1,
+				Sample->GetController() ? TEXT("OUI (?)") : TEXT("aucun"),
+				Sample->GetVelocity().Size());
+		}
+
 		Drive(Creatures, Agents, SteerTestDestination);
 	}
 
@@ -1882,6 +1959,10 @@ TArray<FString> AHP_FaunaDirector::GetReport() const
 		NumNumeric, NumVisual, NumInstantiated,
 		GetEstimatedCostMs(), FrameBudgetMs, PendingSpawns.Num(), ExternallyDestroyedCount));
 
+	Lines.Add(FString::Printf(
+		TEXT("  spawns %d (echecs : %d sans sol, %d classe), re-absorbes %d"),
+		SpawnedTotal, SpawnFailNoGround, SpawnFailClass, ReabsorbedTotal));
+
 	// Le compteur d'annulations est LA preuve que le hook est posé ET appelé. À zéro alors que le
 	// vanilla est coupé, deux lectures possibles — hook absent, ou aucun spawner n'a encore essayé —
 	// que seule l'exploration départage.
@@ -1927,6 +2008,19 @@ TArray<FString> AHP_FaunaDirector::GetDiagnostics() const
 
 	Lines.Add(FString::Printf(TEXT("fenetre : %s"),
 		bWindowEnabled ? TEXT("ON") : TEXT("OFF <-- CAUSE si tu attends des creatures instanciees (/fauna window on)")));
+
+	// Le maillon commun du pilotage et de la file de spawn : s'il ne bat pas, RIEN d'autre ne peut
+	// marcher, et c'est la premiere chose a regarder.
+	const UWorld* DiagWorld = GetWorld();
+	const float SinceTick = (DiagWorld && LastTickTime >= 0.f) ? (DiagWorld->GetTimeSeconds() - LastTickTime) : -1.f;
+	Lines.Add(FString::Printf(TEXT("tick du director : %llu battements%s"),
+		TickCount,
+		(TickCount == 0)
+			? TEXT("  <-- CAUSE si steer/fenetre sont ON (le tick ne tourne pas)")
+			: *FString::Printf(TEXT(" (dernier il y a %.1f s)"), SinceTick)));
+
+	Lines.Add(FString::Printf(TEXT("spawns fenetre : %d ok, %d sans sol, %d classe introuvable, %d re-absorbes"),
+		SpawnedTotal, SpawnFailNoGround, SpawnFailClass, ReabsorbedTotal));
 
 	// La reflection est le seul maillon qui peut casser silencieusement à une mise à jour du jeu :
 	// une propriété renommée, et le filet ne fait plus rien sans que rien ne le dise.

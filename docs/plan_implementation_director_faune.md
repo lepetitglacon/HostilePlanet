@@ -429,3 +429,17 @@ une régression de ciblage serait indistinguable d'une erreur de renommage.
      appelé que possédé) : `/fauna steer` « ne faisait rien ». Parade :
      `bRunPhysicsWithNoController = true` sur le `CharacterMovementComponent` de toute créature du
      director (spawns fenêtre + bench `noai`).
+- 2026-08-07 — deuxième passe de test : le drapeau seul n'a **pas** suffi (steer toujours mort), et
+  les mobs ré-absorbés ne réapparaissaient pas au retour. Trois réponses :
+  1. **`EnableUnpossessedMovement`** pose maintenant TROIS verrous : `bRunPhysicsWithNoController`,
+     le tick du movement component (que le jeu peut couper pour les non-possédés), et
+     `SetDefaultMovementMode()` — le mode n'est initialisé qu'à la POSSESSION, jamais possédé =
+     `MOVE_None` = `PerformMovement` ne fait rien. Lequel manquait : le prochain log le dira.
+  2. **Télémétrie décisive** : compteur de battements du Tick (`/fauna diag` — tick à 0 = rien ne
+     peut marcher), autopsie d'une créature pilotée au premier SteerTick (mode, ticks, controller,
+     vitesse — une ligne de log par commande steer), compteurs spawns ok/sans-sol/classe et
+     ré-absorptions (`/fauna list`, `diag`), logs ENTRE/SORT de fenêtre par groupe.
+  3. **Deux fuites colmatées** : le timer d'orphelin mangeait les créatures de BENCH (~60 s, fonte
+     observée 300→273 entre deux commandes) → désarmé pour tout bench ; et l'offset de formation
+     garde un Z aplati à la ré-absorption — un acteur tombé (sol déchargé) aurait enterré son point
+     de respawn sous le terrain, sol introuvable à jamais.

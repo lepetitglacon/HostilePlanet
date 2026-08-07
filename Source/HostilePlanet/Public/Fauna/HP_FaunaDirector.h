@@ -589,6 +589,13 @@ private:
 	FString AssaultOutcomeFlash;
 	float OutcomeFlashUntil = -1.f;
 
+	/**
+	 * Lignes de la section HUD `"waves"` (celle que le WaveSubsystem enregistrait — la clé survit
+	 * pour que le panel F7 et `/hud` retrouvent leur onglet). Recalculées à 1 Hz, servies à chaque
+	 * frame : le fournisseur Slate ne recompte jamais rien.
+	 */
+	TArray<FString> AssaultHudCache;
+
 	bool bAssaultDebugDraw = false;
 
 	/**

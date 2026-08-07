@@ -272,6 +272,14 @@ void AHP_FaunaDirector::BeginPlay()
 			Out.Append(FaunaHudCache);
 		}));
 
+	// La section « waves » a change de proprietaire a l'etape 7 mais garde sa CLE : le panel F7 et
+	// /hud la retrouvent la ou elle a toujours ete.
+	FHP_DebugHud::RegisterSection(TEXT("waves"), FHP_DebugSectionDelegate::CreateWeakLambda(
+		this, [this](TArray<FString>& Out)
+		{
+			Out.Append(AssaultHudCache);
+		}));
+
 	// Compteur toujours actif, meme director inerte : le benchmark en a besoin sans avoir a
 	// allumer l'inventaire des spawners.
 	if (UWorld* World = GetWorld())
@@ -313,6 +321,7 @@ void AHP_FaunaDirector::BeginPlay()
 void AHP_FaunaDirector::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
 	FHP_DebugHud::UnregisterSection(TEXT("fauna"));
+	FHP_DebugHud::UnregisterSection(TEXT("waves"));
 	FHP_AssaultBanner::Shutdown();
 
 	// Rendre les populations d'origine avant de partir, puis débrancher délégués et timer.
@@ -1271,6 +1280,10 @@ void AHP_FaunaDirector::UpdateAssaultBanner()
 	}
 
 	FHP_AssaultBanner::SetText(FString::Join(Lines, TEXT("\n")));
+
+	// La section HUD sert le rapport complet (etat, distances a la cible), le bandeau la version
+	// courte : deux publics, une seule source de verite.
+	AssaultHudCache = GetAssaultReport();
 }
 
 void AHP_FaunaDirector::PingLocation(const FVector& Location)

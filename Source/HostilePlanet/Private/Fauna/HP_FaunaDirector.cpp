@@ -1159,8 +1159,8 @@ void AHP_FaunaDirector::SetWindowEnabled(bool bEnabled)
 			World->GetTimerManager().SetTimer(
 				SyncTimerHandle, this, &AHP_FaunaDirector::SyncInstancedTick, 1.f, /*bLoop=*/true);
 		}
-		UE_LOG(LogHPFauna, Log, TEXT("[HP] Fauna: fenetre ON — budget %.1f ms, instanciation a %.0f m, animation a %.0f m."),
-			FrameBudgetMs, InstantiateDistance / 100.f, AnimateDistance / 100.f);
+		UE_LOG(LogHPFauna, Log, TEXT("[HP] Fauna: fenetre ON — budget %.1f ms, instanciation a %.0f m, vanilla a %.0f m."),
+			FrameBudgetMs, InstantiateDistance / 100.f, VanillaDistance / 100.f);
 	}
 	else
 	{

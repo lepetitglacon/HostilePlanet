@@ -4,6 +4,7 @@
 #include "Nests/HP_NestDirector.h"
 
 #include "Components/StaticMeshComponent.h"
+#include "Engine/EngineTypes.h" // FDamageEvent complet (le .h de AActor ne fait que le declarer)
 #include "Engine/StaticMesh.h"
 #include "UObject/ConstructorHelpers.h"
 

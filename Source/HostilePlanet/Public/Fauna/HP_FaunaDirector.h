@@ -365,14 +365,28 @@ public:
 	float AssaultArrivalRadius = 2000.f;
 
 	/**
-	 * Dégâts d'intégrité par créature et par seconde en résolution abstraite. Volontairement du
-	 * côté dur (DPS théorique du siège) : à recaler quand les deux modes auront été mesurés.
+	 * Dégâts d'intégrité par créature et par seconde en résolution abstraite.
+	 *
+	 * Recalé le 2026-08-08 : 13,3 (le DPS théorique du siège) rasait une base en secondes — « boom,
+	 * plus de base » vécu en jeu. À 2/s et 1500 PV par bâtiment, 6 mobs mettent ~2 min par machine :
+	 * un assaut hors champ laisse le temps de RENTRER, c'est tout son intérêt.
 	 */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HostilePlanet|Fauna|Assault")
-	float AbstractDamagePerCreaturePerSecond = 13.3f;
+	float AbstractDamagePerCreaturePerSecond = 2.f;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HostilePlanet|Fauna|Assault")
 	int32 MaxActiveAssaults = 8;
+
+	/**
+	 * Fenêtre d'instanciation des groupes d'ASSAUT (cm) — bien plus large que les résidents : une
+	 * attaque doit se VOIR venir (500 m), c'est toute la valeur du temps de trajet.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HostilePlanet|Fauna|Assault")
+	float AssaultInstantiateDistance = 50000.f;
+
+	/** Distance (cm) de passage en vanilla (combat) pour un mob d'assaut. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HostilePlanet|Fauna|Assault")
+	float AssaultVanillaDistance = 5000.f;
 
 	/**
 	 * Indice de phase (0-based) à partir duquel les nids attaquent AUTOMATIQUEMENT. Les cheats
@@ -551,6 +565,22 @@ private:
 
 	/** Bâtiment que la résolution abstraite doit taper dans cette cellule (priorité du siège, #47). */
 	AActor* FindAbstractTarget(const FIntPoint& Cell, int32& OutCandidates) const;
+
+	/** Recompose le texte du bandeau d'assaut (états, effectifs, distances) + l'issue en flash. */
+	void UpdateAssaultBanner();
+
+	/** Message système dans le chat du joueur local (alerte d'attaque). */
+	void BroadcastAlert(const FString& Line);
+
+	/**
+	 * Dernière alerte par CELLULE attaquée — le patron anti-spam d'Age of Empires : une alerte ne
+	 * repart pas tant qu'une autre est active dans la même zone (ici : même cellule, 30 s).
+	 */
+	TMap<FIntPoint, float> LastCellAlertTime;
+
+	/** Issue du dernier assaut terminé, affichée quelques secondes dans le bandeau. */
+	FString AssaultOutcomeFlash;
+	float OutcomeFlashUntil = -1.f;
 
 	bool bAssaultDebugDraw = false;
 

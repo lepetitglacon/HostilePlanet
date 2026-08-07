@@ -175,7 +175,7 @@ namespace
 		{
 			{ TEXT("Poser un nid"), TEXT("nest spawn") },
 			{ TEXT("Lister"),       TEXT("nest list") },
-			{ TEXT("Attaque !"),    TEXT("nest attack") },
+			{ TEXT("Lancer une wave"), TEXT("nest attack"), TEXT("Le nid le plus proche envoie sa fraction de jauge") },
 			{ TEXT("Forcer"),       TEXT("nest force") },
 			{ TEXT("Scan"),         TEXT("nest scan") },
 			{ TEXT("Biome"),        TEXT("nest biome") },

@@ -158,6 +158,9 @@ struct FHP_CreatureGroup
 	/** Le groupe est-il dans la fenêtre d'instanciation d'un joueur ? Se juge AU GROUPE, jamais au mob. */
 	bool bInWindow = false;
 
+	/** Bâtiments mis hors service par CET assaut (runtime) : décide de l'issue affichée (+/-). */
+	int32 BrokenByAssault = 0;
+
 	/**
 	 * Temps monde du moment où le groupe est sorti de la fenêtre (hystérésis dépassée), négatif si
 	 * dedans. La ré-absorption n'agit qu'après `DeinstantiateDelay` secondes hors fenêtre.

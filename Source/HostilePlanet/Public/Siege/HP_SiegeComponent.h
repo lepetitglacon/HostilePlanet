@@ -87,7 +87,7 @@ public:
 
 	/** Dégâts par coup. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HostilePlanet")
-	float AttackDamage = 20.f;
+	float AttackDamage = 100.f;
 
 	/** Délai (s) entre deux coups (rechargement). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HostilePlanet")

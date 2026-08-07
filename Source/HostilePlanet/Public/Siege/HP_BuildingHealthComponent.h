@@ -46,9 +46,16 @@ public:
 	/** Facteur de production (0-1) d'un bâtiment quelconque : 1 s'il n'a jamais été touché. */
 	static float GetProductionScaleOf(const AActor* Building);
 
-	/** Points d'intégrité à plein. Les dégâts et les réparations se comptent dans cette unité. */
+	/**
+	 * Points d'intégrité à plein. Les dégâts et les réparations se comptent dans cette unité.
+	 *
+	 * Rééquilibré le 2026-08-08 : 100 PV rendaient une machine détruisible en 2-3 coups — trop
+	 * brutal pour un jeu d'usine. Barème : un coup de mob = 100 (voir `AttackDamage`), une machine
+	 * de phase 1 (constructeur, mineur) = 1500, donc 15 coups. La résolution abstraite est calée
+	 * sur le même ordre (2/créature/s : ~2 min par machine à 6 assaillants).
+	 */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HostilePlanet")
-	float MaxHealth = 100.f;
+	float MaxHealth = 1500.f;
 
 	UFUNCTION(BlueprintPure, Category = "HostilePlanet")
 	float GetHealth() const { return CurrentHealth; }

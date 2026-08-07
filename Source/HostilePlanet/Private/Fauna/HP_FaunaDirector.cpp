@@ -2,6 +2,7 @@
 
 #include "Debug/HP_DebugHud.h"
 #include "Fauna/HP_FaunaHooks.h"
+#include "Fauna/HP_AssaultBanner.h"
 #include "Fauna/HP_FaunaSteering.h"
 #include "Fauna/HP_MobComponent.h"
 #include "Nests/HP_NestComponent.h" // IsHostileCreatureClass : seule la faune hostile se groupe
@@ -14,6 +15,7 @@
 #include "Creature/FGCreatureSpawner.h"
 #include "Creature/Enemy/FGEnemy.h"
 #include "FGCreatureSubsystem.h"
+#include "FGChatManager.h"
 #include "FGHealthComponent.h"
 
 #include "Components/SkeletalMeshComponent.h"
@@ -310,6 +312,7 @@ void AHP_FaunaDirector::BeginPlay()
 void AHP_FaunaDirector::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
 	FHP_DebugHud::UnregisterSection(TEXT("fauna"));
+	FHP_AssaultBanner::Shutdown();
 
 	// Rendre les populations d'origine avant de partir, puis débrancher délégués et timer.
 	if (bZeroSpawnerPopulation)
@@ -1111,11 +1114,16 @@ void AHP_FaunaDirector::AssaultTick(float DeltaSeconds)
 		}
 		FHP_CreatureGroup& Group = *GroupPtr;
 
-		// ANÉANTI — la mort retire les records un à un ; plus personne = l'alerte se ferme.
+		// ANÉANTI (COUNTERED) — la mort retire les records un à un ; plus personne = victoire.
 		if (Group.Mobs.Num() == 0)
 		{
 			UE_LOG(LogHPFauna, Log, TEXT("[HP] Assaut %s aneanti : le joueur (ou ses defenses) a gagne."),
 				*ShortGroupKey(Key));
+			AssaultOutcomeFlash = (Group.BrokenByAssault > 0)
+				? FString::Printf(TEXT("+ ASSAUT REPOUSSE (%d batiment(s) HS a reparer)"), Group.BrokenByAssault)
+				: TEXT("+ ASSAUT REPOUSSE");
+			OutcomeFlashUntil = (GetWorld() ? GetWorld()->GetTimeSeconds() : 0.f) + 10.f;
+			BroadcastAlert(AssaultOutcomeFlash);
 			Groups.Remove(Key);
 			RefreshHudCache();
 			continue;
@@ -1166,6 +1174,11 @@ void AHP_FaunaDirector::AssaultTick(float DeltaSeconds)
 			// créatures, les records retournent au groupe résident d'ancrage s'il existe encore.
 			UE_LOG(LogHPFauna, Log, TEXT("[HP] Assaut %s : rien a casser en (%d,%d) — %d survivants rentrent au nid."),
 				*ShortGroupKey(Key), Group.TargetCell.X, Group.TargetCell.Y, Group.Mobs.Num());
+			AssaultOutcomeFlash = (Group.BrokenByAssault > 0)
+				? FString::Printf(TEXT("- ASSAUT SUBI : %d batiment(s) hors service"), Group.BrokenByAssault)
+				: TEXT("~ l'assaut n'a rien trouve a attaquer");
+			OutcomeFlashUntil = (GetWorld() ? GetWorld()->GetTimeSeconds() : 0.f) + 10.f;
+			BroadcastAlert(AssaultOutcomeFlash);
 			if (FHP_CreatureGroup* Home = Groups.Find(Group.AnchorKey))
 			{
 				for (FHP_MobRecord& Record : Group.Mobs)
@@ -1181,8 +1194,91 @@ void AHP_FaunaDirector::AssaultTick(float DeltaSeconds)
 
 		if (UHP_BuildingHealthComponent* Health = UHP_BuildingHealthComponent::FindOrAdd(Target))
 		{
-			Health->ApplyDamage(AbstractDamagePerCreaturePerSecond * Group.Mobs.Num() * DeltaSeconds);
+			// L'alerte « base attaquee » ne SPAMME pas : une par cellule et par 30 s — le patron
+			// d'Age of Empires (une notification par zone tant que la precedente est chaude).
+			const float Now = GetWorld() ? GetWorld()->GetTimeSeconds() : 0.f;
+			float& LastAlert = LastCellAlertTime.FindOrAdd(Group.TargetCell, -1000.f);
+			if (Now - LastAlert > 30.f)
+			{
+				LastAlert = Now;
+				BroadcastAlert(FString::Printf(TEXT("!! BASE ATTAQUEE — secteur (%d,%d), %d assaillants"),
+					Group.TargetCell.X, Group.TargetCell.Y, Group.Mobs.Num()));
+			}
+
+			if (Health->ApplyDamage(AbstractDamagePerCreaturePerSecond * Group.Mobs.Num() * DeltaSeconds))
+			{
+				++Group.BrokenByAssault;
+				BroadcastAlert(FString::Printf(TEXT("!! %s HORS SERVICE (secteur %d,%d)"),
+					*Target->GetName(), Group.TargetCell.X, Group.TargetCell.Y));
+			}
 		}
+	}
+
+	UpdateAssaultBanner();
+}
+
+void AHP_FaunaDirector::UpdateAssaultBanner()
+{
+	const UWorld* World = GetWorld();
+	const float Now = World ? World->GetTimeSeconds() : 0.f;
+
+	TArray<FVector> Players;
+	GetPlayerPositions(Players);
+
+	TArray<FString> Lines;
+	for (const TPair<FName, FHP_CreatureGroup>& Pair : Groups)
+	{
+		const FHP_CreatureGroup& Group = Pair.Value;
+		if (Group.Role != EHP_GroupRole::Assault)
+		{
+			continue;
+		}
+
+		int32 LiveActors = 0;
+		for (const FHP_MobRecord& Record : Group.Mobs)
+		{
+			if (Record.Form != EHP_MobForm::Numeric)
+			{
+				++LiveActors;
+			}
+		}
+
+		const float ToTarget = FVector::Dist(Group.Position, Group.Destination);
+		const bool bArrived = (ToTarget <= AssaultArrivalRadius * 1.5f);
+		const TCHAR* State = (LiveActors > 0 || bArrived) ? TEXT("ATTACKING") : TEXT("INCOMING");
+
+		// La distance affichée est celle qui parle au joueur : l'assaut par rapport à LUI.
+		float ToPlayer = ToTarget;
+		if (Players.Num() > 0)
+		{
+			ToPlayer = TNumericLimits<float>::Max();
+			for (const FVector& P : Players)
+			{
+				ToPlayer = FMath::Min(ToPlayer, FVector::Dist(P, Group.Position));
+			}
+		}
+
+		Lines.Add(FString::Printf(TEXT("%s — %d mobs — %.0f m"), State, Group.Mobs.Num(), ToPlayer / 100.f));
+	}
+
+	if (OutcomeFlashUntil > Now && !AssaultOutcomeFlash.IsEmpty())
+	{
+		Lines.Add(AssaultOutcomeFlash);
+	}
+
+	FHP_AssaultBanner::SetText(FString::Join(Lines, TEXT("\n")));
+}
+
+void AHP_FaunaDirector::BroadcastAlert(const FString& Line)
+{
+	UE_LOG(LogHPFauna, Log, TEXT("[HP] %s"), *Line);
+
+	if (AFGChatManager* ChatManager = AFGChatManager::Get(const_cast<AHP_FaunaDirector*>(this)))
+	{
+		FChatMessageStruct Msg;
+		Msg.MessageText = FText::FromString(Line);
+		Msg.MessageType = EFGChatMessageType::CMT_SystemMessage;
+		ChatManager->AddChatMessageToReceived(Msg);
 	}
 }
 
@@ -1597,7 +1693,6 @@ void AHP_FaunaDirector::EvaluateWindows()
 	}
 
 	const float Now = World->GetTimeSeconds();
-	const float ExitDistance = InstantiateDistance * FMath::Max(HysteresisFactor, 1.f);
 
 	const auto MinDistTo = [&Players](const FVector& Location)
 	{
@@ -1629,9 +1724,15 @@ void AHP_FaunaDirector::EvaluateWindows()
 		FHP_CreatureGroup& Group = Pair.Value;
 		const float Dist = MinDistTo(Group.Position);
 
+		// Un assaut se VOIT venir de bien plus loin qu'un troupeau ne se materialise : les
+		// distances dependent du ROLE (decision 2026-08-08 — visible a 500 m, combat a 50 m).
+		const bool bIsAssault = (Group.Role == EHP_GroupRole::Assault);
+		const float EnterDistance = bIsAssault ? AssaultInstantiateDistance : InstantiateDistance;
+		const float ExitDistance = EnterDistance * FMath::Max(HysteresisFactor, 1.f);
+
 		if (!Group.bInWindow)
 		{
-			if (Dist < InstantiateDistance)
+			if (Dist < EnterDistance)
 			{
 				Group.bInWindow = true;
 				Group.OutOfWindowSince = -1.f;
@@ -1693,6 +1794,9 @@ void AHP_FaunaDirector::EvaluateWindows()
 	for (const FWindowedGroup& Windowed : InWindow)
 	{
 		FHP_CreatureGroup& Group = *Windowed.Group;
+		const float GroupVanillaDistance = (Group.Role == EHP_GroupRole::Assault)
+			? AssaultVanillaDistance
+			: VanillaDistance;
 
 		// 2a. Bascules de forme des acteurs VIVANTS, par mob, avec une marge anti-clignotement.
 		for (FHP_MobRecord& Record : Group.Mobs)
@@ -1716,11 +1820,11 @@ void AHP_FaunaDirector::EvaluateWindows()
 			EHP_MobForm Wanted;
 			if (Record.Form == EHP_MobForm::Vanilla)
 			{
-				Wanted = (MobDist > VanillaDistance * 1.2f) ? EHP_MobForm::Visual : EHP_MobForm::Vanilla;
+				Wanted = (MobDist > GroupVanillaDistance * 1.2f) ? EHP_MobForm::Visual : EHP_MobForm::Vanilla;
 			}
 			else
 			{
-				Wanted = (MobDist < VanillaDistance) ? EHP_MobForm::Vanilla : EHP_MobForm::Visual;
+				Wanted = (MobDist < GroupVanillaDistance) ? EHP_MobForm::Vanilla : EHP_MobForm::Visual;
 			}
 
 			if (Wanted == Record.Form)
@@ -1761,7 +1865,7 @@ void AHP_FaunaDirector::EvaluateWindows()
 
 		for (const FNumericCandidate& Candidate : Candidates)
 		{
-			EHP_MobForm Wanted = (Candidate.Dist < VanillaDistance)
+			EHP_MobForm Wanted = (Candidate.Dist < GroupVanillaDistance)
 				? EHP_MobForm::Vanilla
 				: EHP_MobForm::Visual;
 

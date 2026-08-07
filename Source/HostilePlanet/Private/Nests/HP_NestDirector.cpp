@@ -96,6 +96,18 @@ void AHP_NestDirector::BeginPlay()
 			{
 				NestHudCache.Add(FString::Printf(TEXT("assauts en cours %d/%d  |  prochain dans %.0fs"),
 					GetActiveAssaultCount(), MaxConcurrentAssaults, GetCooldownRemaining()));
+
+				// Le gate de phase etait INVISIBLE : « pourquoi rien n'attaque ? » n'avait aucune
+				// reponse a l'ecran. Une ligne quand il bloque, rien quand il ne bloque pas.
+				if (const AHP_FaunaDirector* Fauna = AHP_FaunaDirector::Get(this))
+				{
+					const int32 Phase = GetGamePhaseIndex();
+					if (Phase >= 0 && Phase < Fauna->MinGamePhaseForAssaults)
+					{
+						NestHudCache.Add(FString::Printf(TEXT("attaques auto BLOQUEES : phase %d requise (actuelle %d)"),
+							Fauna->MinGamePhaseForAssaults + 1, Phase + 1));
+					}
+				}
 			}
 
 			NestHudCache.Add(FString::Printf(TEXT("nids %d charges  (dont %d promus, %d renforces)  |  %d en memoire"),

@@ -1,0 +1,403 @@
+# Plan d'implémentation — le director de faune
+
+> **Objectif** : le mod HostilePlanet devient la seule autorité sur les créatures hostiles —
+> il les stocke en RAM, les déplace en groupes, et ne crée de vrais acteurs que près du joueur.
+> **Statut** : validé — prêt à exécuter
+> **Dernière mise à jour** : 2026-08-07
+
+> ⚠️ **Ce document est un plan d'EXÉCUTION, autoportant.** Il est destiné à être suivi sans accès
+> à la conversation qui l'a produit. La source de vérité des *décisions* reste le suivi GitHub
+> (épic [#67](https://github.com/lepetitglacon/HostilePlanet/issues/67), architecture
+> [#71](https://github.com/lepetitglacon/HostilePlanet/issues/71)) ; ce fichier en est la traduction
+> en étapes de code. En cas de contradiction, GitHub gagne.
+
+## Contexte
+
+Le mod ajoute une menace organisée à Satisfactory : des nids envoient des vagues de créatures
+attaquer l'usine du joueur. Trois autorités décident aujourd'hui de l'existence d'une créature sans
+se parler — `AFGCreatureSpawner` (le jeu), `AHP_SiegeSubsystem`, `AHP_WaveSubsystem`. On les remplace
+par un **director unique**.
+
+**Déjà fait, ne pas refaire** : la coupure du spawn vanilla fonctionne en jeu (hooks annulants sur
+`AFGCreatureSpawner::SpawnCreatures` et `SpawnSingleCreature`), l'inventaire des spawners, les cheats
+`/fauna`, et l'outillage de benchmark. Tout est dans
+[`Source/HostilePlanet/*/Fauna/`](../Source/HostilePlanet/Public/Fauna/).
+
+**Hors périmètre** : les créatures custom (v0.5), la composition des vagues par faction, le
+multijoueur.
+
+### Le chiffre qui commande toute l'architecture
+
+Mesuré en jeu (rapport : [#70](https://github.com/lepetitglacon/HostilePlanet/issues/70)) :
+
+| Forme d'une créature | ms de temps de frame, par créature | Budget confortable |
+|---|---|---|
+| vanilla complète | 0,232 | ~70 |
+| **sans `AFGCreatureController`** (animée, mobile) | 0,006–0,014 | **~300** |
+| sans controller **ni animation** (mesh dessiné) | 0,0035 | **~1500–2000** |
+
+**Ce qui coûte, c'est le controller (87 % du budget), pas l'animation ni le rendu.**
+
+Deux conséquences qui structurent tout le reste :
+
+1. **Le mod ne crée JAMAIS de `AFGCreatureController`** — et doit donc piloter les déplacements
+   lui-même. Ce n'est pas une optimisation, c'est la colonne vertébrale : sans pilotage maison,
+   aucune créature du director ne bouge.
+2. **Le coût dépend de la DENSITÉ** : à effectif égal, des mobs entassés coûtent le double d'un
+   groupe étalé. La règle de séparation des boids est donc une optimisation de premier ordre.
+
+> 💡 Le plafond `mMaxNumCreatures = 20` du jeu **ne s'applique pas** à nos `SpawnActor` : 3000
+> créatures coexistent sans suppression. C'était un choix de game design pour le spawner vanilla.
+
+## Prérequis
+
+- [ ] Worktree monté et à jour — vérifier avec `curl -s localhost:7799/api/state | jq`
+      (voir [`../../worktree-manager/README.md`](../../worktree-manager/README.md)). Le symlink
+      `Mods/HostilePlanet` pointe vers le worktree monté ; ne jamais déduire la branche du chemin.
+- [ ] Lire [`../DEV.md`](../DEV.md) — boucle de dev, scripts, dépannage.
+- [ ] Lire [`Mob_Hierarchy_Guide.md`](Mob_Hierarchy_Guide.md) — hiérarchie des classes de créatures.
+      ⚠️ Ce guide est **déduit** des headers, pas observé : il affirme par exemple que `Char_Hog`
+      hérite de `AFGEnemy`, ce que le comportement en jeu contredit. Traiter ses affirmations comme
+      des hypothèses.
+
+### Conventions du projet, à respecter
+
+- **Préfixe `HP_`** sur tous les types du mod ; classes `AHP_*` (acteurs), `UHP_*` (composants,
+  objets), structures `FHP_*`.
+- **Includes internes qualifiés** (`bLegacyPublicIncludePaths = false`) :
+  `#include "Fauna/HP_FaunaDirector.h"`, jamais `"HP_FaunaDirector.h"`. Les `.generated.h` et les
+  includes moteur/FactoryGame restent nus.
+- **Commentaires et documentation en français.** Les messages envoyés au chat du jeu sont **sans
+  accents** (contrainte d'affichage) ; les commentaires de code, eux, sont accentués normalement.
+- **Un commentaire explique POURQUOI**, jamais ce que fait la ligne suivante. Le style du mod
+  documente les décisions et les pièges, pas la syntaxe.
+- **Pas de Live Coding sur Linux** : tout changement de code demande un Ship puis un redémarrage du
+  jeu. Éviter l'éditeur Unreal, réservé aux assets.
+
+## Étapes
+
+### Étape 1 — Poser le modèle de données
+
+Créer [`Source/HostilePlanet/Public/Fauna/HP_MobRecord.h`](../Source/HostilePlanet/Public/Fauna/) :
+
+```cpp
+UENUM()
+enum class EHP_MobForm : uint8
+{
+    Numeric,       // aucun acteur — la population qui vit hors de vue
+    Visual,        // acteur, mesh dessiné, ni controller ni animation
+    Instantiated,  // acteur animé qui combat, toujours sans controller
+};
+
+USTRUCT()
+struct FHP_MobRecord
+{
+    GENERATED_BODY()
+
+    UPROPERTY(SaveGame) uint64  Id = 0;             // compteur global du director
+    UPROPERTY(SaveGame) uint8   SpeciesIndex = 0;   // index dans la table d'espèces
+    UPROPERTY(SaveGame) float   Health = 100.f;
+    UPROPERTY(SaveGame) EHP_MobForm Form = EHP_MobForm::Numeric;
+    UPROPERTY(SaveGame) FVector FormationOffset = FVector::ZeroVector;
+};
+```
+
+Puis `HP_CreatureGroup.h` :
+
+```cpp
+UENUM()
+enum class EHP_GroupRole : uint8 { Resident, Assault };
+
+USTRUCT()
+struct FHP_CreatureGroup
+{
+    GENERATED_BODY()
+
+    UPROPERTY(SaveGame) FName   Key;            // stable : clé du nid, ou "assault_<n>"
+    UPROPERTY(SaveGame) EHP_GroupRole Role = EHP_GroupRole::Resident;
+    UPROPERTY(SaveGame) FName   AnchorKey;      // le nid, EN DONNÉE — jamais un pointeur
+    UPROPERTY(SaveGame) FVector Position = FVector::ZeroVector;
+    UPROPERTY(SaveGame) FVector Destination = FVector::ZeroVector;  // Assault seulement
+    UPROPERTY(SaveGame) float   Speed = 300.f;
+    UPROPERTY(SaveGame) TArray<FHP_MobRecord> Mobs;
+};
+```
+
+**L'effectif n'est jamais stocké** : c'est `Mobs.Num()`, toujours dérivé. Un compteur séparé
+finirait par mentir.
+
+**Résultat attendu** : le projet compile en Ship.
+
+> ⚠️ **L'identité d'un mob est un `uint64`, jamais un pointeur ni un `FGuid`.** Le compteur vit sur
+> le director et est sauvegardé. Un pointeur d'acteur en `SaveGame` est le piège déjà payé deux fois
+> par ce mod (cartes #38 et #43) : l'acteur n'existe plus au moment de relire.
+
+### Étape 2 — Étendre le director : registre, sauvegarde, peuplement numérique
+
+`AHP_FaunaDirector` existe déjà. Lui ajouter :
+
+- `IFGSaveInterface` (il ne l'implémente pas encore) ;
+- `TMap<FName, FHP_CreatureGroup> Groups` en jeu, `UPROPERTY(SaveGame) TArray<FHP_CreatureGroup>
+  SavedGroups` aplati dans `PreSaveGame` / relu dans `PostLoadGame` ;
+- `uint64 NextMobId` sauvegardé ;
+- une table d'espèces (`TArray<TSubclassOf<AFGCreature>>`), résolue **dans le constructeur** ;
+- au démarrage, un groupe `Resident` par nid connu, rempli de `FHP_MobRecord` (espèce du spawner
+  d'origine, effectif tiré de `AHP_NestDirector::GetTargetPopulation()`, offsets tirés autour de
+  l'ancre).
+
+Suivre le patron de [`Nests/HP_NestDirector.h`](../Source/HostilePlanet/Public/Nests/HP_NestDirector.h)
+pour la sauvegarde par clé stable et le tourniquet.
+
+**Résultat attendu** : `/fauna list` affiche des centaines de groupes et des milliers de mobs, le
+jeu ne rame pas, et la population survit à une sauvegarde/rechargement.
+
+> ⚠️ **`ShouldSave_Implementation()` doit être `const`** — sans quoi la compilation échoue avec un
+> message peu parlant.
+>
+> ⚠️ **`PostLoadGame` s'exécute dans `AFGGameMode::InitGameState()`**, avant que le monde ait
+> commencé à jouer. On n'y fait QUE de la restauration de données : aucun timer, aucun spawn, aucune
+> API de gameplay. Ce piège a déjà fait planter le chargement de toute sauvegarde du mod.
+>
+> ⚠️ **`ConstructorHelpers::FClassFinder` uniquement dans un constructeur.** Ailleurs, ça compile et
+> ça plante fatalement au chargement.
+
+### Étape 3 — Écrire le pilotage : boids et grille spatiale
+
+Créer `Fauna/HP_FaunaSteering.h|.cpp`. Trois règles classiques — **séparation, alignement,
+cohésion** — plus une attraction vers `Destination` pour les groupes `Assault`. Le résultat est une
+vitesse appliquée au `CharacterMovementComponent`, qui reste actif et ne calcule aucun chemin.
+
+**Une grille spatiale est obligatoire** pour la recherche de voisinage. Une boucle naïve est en
+O(n²) : à 1000 mobs, elle annule tout le gain mesuré.
+
+Cette étape vient AVANT l'instanciation, et ce n'est pas l'ordre intuitif : sans controller, un mob
+instancié ne bouge pas du tout, donc l'étape 4 ne serait pas observable sans celle-ci.
+
+**Résultat attendu** : `/fauna bench 300 50 noai` puis une commande de pilotage de test font avancer
+le groupe en formation, sans qu'aucun `AFGCreatureController` n'existe.
+
+> 💡 Les boids sont nativement en 3D : les créatures volantes (v0.5) seront gratuites, sans navmesh
+> ni navigation à inventer.
+>
+> 💡 La séparation n'est pas un effet visuel. À effectif égal, des mobs entassés coûtent **le
+> double** de mobs étalés — c'est mesuré. Écarter, c'est payer moins.
+
+### Étape 4 — Instancier sous budget, en étalant les spawns
+
+Créer `Fauna/HP_MobComponent.h|.cpp` : un `UActorComponent` minimal portant `uint64 MobId` et
+`FName GroupKey`. C'est le lien acteur → record, et il permet de retrouver le record au moment de la
+mort ou de la ré-absorption.
+
+Dans le director :
+
+- **la fenêtre se juge au GROUPE** (`InstantiateDistance`), puis on promeut des **mobs un par un**,
+  les plus proches du joueur d'abord ;
+- **le budget est une enveloppe en millisecondes** (défaut 6 ms, `EditAnywhere`), chaque forme ayant
+  un poids issu du tableau de contexte. Une enveloppe unique plutôt que deux plafonds séparés : elle
+  dégrade proprement, une grosse horde proche consommant naturellement moins de combattants sans
+  règle d'arbitrage à écrire ;
+- **priorité** : groupes `Assault` d'abord, puis `Resident` ;
+- **file d'étalement** : N spawns par frame, jamais tout d'un coup.
+
+Spawn, exactement :
+
+```cpp
+FTransform SpawnTransform(FRotator::ZeroRotator, GroundLocation);
+AFGCreature* Creature = World->SpawnActorDeferred<AFGCreature>(
+    SpeciesClass, SpawnTransform, nullptr, nullptr,
+    ESpawnActorCollisionHandlingMethod::AdjustIfPossibleButAlwaysSpawn);
+Creature->AutoPossessAI = EAutoPossessAI::Disabled;   // AVANT FinishSpawning
+Creature->FinishSpawning(SpawnTransform);
+```
+
+**Résultat attendu** : marcher vers un nid fait apparaître ses créatures avant de les voir, sans
+à-coup de frame, et `/fauna list` montre la répartition des formes.
+
+> ⚠️ **`AutoPossessAI` doit être réglé entre `SpawnActorDeferred` et `FinishSpawning`.** Après un
+> `SpawnActor` classique il est trop tard : le controller existe déjà, et c'est lui qui coûte 87 %
+> du budget.
+>
+> ⚠️ **Spawn NU : ni `Owner` ni `OverrideLevel`.** C'est ce qui place l'acteur dans le
+> `PersistentLevel` et le fait survivre au world partition. Donner le nid comme `Owner` — le réflexe
+> naturel — le ferait naître dans la cellule du nid et mourir avec elle. `bIsSpatiallyLoaded`
+> n'existe pas en Shipping et n'est pas la solution.
+>
+> ⚠️ **1000 spawns dans une même frame figent le jeu ~10 secondes** (mesuré). D'où la file.
+>
+> ⚠️ **Recaler la position au sol** avant de spawner (trace vertical ±200 m), sinon les créatures
+> naissent en l'air ou dans la roche.
+
+### Étape 5 — Ré-absorber, avec hystérésis et promotion à la mort
+
+- **Ré-absorption** : plus aucun joueur à portée depuis `DeinstantiateDelay` → le record est déjà à
+  jour (les PV sont synchronisés au fil de l'eau), il suffit de recalculer l'offset et de détruire
+  l'acteur. Pas de photographie, rien à reconstruire.
+- **Hystérésis au GROUPE** : instancier à `InstantiateDistance`, ne ré-absorber qu'à `×1,3`.
+- **Promotion à la mort** : quand un mob instancié meurt, son record est retiré et le director
+  promeut le mob numérique suivant du groupe — la pression reste constante, sans rupture visible.
+
+**Résultat attendu** : s'éloigner d'un nid puis revenir rend une population identique, chaque mob
+avec ses PV exacts. Tuer une créature d'une grosse vague en fait apparaître une autre.
+
+> ⚠️ **La ré-absorption est OBLIGATOIRE, pas une optimisation.** Le timer d'orphelin du jeu
+> (`mKillOrphanHandle`) supprime les créatures sans `AFGCreatureSpawner` en quelques dizaines de
+> secondes — **observé en jeu** : un effectif de 1500 est tombé à 1140 tout seul. Sans reprise en
+> numérique, toute population fond.
+>
+> ⚠️ **L'hystérésis se juge au groupe, jamais au mob.** Par mob, chacun clignoterait à son tour à la
+> frontière.
+
+### Étape 6 — Ajouter la forme `Visual`
+
+Une fois l'étape 4 en place, la forme `Visual` est **deux drapeaux de plus au moment du spawn** :
+
+```cpp
+if (USkeletalMeshComponent* Mesh = Creature->GetMesh())
+{
+    Mesh->bNoSkeletonUpdate = true;
+    Mesh->VisibilityBasedAnimTickOption = EVisibilityBasedAnimTickOption::OnlyTickPoseWhenRendered;
+    Mesh->SetComponentTickEnabled(false);
+}
+```
+
+Le mesh reste **dessiné** : on retire l'animation, pas le rendu. Ces créatures se déplacent par les
+boids de l'étape 3, exactement comme les `Instantiated`.
+
+**Résultat attendu** : ~1500 mobs visibles qui avancent en formation, à un coût mesurable proche de
+zéro.
+
+> 💡 Il n'y a **aucun pipeline de rendu à construire** — ni Vertex Animation Textures, ni Niagara,
+> ni MassEntity, ni impostors. C'était la première hypothèse du projet, et la mesure l'a écartée :
+> le coût était CPU, pas GPU.
+>
+> ❓ **À confirmer en jeu** : une créature qui glisse sans animer est-elle acceptable à l'œil, et à
+> partir de quelle distance ? Hypothèse retenue : invisible au-delà de ~150 m, choquant en deçà —
+> d'où une distance de promotion réglable. C'est un choix esthétique, il se juge en jouant.
+
+### Étape 7 — Faire des vagues le chemin unique et configurable
+
+`AHP_WaveSubsystem` disparaît ; un assaut devient un groupe de rôle `Assault`. Le trajet, les trois
+seuils de matérialisation, l'alerte et la résolution abstraite hors champ sont **repris tels quels**
+depuis [`Waves/HP_WaveSubsystem.cpp`](../Source/HostilePlanet/Private/Waves/HP_WaveSubsystem.cpp) —
+ils sont éprouvés, seul leur propriétaire change.
+
+`AHP_SiegeSubsystem` perd `LaunchAssault`, `StartSiege` et sa persistance : il ne fait plus naître
+personne. `/siege n` devient un raccourci qui demande **une vague** au director.
+
+**Résultat attendu** : `grep -r "SpawnActor<A.*Creature" Source/` ne renvoie qu'**un seul** site
+d'appel, et `/siege 6` comme `/wave spawn 6 300` passent par le même chemin.
+
+> ⚠️ Ne pas commencer cette étape avant que les vagues aient été **validées en jeu** — voir
+> [`plan_vagues_hors_champ.md`](plan_vagues_hors_champ.md). On ne migre pas un système qui n'a pas
+> encore prouvé qu'il marche.
+
+### Étape 8 — Découper le composant d'attaque (indépendant)
+
+Extraire `UHP_BuildableAttackComponent` (abstrait) de l'actuel `UHP_SiegeComponent`, et renommer ce
+dernier en `UHP_HogLikeBuildableAttackComponent`.
+
+La classe abstraite porte ce qui ne dépend pas de la façon de frapper : choix de la cible, priorité
+(`GetTargetPriority`), re-ciblage, application des dégâts, cycle de vie. Les sous-classes ne
+définissent que l'approche et la frappe.
+
+Faire **le renommage d'abord** (mécanique, testable immédiatement), **l'extraction ensuite** — sinon
+une régression de ciblage serait indistinguable d'une erreur de renommage.
+
+> ⚠️ `GetTargetPriority` doit vivre sur la classe **abstraite** : c'est ce qui garantit qu'une
+> attaque en champ et une résolution abstraite hors champ visent les mêmes bâtiments.
+
+## Vérification finale
+
+- [ ] Aucune créature n'apparaît ni ne disparaît sans que le director l'ait décidé
+- [ ] Une population survit à un aller-retour de 5 km sans changer
+- [ ] Une population survit à une sauvegarde/rechargement, chaque mob avec ses PV exacts
+- [ ] Un groupe plus gros que le budget s'instancie **partiellement**, et tuer une créature déclenche
+      la promotion d'un mob numérique
+- [ ] Des milliers de mobs numériques ne coûtent rien de mesurable (`/hud on` affiche mobs et fps)
+- [ ] Un assaut part d'un nid non chargé et arrive sur la base
+- [ ] Un seul `SpawnActor<AFGCreature>` dans tout le mod
+- [ ] Critère de sortie v0.3 : une heure de jeu sans taper une commande, et on se fait harceler
+
+## Décisions
+
+| Décision | Alternative écartée, et pourquoi |
+|---|---|
+| Les données au **mob**, les décisions au **groupe** | Groupe tout-abstrait (position + effectif) : l'instanciation partielle devient impossible sous budget, les blessés sont moyennés, et rien ne peut porter la forme `Visual`. À l'autre extrême, une IA par mob numérique rendrait le coût proportionnel à l'effectif. |
+| **Aucun `AFGCreatureController`**, le director pilote en boids | Un controller par tête coûte 87 % du budget. Les boids apportent en plus la séparation — qui divise le coût par deux — et fonctionnent en 3D, donc gratuitement pour les volants. |
+| Budget en **millisecondes**, enveloppe unique | Deux plafonds séparés (combat / horde) : il faudrait écrire une règle d'arbitrage entre eux, là où une enveloppe unique dégrade toute seule. |
+| Bascule **par mob**, fenêtre et hystérésis **par groupe** | Tout-ou-rien par groupe : un groupe plus gros que le budget ne deviendrait jamais réel. Hystérésis par mob : clignotement individuel à la frontière. |
+| Le pilotage **avant** l'instanciation | L'ordre inverse était prévu : sans controller, un mob instancié ne bouge pas, donc l'instanciation ne serait pas observable. |
+| Les nids restent des **ancres** sur les spawners de la carte | Poser nos propres ancres : Coffee Stain a déjà réparti des centaines de points cohérents avec le terrain et les biomes. On garde la géographie, on jette la logique. |
+
+## Pièges & précisions
+
+- Si **le jeu ne démarre plus après avoir posé un hook** → funchook a refusé une fonction trop courte
+  (« Too short instructions »), et l'échec est **fatal**, pas un avertissement → passer
+  `HP_FAUNA_ENABLE_SPAWN_HOOKS` à 0 dans
+  [`HP_FaunaHooks.cpp`](../Source/HostilePlanet/Private/Fauna/HP_FaunaHooks.cpp) et re-shipper.
+- Si **le jeu plante ~1 s après le chargement d'une partie** → un timer du mod tourne sur des données
+  restaurées incohérentes. La pile est dans `Saved/Crashes/UECC-*/CrashContext.runtime-xml`
+  (⚠️ **fichier UTF-16**, la vraie pile est sous `<PCallStack>`). `Unhandled Exception: 0x80000100`
+  est la signature générique du jeu sous Proton et n'apprend rien.
+- Pour **retrouver une fonction depuis un offset de crash** : les classes du mod sont exportées
+  (`HOSTILEPLANET_API`), donc `pefile` sur
+  `Binaries/Win64/FactoryGameEGS-HostilePlanet-Win64-Shipping.dll` permet de trier les exports par
+  RVA et de prendre le dernier ≤ l'offset. **Vérifier la borne** avec l'export suivant : un offset
+  peut tomber au-delà de la fin, dans une fonction non exportée. Chercher d'abord
+  `grep -a "\[Callstack\]" Saved/Logs/FactoryGame-backup-*.log` : quand UE arrive à écrire la pile,
+  elle donne les noms et les lignes gratuitement.
+- Si **une créature disparaît toute seule au bout de quelques dizaines de secondes** → timer
+  d'orphelin du jeu, parce qu'elle n'a pas de `AFGCreatureSpawner` → c'est le comportement attendu,
+  et c'est la ré-absorption (étape 5) qui le devance. `AHP_Creature::EnsurePersistent` existe mais
+  est **éteint par défaut** (il a causé deux crashes) ; `/siege persist on` le rallume.
+- Si **un `TActorIterator` ou un parcours de créatures plante** → on détruit pendant l'itération →
+  collecter d'abord dans un tableau, détruire ensuite.
+- Si **un compteur de créatures fait chuter les fps** → il est appelé depuis un fournisseur de HUD,
+  qui tourne à **chaque frame** → le mettre dans un timer à 1 Hz et ne lire qu'un cache.
+- Si **une propriété du jeu est `protected`** → passer par la reflection
+  (`FindFProperty<FStructProperty>(Class, TEXT("mNom"))`), qui ignore les droits d'accès C++. Patron
+  dans `AHP_NestDirector::ReinforceSpawner`.
+- ⚠️ **Ne jamais vider `mSpawnData`** d'un `AFGCreatureSpawner`, ni appeler `PopulateSpawnData()`
+  avec une population nulle : ce tableau est `SaveGame` et porte l'historique de kills du joueur.
+- ⚠️ **Ne jamais présenter une déduction comme un fait.** Les corps des stubs SML sont **vides** :
+  tout ce que l'on « sait » du comportement du jeu vient de signatures et de commentaires. Quatre
+  affirmations de ce projet ont été démenties par la mesure — le timer d'orphelin, la persistance,
+  la hiérarchie `AFGEnemy`, et le coût de l'animation. Marquer chaque affirmation **observé** ou
+  **déduit**.
+
+## Références
+
+- Épic et spec : [#67](https://github.com/lepetitglacon/HostilePlanet/issues/67) — architecture
+  arrêtée : [#71](https://github.com/lepetitglacon/HostilePlanet/issues/71) — mesures :
+  [#70](https://github.com/lepetitglacon/HostilePlanet/issues/70)
+- Étapes 1-2 → [#72](https://github.com/lepetitglacon/HostilePlanet/issues/72) · 3 et 6 →
+  [#76](https://github.com/lepetitglacon/HostilePlanet/issues/76) · 4-5 →
+  [#73](https://github.com/lepetitglacon/HostilePlanet/issues/73) · 7 →
+  [#74](https://github.com/lepetitglacon/HostilePlanet/issues/74) · 8 →
+  [#78](https://github.com/lepetitglacon/HostilePlanet/issues/78)
+- Patron de subsystem sauvegardé par clé stable :
+  [`Nests/HP_NestDirector.h`](../Source/HostilePlanet/Public/Nests/HP_NestDirector.h)
+- Trajet numérique, seuils de matérialisation et pièges déjà payés :
+  [`plan_vagues_hors_champ.md`](plan_vagues_hors_champ.md)
+- Hiérarchie des créatures du jeu : [`Mob_Hierarchy_Guide.md`](Mob_Hierarchy_Guide.md) (déduit)
+- Doc SML hors-ligne : [`sml-dev-docs/INDEX.md`](sml-dev-docs/INDEX.md)
+
+## Journal
+
+- 2026-08-07 — création. Plan d'exécution dérivé de l'architecture arrêtée en #71, après le
+  benchmark #70 qui a renversé deux hypothèses : le coût vient du controller et non de l'animation,
+  et le plafond de 20 créatures du jeu ne s'applique pas au mod.
+- 2026-08-07 — étapes 1–2 codées (#72), avec trois écarts assumés :
+  1. **Un seul header** `Fauna/HP_CreatureGroup.h` porte aussi `FHP_MobRecord` — c'est ce que dit
+     #72, qui prime sur ce plan.
+  2. **Table d'espèces en `TSoftClassPtr`** (18 chemins vérifiés sur disque), pas en `FClassFinder`
+     dans le constructeur : un `FClassFinder` raté est fatal, et résoudre 18 classes chargerait
+     leurs meshes/anim BP alors que la phase numérique n'instancie rien. Le `LoadSynchronous`
+     arrivera à l'étape 4, à la première promotion.
+  3. **Le peuplement démarre éteint** (`/fauna groups on`), comme tout le director — la convention
+     de bisection prime sur le « peuplement au démarrage ». Le groupe porte en plus `SpeciesIndex`
+     (espèce des naissances futures d'un groupe vidé) et `TargetCount` (l'effectif **cible** de la
+     vie numérique — un objectif, pas un effectif : l'effectif reste `Mobs.Num()`).
+  Cheats : `/fauna groups` (état), `groups on|off` (peuplement + naissances lentes),
+  `groups cull <n>` (perte = record retiré, pour observer la repopulation). Reste à valider en
+  jeu : voir « Résultat attendu » de l'étape 2.

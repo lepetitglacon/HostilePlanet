@@ -573,6 +573,13 @@ private:
 	void BroadcastAlert(const FString& Line);
 
 	/**
+	 * Un VRAI ping du jeu (boussole + effet monde, 10 s) à cet endroit — celui du clic-molette,
+	 * spawné par le PlayerController avec sa classe d'acteur d'origine. Soumis au même anti-spam
+	 * par cellule que l'alerte : c'est l'appelant qui décide quand pinger.
+	 */
+	void PingLocation(const FVector& Location);
+
+	/**
 	 * Dernière alerte par CELLULE attaquée — le patron anti-spam d'Age of Empires : une alerte ne
 	 * repart pas tant qu'une autre est active dans la même zone (ici : même cellule, 30 s).
 	 */

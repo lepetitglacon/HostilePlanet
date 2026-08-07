@@ -19,6 +19,7 @@
 #include "FGHealthComponent.h"
 
 #include "Components/SkeletalMeshComponent.h"
+#include "FGPlayerController.h" // Server_SpawnAttentionPingActor : le vrai ping du jeu
 #include "GameFramework/Controller.h" // possession/dépossession des mobs Vanilla
 #include "GameFramework/PlayerController.h" // positions des joueurs pour les fenêtres
 #include "Misc/App.h" // FApp::GetDeltaTime pour le compteur de fps du HUD
@@ -1203,6 +1204,7 @@ void AHP_FaunaDirector::AssaultTick(float DeltaSeconds)
 				LastAlert = Now;
 				BroadcastAlert(FString::Printf(TEXT("!! BASE ATTAQUEE — secteur (%d,%d), %d assaillants"),
 					Group.TargetCell.X, Group.TargetCell.Y, Group.Mobs.Num()));
+				PingLocation(Target->GetActorLocation());
 			}
 
 			if (Health->ApplyDamage(AbstractDamagePerCreaturePerSecond * Group.Mobs.Num() * DeltaSeconds))
@@ -1210,6 +1212,8 @@ void AHP_FaunaDirector::AssaultTick(float DeltaSeconds)
 				++Group.BrokenByAssault;
 				BroadcastAlert(FString::Printf(TEXT("!! %s HORS SERVICE (secteur %d,%d)"),
 					*Target->GetName(), Group.TargetCell.X, Group.TargetCell.Y));
+				// Une mise hors service ping TOUJOURS : c'est l'information chère, et elle est rare.
+				PingLocation(Target->GetActorLocation());
 			}
 		}
 	}
@@ -1267,6 +1271,26 @@ void AHP_FaunaDirector::UpdateAssaultBanner()
 	}
 
 	FHP_AssaultBanner::SetText(FString::Join(Lines, TEXT("\n")));
+}
+
+void AHP_FaunaDirector::PingLocation(const FVector& Location)
+{
+	const UWorld* World = GetWorld();
+	if (!World)
+	{
+		return;
+	}
+
+	// Le RPC serveur du jeu, appelé DEPUIS le serveur : il s'exécute directement, avec la classe
+	// d'acteur de ping (mAttentionPingActorClass) que le jeu a déjà configurée — boussole, effets
+	// et durée de vie compris. Aucun asset à fournir.
+	for (FConstPlayerControllerIterator It = World->GetPlayerControllerIterator(); It; ++It)
+	{
+		if (AFGPlayerController* Controller = Cast<AFGPlayerController>(It->Get()))
+		{
+			Controller->Server_SpawnAttentionPingActor(Location, FVector::UpVector);
+		}
+	}
 }
 
 void AHP_FaunaDirector::BroadcastAlert(const FString& Line)

@@ -1281,14 +1281,24 @@ void AHP_FaunaDirector::PingLocation(const FVector& Location)
 		return;
 	}
 
-	// Le RPC serveur du jeu, appelé DEPUIS le serveur : il s'exécute directement, avec la classe
-	// d'acteur de ping (mAttentionPingActorClass) que le jeu a déjà configurée — boussole, effets
-	// et durée de vie compris. Aucun asset à fournir.
+	// Le RPC serveur du jeu, avec la classe d'acteur de ping (mAttentionPingActorClass) que le jeu
+	// a déjà configurée — boussole, effets et durée de vie compris. Aucun asset à fournir.
+	//
+	// ⚠️ La fonction est PRIVATE en C++ : on passe par ProcessEvent, qui — comme la reflection sur
+	// les propriétés — adresse les UFUNCTION par leur nom et ignore les droits d'accès. Appelé
+	// depuis le serveur, le RPC s'exécute directement. La struct de paramètres reproduit la
+	// signature (deux FVector, empaquetés dans l'ordre de déclaration).
 	for (FConstPlayerControllerIterator It = World->GetPlayerControllerIterator(); It; ++It)
 	{
-		if (AFGPlayerController* Controller = Cast<AFGPlayerController>(It->Get()))
+		AFGPlayerController* Controller = Cast<AFGPlayerController>(It->Get());
+		if (!Controller)
 		{
-			Controller->Server_SpawnAttentionPingActor(Location, FVector::UpVector);
+			continue;
+		}
+		if (UFunction* PingFunction = Controller->FindFunction(TEXT("Server_SpawnAttentionPingActor")))
+		{
+			struct { FVector PingLocation; FVector PingNormal; } Params{ Location, FVector::UpVector };
+			Controller->ProcessEvent(PingFunction, &Params);
 		}
 	}
 }

@@ -325,6 +325,56 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HostilePlanet|Fauna|Window")
 	int32 SpawnsPerFrame = 5;
 
+	// --- Assauts (#74, étape 7) ------------------------------------------------
+	// Le chemin UNIQUE d'une attaque : un groupe de rôle `Assault`. Le trajet hors champ, la
+	// résolution abstraite et la fin d'assaut viennent d'AHP_WaveSubsystem (éprouvés en jeu) ;
+	// la MATÉRIALISATION, elle, est déjà payée : c'est la fenêtre d'instanciation — un seul
+	// mécanisme au lieu des trois seuils des vagues.
+
+	/**
+	 * Fait partir un assaut. Les mobs sont D'ABORD tirés du groupe résident du nid source (une
+	 * attaque est une dépense réelle), complétés par des naissances si le nid n'a pas assez.
+	 * Renvoie l'effectif parti, 0 si refusé (plafond).
+	 */
+	int32 LaunchAssault(FName SourceNestKey, const FVector& Origin, const FVector& TargetLocation, int32 Count);
+
+	int32 GetAssaultGroupCount() const;
+
+	/** Dissout tous les assauts (`/wave kill`) : les acteurs sont ré-absorbés, les groupes supprimés. */
+	int32 DisbandAssaults();
+
+	/** Lignes de `/wave list`. */
+	TArray<FString> GetAssaultReport() const;
+
+	void SetAssaultDebugDraw(bool bShow) { bAssaultDebugDraw = bShow; }
+
+	bool IsAssaultDebugDrawEnabled() const { return bAssaultDebugDraw; }
+
+	/** Vitesse de trajet hors champ (cm/s). LE curseur de difficulté : le temps de rentrer défendre. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HostilePlanet|Fauna|Assault")
+	float AssaultSpeed = 300.f;
+
+	/** Rayon (cm) d'arrivée sur la cible : « j'y suis », pas « j'en suis à 150 m ». */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HostilePlanet|Fauna|Assault")
+	float AssaultArrivalRadius = 2000.f;
+
+	/**
+	 * Dégâts d'intégrité par créature et par seconde en résolution abstraite. Volontairement du
+	 * côté dur (DPS théorique du siège) : à recaler quand les deux modes auront été mesurés.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HostilePlanet|Fauna|Assault")
+	float AbstractDamagePerCreaturePerSecond = 13.3f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HostilePlanet|Fauna|Assault")
+	int32 MaxActiveAssaults = 8;
+
+	/**
+	 * Indice de phase (0-based) à partir duquel les nids attaquent AUTOMATIQUEMENT. Les cheats
+	 * passent outre. Repris tel quel du système de vagues (#51).
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HostilePlanet|Fauna|Assault")
+	int32 MinGamePhaseForAssaults = 1;
+
 	// --- Benchmark (#70) -------------------------------------------------------
 
 	/**
@@ -481,6 +531,22 @@ private:
 	/** Compteur d'identité des mobs. Sauvegardé : deux mobs ne partagent JAMAIS un id, même entre sessions. */
 	UPROPERTY(SaveGame)
 	uint64 NextMobId = 1;
+
+	/** Compteur de clés d'assaut ("assault_<n>"). Sauvegardé : une clé ne se réutilise jamais. */
+	UPROPERTY(SaveGame)
+	uint64 NextAssaultId = 1;
+
+	/**
+	 * Fait vivre les assauts (1 Hz, depuis le timer de vie numérique) : trajet hors champ,
+	 * position suivant les acteurs quand le groupe est matérialisé, résolution abstraite à
+	 * l'arrivée sans témoin, fin d'assaut.
+	 */
+	void AssaultTick(float DeltaSeconds);
+
+	/** Bâtiment que la résolution abstraite doit taper dans cette cellule (priorité du siège, #47). */
+	AActor* FindAbstractTarget(const FIntPoint& Cell, int32& OutCandidates) const;
+
+	bool bAssaultDebugDraw = false;
 
 	/**
 	 * La table d'espèces : `SpeciesIndex` d'un record est un index DANS CE TABLEAU.

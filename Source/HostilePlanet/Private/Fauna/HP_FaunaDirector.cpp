@@ -6,7 +6,11 @@
 #include "Fauna/HP_MobComponent.h"
 #include "Nests/HP_NestComponent.h" // IsHostileCreatureClass : seule la faune hostile se groupe
 #include "Nests/HP_NestDirector.h"
+#include "Siege/HP_BuildingHealthComponent.h" // résolution abstraite des assauts
+#include "Siege/HP_SiegeComponent.h" // GetTargetPriority : la même règle de ciblage partout (#47)
+#include "Threat/HP_ThreatSubsystem.h" // cellule visée + bâtiments de la cellule
 
+#include "Buildables/FGBuildable.h"
 #include "Creature/FGCreatureSpawner.h"
 #include "Creature/Enemy/FGEnemy.h"
 #include "FGCreatureSubsystem.h"
@@ -908,10 +912,12 @@ void AHP_FaunaDirector::GrowthTick()
 	// besoin de mieux, et ça évite de garder une « dernière visite » par groupe.
 	constexpr float TickPeriod = 1.f;
 
+	const AHP_NestDirector* Nests = AHP_NestDirector::Get(this);
+
 	// Les cibles suivent la PHASE. Re-tirées au changement — et au premier tick d'une session
 	// (LastPhaseSeen = -2) : c'est ce qui fait qu'un retuning de `PopulationByPhase` s'applique
 	// aussi aux groupes d'une sauvegarde existante, au lieu d'y rester figé pour toujours.
-	if (const AHP_NestDirector* Nests = AHP_NestDirector::Get(this))
+	if (Nests)
 	{
 		const int32 Phase = Nests->GetGamePhaseIndex();
 		if (Phase != LastPhaseSeen)
@@ -944,7 +950,13 @@ void AHP_FaunaDirector::GrowthTick()
 			continue;
 		}
 
-		Group.GrowthAccumulator += TickPeriod;
+		// Le SOULAGEMENT (#37) freine aussi la repopulation : détruire un nid rend le secteur
+		// habitable, un nid voisin « soulagé » ne re-remplit pas la zone au rythme normal. C'est le
+		// mariage menace <-> faune promis à l'étape 7 — trois lignes, comme prévu.
+		const float ReliefMult = (Nests && Group.Mobs.Num() < Group.TargetCount)
+			? Nests->GetReliefMultiplierAt(Group.Position)
+			: 1.f;
+		Group.GrowthAccumulator += TickPeriod * FMath::Clamp(ReliefMult, 0.f, 1.f);
 
 		if (Group.Mobs.Num() < Group.TargetCount)
 		{
@@ -979,6 +991,296 @@ void AHP_FaunaDirector::GrowthTick()
 	{
 		RefreshHudCache();
 	}
+
+	// Les assauts vivent au même rythme que la vie numérique : un tour de timer = une seconde de
+	// trajet ou un échange de coups (repris du tourniquet des vagues).
+	AssaultTick(TickPeriod);
+}
+
+// --- Assauts (#74, étape 7) --------------------------------------------------
+
+int32 AHP_FaunaDirector::LaunchAssault(FName SourceNestKey, const FVector& Origin,
+	const FVector& TargetLocation, int32 Count)
+{
+	if (!HasAuthority() || Count <= 0)
+	{
+		return 0;
+	}
+
+	// Plafond : le nid ne paie RIEN (même contrat que les vagues) — sinon il se viderait à
+	// répétition sans jamais rien envoyer.
+	if (GetAssaultGroupCount() >= FMath::Max(MaxActiveAssaults, 1))
+	{
+		return 0;
+	}
+
+	FHP_CreatureGroup Assault;
+	Assault.Key = FName(*FString::Printf(TEXT("assault_%llu"), NextAssaultId++));
+	Assault.Role = EHP_GroupRole::Assault;
+	Assault.AnchorKey = SourceNestKey;
+	Assault.Position = Origin;
+	Assault.Destination = TargetLocation;
+	Assault.TargetCell = FHP_ThreatGrid::LocationToCell(TargetLocation);
+	Assault.Speed = AssaultSpeed;
+	Assault.TargetCount = Count; // informatif — un assaut ne se repeuple jamais
+
+	// LA DÉPENSE EST RÉELLE : les combattants sortent du groupe résident du nid source. On ne
+	// réquisitionne que des NUMÉRIQUES — arracher un acteur vivant sous les yeux du joueur se
+	// verrait. Complété par des naissances si le nid n'a pas assez sous la main.
+	uint8 Species = 0;
+	if (FHP_CreatureGroup* Home = Groups.Find(SourceNestKey))
+	{
+		Species = Home->SpeciesIndex;
+		for (int32 Index = Home->Mobs.Num() - 1; Index >= 0 && Assault.Mobs.Num() < Count; --Index)
+		{
+			if (Home->Mobs[Index].Form != EHP_MobForm::Numeric)
+			{
+				continue;
+			}
+			Assault.Mobs.Add(Home->Mobs[Index]);
+			Home->Mobs.RemoveAt(Index);
+		}
+	}
+	Assault.SpeciesIndex = Species;
+	while (Assault.Mobs.Num() < Count)
+	{
+		Assault.Mobs.Add(MakeMobRecord(Species));
+	}
+
+	// L'alerte part au DÉPART : le temps de trajet EST le temps de réaction du joueur.
+	const float TravelSeconds = FVector::Dist(Origin, TargetLocation) / FMath::Max(AssaultSpeed, 1.f);
+	UE_LOG(LogHPFauna, Log, TEXT("[HP] ASSAUT : %d creatures parties de %s — arrivee estimee dans %.0f s."),
+		Assault.Mobs.Num(), *ShortGroupKey(SourceNestKey), TravelSeconds);
+
+	Groups.Add(Assault.Key, MoveTemp(Assault));
+	RefreshHudCache();
+	return Count;
+}
+
+int32 AHP_FaunaDirector::GetAssaultGroupCount() const
+{
+	int32 Count = 0;
+	for (const TPair<FName, FHP_CreatureGroup>& Pair : Groups)
+	{
+		if (Pair.Value.Role == EHP_GroupRole::Assault)
+		{
+			++Count;
+		}
+	}
+	return Count;
+}
+
+void AHP_FaunaDirector::AssaultTick(float DeltaSeconds)
+{
+	// Les fins d'assaut retirent des groupes : on décide sur une liste de clés, jamais en itérant
+	// la map qu'on modifie.
+	TArray<FName> AssaultKeys;
+	for (const TPair<FName, FHP_CreatureGroup>& Pair : Groups)
+	{
+		if (Pair.Value.Role == EHP_GroupRole::Assault)
+		{
+			AssaultKeys.Add(Pair.Key);
+		}
+	}
+
+	for (const FName& Key : AssaultKeys)
+	{
+		FHP_CreatureGroup* GroupPtr = Groups.Find(Key);
+		if (!GroupPtr)
+		{
+			continue;
+		}
+		FHP_CreatureGroup& Group = *GroupPtr;
+
+		// ANÉANTI — la mort retire les records un à un ; plus personne = l'alerte se ferme.
+		if (Group.Mobs.Num() == 0)
+		{
+			UE_LOG(LogHPFauna, Log, TEXT("[HP] Assaut %s aneanti : le joueur (ou ses defenses) a gagne."),
+				*ShortGroupKey(Key));
+			Groups.Remove(Key);
+			RefreshHudCache();
+			continue;
+		}
+
+		// MATÉRIALISÉ — la position du groupe SUIT ses acteurs (centroïde) : le trajet appartient
+		// aux pattes. C'est la fenêtre d'instanciation qui a fait apparaître les créatures, un
+		// seul mécanisme là où les vagues avaient trois seuils.
+		FVector Centroid = FVector::ZeroVector;
+		int32 LiveActors = 0;
+		for (const FHP_MobRecord& Record : Group.Mobs)
+		{
+			if (Record.Form == EHP_MobForm::Numeric)
+			{
+				continue;
+			}
+			const TWeakObjectPtr<AFGCreature>* Weak = InstancedMobs.Find(Record.Id);
+			const AFGCreature* Creature = Weak ? Weak->Get() : nullptr;
+			if (IsValid(Creature))
+			{
+				Centroid += Creature->GetActorLocation();
+				++LiveActors;
+			}
+		}
+		if (LiveActors > 0)
+		{
+			Group.Position = Centroid / LiveActors;
+			continue; // les acteurs combattent : ni trajet numérique, ni résolution abstraite
+		}
+
+		// TRAJET hors champ, en ligne droite de données.
+		const FVector ToDest = Group.Destination - Group.Position;
+		const float Remaining = ToDest.Size();
+		if (Remaining > FMath::Max(AssaultArrivalRadius, 100.f))
+		{
+			const float Step = FMath::Min(FMath::Max(Group.Speed, 1.f) * DeltaSeconds, Remaining);
+			Group.Position += (ToDest / Remaining) * Step;
+			continue;
+		}
+
+		// ARRIVÉ sans témoin : l'assaut a lieu quand même, en nombres — repris des vagues. Le camp
+		// des défenses (#57 : « combien cette cellule abat-elle par seconde ? ») se branchera ici.
+		int32 Candidates = 0;
+		AActor* Target = FindAbstractTarget(Group.TargetCell, Candidates);
+		if (!Target)
+		{
+			// Plus rien à casser : les survivants RENTRENT AU NID — l'assaut n'a pas tué ses
+			// créatures, les records retournent au groupe résident d'ancrage s'il existe encore.
+			UE_LOG(LogHPFauna, Log, TEXT("[HP] Assaut %s : rien a casser en (%d,%d) — %d survivants rentrent au nid."),
+				*ShortGroupKey(Key), Group.TargetCell.X, Group.TargetCell.Y, Group.Mobs.Num());
+			if (FHP_CreatureGroup* Home = Groups.Find(Group.AnchorKey))
+			{
+				for (FHP_MobRecord& Record : Group.Mobs)
+				{
+					Record.Form = EHP_MobForm::Numeric;
+					Home->Mobs.Add(Record);
+				}
+			}
+			Groups.Remove(Key);
+			RefreshHudCache();
+			continue;
+		}
+
+		if (UHP_BuildingHealthComponent* Health = UHP_BuildingHealthComponent::FindOrAdd(Target))
+		{
+			Health->ApplyDamage(AbstractDamagePerCreaturePerSecond * Group.Mobs.Num() * DeltaSeconds);
+		}
+	}
+}
+
+AActor* AHP_FaunaDirector::FindAbstractTarget(const FIntPoint& Cell, int32& OutCandidates) const
+{
+	// Port fidèle du système de vagues : la MÊME règle de ciblage que le siège (#47) — production
+	// d'abord, jamais les convoyeurs ni le HUB — pour que l'assaut vécu et l'assaut hors champ
+	// visent les mêmes bâtiments. C'est la garantie anti-divergence de #50.
+	OutCandidates = 0;
+
+	const AHP_ThreatSubsystem* Threat = AHP_ThreatSubsystem::Get(this);
+	const FHP_ThreatCell* CellData = Threat ? Threat->GetGrid().Find(Cell) : nullptr;
+	if (!CellData)
+	{
+		return nullptr;
+	}
+
+	AActor* Target = nullptr;
+	int32 BestPriority = MAX_int32;
+
+	for (const TWeakObjectPtr<AFGBuildable>& Weak : CellData->Buildables)
+	{
+		AFGBuildable* Building = Weak.Get();
+		if (!IsValid(Building))
+		{
+			continue;
+		}
+		const int32 Priority = UHP_SiegeComponent::GetTargetPriority(Building);
+		if (Priority < 0)
+		{
+			continue; // jamais attaqué (convoyeurs, tuyaux, HUB)
+		}
+		if (UHP_BuildingHealthComponent::GetIntegrityOf(Building) <= 0.f)
+		{
+			continue; // déjà hors service : plus rien à lui prendre
+		}
+
+		++OutCandidates;
+		// À priorité égale, le premier trouvé : l'assaut s'acharne sur la même machine au lieu
+		// d'égratigner toute l'usine — des dégâts répartis seraient invisibles.
+		if (Priority < BestPriority)
+		{
+			BestPriority = Priority;
+			Target = Building;
+		}
+	}
+
+	return Target;
+}
+
+int32 AHP_FaunaDirector::DisbandAssaults()
+{
+	TArray<FName> AssaultKeys;
+	for (const TPair<FName, FHP_CreatureGroup>& Pair : Groups)
+	{
+		if (Pair.Value.Role == EHP_GroupRole::Assault)
+		{
+			AssaultKeys.Add(Pair.Key);
+		}
+	}
+
+	for (const FName& Key : AssaultKeys)
+	{
+		if (FHP_CreatureGroup* Group = Groups.Find(Key))
+		{
+			for (FHP_MobRecord& Record : Group->Mobs)
+			{
+				if (Record.Form != EHP_MobForm::Numeric)
+				{
+					TWeakObjectPtr<AFGCreature>* Weak = InstancedMobs.Find(Record.Id);
+					ReabsorbMob(*Group, Record, Weak ? Weak->Get() : nullptr);
+				}
+			}
+			Groups.Remove(Key);
+		}
+	}
+
+	if (AssaultKeys.Num() > 0)
+	{
+		RefreshHudCache();
+	}
+	return AssaultKeys.Num();
+}
+
+TArray<FString> AHP_FaunaDirector::GetAssaultReport() const
+{
+	TArray<FString> Lines;
+	Lines.Add(FString::Printf(TEXT("assauts : %d/%d — vitesse %.0f m/s"),
+		GetAssaultGroupCount(), MaxActiveAssaults, AssaultSpeed / 100.f));
+
+	for (const TPair<FName, FHP_CreatureGroup>& Pair : Groups)
+	{
+		const FHP_CreatureGroup& Group = Pair.Value;
+		if (Group.Role != EHP_GroupRole::Assault)
+		{
+			continue;
+		}
+
+		int32 LiveActors = 0;
+		for (const FHP_MobRecord& Record : Group.Mobs)
+		{
+			if (Record.Form != EHP_MobForm::Numeric)
+			{
+				++LiveActors;
+			}
+		}
+
+		const float Remaining = FVector::Dist(Group.Position, Group.Destination);
+		const TCHAR* State = (LiveActors > 0)
+			? TEXT("AU CONTACT")
+			: (Remaining <= AssaultArrivalRadius * 1.5f ? TEXT("SUR CIBLE (abstrait)") : TEXT("en route"));
+
+		Lines.Add(FString::Printf(TEXT("  %s : %d mobs, a %.0f m de la cible — %s"),
+			*Pair.Key.ToString(), Group.Mobs.Num(), Remaining / 100.f, State));
+	}
+
+	return Lines;
 }
 
 FHP_MobRecord AHP_FaunaDirector::MakeMobRecord(uint8 SpeciesIndex)
@@ -2244,4 +2546,11 @@ void AHP_FaunaDirector::RefreshHudCache()
 		Groups.Num(), GetTotalMobCount(), NumVanilla, NumVisual,
 		bPopulateGroups ? TEXT("on") : TEXT("off"),
 		bWindowEnabled ? TEXT("on") : TEXT("off")));
+
+	// L'ALERTE d'assaut vit dans le HUD : une ligne qui n'existe que quand quelque chose approche.
+	const int32 Assaults = GetAssaultGroupCount();
+	if (Assaults > 0)
+	{
+		FaunaHudCache.Add(FString::Printf(TEXT("!! %d ASSAUT(S) EN COURS — /wave list"), Assaults));
+	}
 }

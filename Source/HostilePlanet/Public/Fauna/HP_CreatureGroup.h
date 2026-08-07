@@ -119,6 +119,10 @@ struct FHP_CreatureGroup
 	UPROPERTY(SaveGame)
 	FVector Destination = FVector::ZeroVector;
 
+	/** Cellule de la grille de menace visée (résolution abstraite hors champ). Assault seulement. */
+	UPROPERTY(SaveGame)
+	FIntPoint TargetCell = FIntPoint::ZeroValue;
+
 	UPROPERTY(SaveGame)
 	float Speed = 300.f;
 

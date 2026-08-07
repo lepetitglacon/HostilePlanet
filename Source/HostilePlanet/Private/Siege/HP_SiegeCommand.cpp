@@ -2,13 +2,16 @@
 
 #include "Siege/HP_SiegeSubsystem.h"
 #include "Creatures/HP_Creature.h"
+#include "Fauna/HP_FaunaDirector.h"
+#include "Nests/HP_NestComponent.h"
+#include "Nests/HP_NestDirector.h"
 #include "Command/CommandSender.h"
 #include "FGPlayerController.h"
 
 AHP_SiegeCommand::AHP_SiegeCommand()
 {
 	CommandName = TEXT("siege");
-	Usage = FText::FromString(TEXT("/siege [n] | stop | circle [on|off] | debug | persist [on|off] | restore [on|off]"));
+	Usage = FText::FromString(TEXT("/siege [n] | circle [on|off] | debug | persist [on|off]"));
 	MinNumberOfArguments = 0;
 	bOnlyUsableByPlayer = true;
 }
@@ -27,14 +30,6 @@ EExecutionStatus AHP_SiegeCommand::ExecuteCommand_Implementation(UCommandSender*
 	{
 		Sender->SendChatMessage(TEXT("Siege subsystem introuvable."), FLinearColor::Red);
 		return EExecutionStatus::UNCOMPLETED;
-	}
-
-	// /siege stop -> coupe les vagues.
-	if (Arguments.Num() >= 1 && Arguments[0].Equals(TEXT("stop"), ESearchCase::IgnoreCase))
-	{
-		Siege->StopSiege();
-		Sender->SendChatMessage(TEXT("Siege arrete."), FLinearColor::Green);
-		return EExecutionStatus::COMPLETED;
 	}
 
 	// /siege debug -> pourquoi la charge native part-elle (ou pas) ?
@@ -87,40 +82,41 @@ EExecutionStatus AHP_SiegeCommand::ExecuteCommand_Implementation(UCommandSender*
 		return EExecutionStatus::COMPLETED;
 	}
 
-	// /siege restore [on|off] -> ré-attache des composants aux creatures d'une sauvegarde.
-	// ⚠️ Lu pendant PostLoadGame : n'agit qu'au PROCHAIN chargement de partie.
-	if (Arguments.Num() >= 1 && Arguments[0].Equals(TEXT("restore"), ESearchCase::IgnoreCase))
-	{
-		bool bEnable = !Siege->bRestoreCreaturesOnLoad;
-		if (Arguments.Num() >= 2)
-		{
-			bEnable = Arguments[1].Equals(TEXT("on"), ESearchCase::IgnoreCase);
-		}
-
-		Siege->bRestoreCreaturesOnLoad = bEnable;
-		Sender->SendChatMessage(
-			FString::Printf(TEXT("Restauration des creatures au chargement : %s."), bEnable ? TEXT("ON") : TEXT("OFF")),
-			bEnable ? FLinearColor::Yellow : FLinearColor::Green);
-		Sender->SendChatMessage(
-			TEXT("  Lu au chargement : sauvegarde puis recharge la partie pour que ca prenne effet."),
-			FLinearColor::Yellow);
-		return EExecutionStatus::COMPLETED;
-	}
-
-	// /siege [n] -> n creatures par vague (defaut 3), borne.
-	int32 CountPerWave = 3;
+	// /siege [n] -> le raccourci de l'etape 7 : UN assaut demande au director, parti du nid le
+	// plus proche (ou de 300 m si aucun nid n'est charge), droit sur le joueur. Le siege ne fait
+	// plus naitre personne — un seul chemin de spawn pour tout le mod.
+	int32 Count = 3;
 	if (Arguments.Num() >= 1)
 	{
-		CountPerWave = FMath::Clamp(FCString::Atoi(*Arguments[0]), 1, MaxSpawnCount);
+		Count = FMath::Clamp(FCString::Atoi(*Arguments[0]), 1, MaxSpawnCount);
 	}
 
-	const FVector Origin = PlayerController->GetPawnLocation();
-	Siege->StartSiege(Origin, CountPerWave);
+	AHP_FaunaDirector* Fauna = AHP_FaunaDirector::Get(this);
+	if (!Fauna)
+	{
+		Sender->SendChatMessage(TEXT("Director de faune introuvable."), FLinearColor::Red);
+		return EExecutionStatus::UNCOMPLETED;
+	}
 
-	Sender->SendChatMessage(
-		FString::Printf(TEXT("Siege lance : %d creature(s) toutes les %.0f s. '/siege stop' pour arreter."),
-			CountPerWave, Siege->SpawnInterval),
-		FLinearColor::Green);
+	const FVector Target = PlayerController->GetPawnLocation();
+	FName NestKey = NAME_None;
+	FVector Origin = Target + FVector(30000.f, 0.f, 0.f);
+	if (UHP_NestComponent* Nest = UHP_NestComponent::FindNearest(Target))
+	{
+		NestKey = AHP_NestDirector::MakeNestKey(Nest->GetOwner());
+		Origin = Nest->GetNestLocation();
+	}
 
+	const int32 Sent = Fauna->LaunchAssault(NestKey, Origin, Target, Count);
+	if (Sent > 0)
+	{
+		Sender->SendChatMessage(FString::Printf(
+			TEXT("Assaut de %d parti (%.0f m). /wave list pour le suivre, /hud on pour l'alerte."),
+			Sent, FVector::Dist(Origin, Target) / 100.f), FLinearColor::Green);
+	}
+	else
+	{
+		Sender->SendChatMessage(TEXT("Assaut refuse : plafond d'assauts atteint."), FLinearColor::Yellow);
+	}
 	return EExecutionStatus::COMPLETED;
 }

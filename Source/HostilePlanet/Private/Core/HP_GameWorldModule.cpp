@@ -19,7 +19,6 @@
 #include "Debug/HP_HudCommand.h"
 #include "Core/HP_DevUnlockSubsystem.h"
 #include "Waves/HP_WaveCommand.h"
-#include "Waves/HP_WaveSubsystem.h"
 #include "Fauna/HP_FaunaCommand.h"
 #include "Fauna/HP_FaunaDirector.h"
 #include "UI/HP_PanelCommand.h"
@@ -71,7 +70,6 @@ UHP_GameWorldModule::UHP_GameWorldModule()
 	// Vagues (#50/#51) : une attaque de nid devient un objet qui voyage, previent au depart, et se
 	// resout tout seul si personne n'est la. A enregistrer APRES le siege : c'est lui qu'une vague
 	// appelle en se materialisant.
-	ModSubsystems.Add(AHP_WaveSubsystem::StaticClass());
 	// Director de faune (#67) : tient l'inventaire des spawners du jeu et coupe leur spawn (#69).
 	// APRES le director des nids : c'est lui qu'on desarme quand le filet de population s'allume,
 	// les deux ecrivant dans le meme entier en sens inverse.

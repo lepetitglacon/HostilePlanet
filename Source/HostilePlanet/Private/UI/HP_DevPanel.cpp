@@ -13,7 +13,7 @@
 #include "Nests/HP_NestDirector.h"
 #include "Siege/HP_SiegeSubsystem.h"
 #include "Threat/HP_ThreatSubsystem.h"
-#include "Waves/HP_WaveSubsystem.h"
+#include "Fauna/HP_FaunaDirector.h"
 
 #include "Engine/Engine.h"
 #include "Engine/GameViewportClient.h"
@@ -187,13 +187,13 @@ namespace
 
 		Declare(TEXT("waves"), TEXT("Vagues"),
 		{
-			{ TEXT("Calque vagues"), TEXT("wave debug on"), TEXT("wave debug off"), TEXT(""),
-				SubsystemSwitch(&AHP_WaveSubsystem::IsWaveDebugDrawEnabled) },
+			{ TEXT("Calque assauts"), TEXT("wave debug on"), TEXT("wave debug off"), TEXT(""),
+				SubsystemSwitch(&AHP_FaunaDirector::IsAssaultDebugDrawEnabled) },
 		},
 		{
 			{ TEXT("Lancer"), TEXT("wave spawn") },
 			{ TEXT("Lister"), TEXT("wave list") },
-			{ TEXT("Diag"),   TEXT("wave diag") },
+
 			{ TEXT("Tuer"),   TEXT("wave kill") },
 		});
 
@@ -243,15 +243,11 @@ namespace
 
 		Declare(TEXT("siege"), TEXT("Siege"),
 		{
-			{ TEXT("Siege en cours"), TEXT("siege 5"), TEXT("siege stop"),
-				TEXT("Allume : lance une vague de 5"),
-				SubsystemSwitch(&AHP_SiegeSubsystem::IsSieging) },
 			{ TEXT("Cercle"), TEXT("siege circle on"), TEXT("siege circle off"), TEXT(""),
 				SubsystemSwitch(&AHP_SiegeSubsystem::IsCirclingEnabled) },
 		},
 		{
-			{ TEXT("Siege x5"),    TEXT("siege 5") },
-			{ TEXT("Stop"),        TEXT("siege stop") },
+			{ TEXT("Assaut x5"),   TEXT("siege 5"), TEXT("Un assaut du nid le plus proche, via le director") },
 			{ TEXT("Debug"),       TEXT("siege debug") },
 			{ TEXT("Persist on"),  TEXT("siege persist on"),  TEXT("Eteint par defaut depuis deux crashes") },
 			{ TEXT("Persist off"), TEXT("siege persist off") },

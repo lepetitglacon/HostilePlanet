@@ -38,7 +38,14 @@ AHP_NestBody::AHP_NestBody()
 void AHP_NestBody::SetOwningNest(UHP_NestComponent* Nest)
 {
 	OwningNest = Nest;
-	Health = MaxHealth; // MaxHealth a pu être réglé entre le constructeur et la pose
+
+	// Les PV suivent la PHASE (mesure Zapper : 5/coup — phase 1 = 50 PV = 10 coups). Lus à la
+	// pose : un nid déjà debout ne durcit pas rétroactivement, le suivant si.
+	if (const AHP_NestDirector* Director = AHP_NestDirector::Get(this))
+	{
+		MaxHealth = Director->GetNestBodyHealth();
+	}
+	Health = MaxHealth;
 }
 
 float AHP_NestBody::TakeDamage(float DamageAmount, const FDamageEvent& DamageEvent,

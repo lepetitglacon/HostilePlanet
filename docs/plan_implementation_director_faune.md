@@ -480,6 +480,28 @@ une régression de ciblage serait indistinguable d'une erreur de renommage.
      dégâts des armes vivent dans les BP du jeu, illisibles : **chaque coup reçu est loggué**
      (montant, type, auteur) — le premier coup de Zapper en jeu donnera sa valeur, et `MaxHealth`
      sera calibré dessus. PV non sauvegardés (v1, assumé).
+- 2026-08-08 — **étape 7 exécutée** (#74) : les assauts appartiennent au director.
+  - Un assaut = un groupe `Assault` (`assault_<n>`, compteur sauvegardé) ; ses combattants
+    **sortent du groupe résident du nid source** (numériques seulement), complétés par des
+    naissances. Trajet hors champ à 1 Hz, arrivée sans témoin = résolution abstraite (port fidèle
+    de `FindAbstractTarget` : priorité du siège #47, ciblage par cellule de menace), « rien à
+    casser » = les survivants **rentrent au nid**. L'alerte vit dans le HUD (`!! N ASSAUT(S) EN
+    COURS`) et part au départ.
+  - **Écart assumé au plan** : les trois seuils de matérialisation des vagues ne sont PAS repris —
+    la **fenêtre d'instanciation** est le mécanisme unique (interception et défense de base sont
+    le même cas : « le groupe est à 250 m d'un joueur »). Le centroïde des acteurs devient la
+    position du groupe matérialisé.
+  - `AHP_WaveSubsystem` et `AHP_Wave` **supprimés** ; `/wave` réécrit mince sur le director
+    (spawn/list/kill/debug-drapeau, calque 3D pas reporté) ; `AHP_SiegeSubsystem` réduit à la
+    chorégraphie (`circle`, `debug`) — StartSiege/LaunchAssault/spawn étalé/persistance retirés ;
+    `/siege n` = un assaut du nid le plus proche via le director ; gate de phase
+    (`MinGamePhaseForAssaults`) déménagé sur le director de faune.
+  - **Menace → faune mariés** : le soulagement (#37) freine aussi la repopulation des groupes
+    (accumulation × `GetReliefMultiplierAt`) ; la chaîne complète est menace → force des nids →
+    arbitrage → `LaunchAssault` du director. Sites de spawn de créatures restants : le director
+    (bench + fenêtre) et le cheat brut `/spawn` (POC, assumé).
+  - **PV des nids par phase** (`NestBodyHealthByPhase`) calibrés sur la mesure du Zapper (5/coup,
+    observé) : 50/75/100/150/200 — phase 1 = 10 coups, moitié de l'ancien réglage « trop long ».
 - 2026-08-08 — retuning après 15 min de jeu : **l'early débordait**. `PopulationByPhase` revient au
   gabarit vanilla en phase 1 (2–4 par nid, puis 3–6 / 5–9 / 8–14 / 12–20). Les cibles des groupes
   sont **re-tirées à chaque changement de phase** (et au premier tick d'une session — sans ça, une

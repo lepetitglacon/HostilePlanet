@@ -2,7 +2,7 @@
 
 #include "Nests/HP_NestComponent.h"
 #include "Debug/HP_DebugHud.h"
-#include "Waves/HP_WaveSubsystem.h"
+#include "Fauna/HP_FaunaDirector.h"
 #include "Nests/HP_CreatureSpawner.h"
 #include "Creature/FGCreatureSpawner.h"
 #include "FGCreatureSubsystem.h"
@@ -510,6 +510,17 @@ FInt32Interval AHP_NestDirector::GetTargetPopulation() const
 	return PopulationByPhase[Clamped];
 }
 
+float AHP_NestDirector::GetNestBodyHealth() const
+{
+	if (NestBodyHealthByPhase.Num() == 0)
+	{
+		return 50.f;
+	}
+	const int32 PhaseIndex = GetGamePhaseIndex();
+	const int32 Clamped = FMath::Clamp(PhaseIndex, 0, NestBodyHealthByPhase.Num() - 1);
+	return FMath::Max(NestBodyHealthByPhase[Clamped], 1.f);
+}
+
 bool AHP_NestDirector::ReinforceSpawner(AFGCreatureSpawner* Spawner)
 {
 	if (!IsValid(Spawner) || !bReinforceSpawners)
@@ -978,10 +989,10 @@ void AHP_NestDirector::Arbitrate()
 	//
 	// `GetGamePhaseIndex()` renvoie -1 si le gestionnaire est introuvable : on ne bloque pas dans
 	// ce cas, sinon une lecture qui echoue eteindrait silencieusement tout le mod.
-	if (const AHP_WaveSubsystem* Waves = AHP_WaveSubsystem::Get(this))
+	if (const AHP_FaunaDirector* Fauna = AHP_FaunaDirector::Get(this))
 	{
 		const int32 Phase = GetGamePhaseIndex();
-		if (Phase >= 0 && Phase < Waves->MinGamePhaseForWaves)
+		if (Phase >= 0 && Phase < Fauna->MinGamePhaseForAssaults)
 		{
 			return;
 		}

@@ -335,6 +335,17 @@ public:
 	/** Population visée à la phase courante. */
 	FInt32Interval GetTargetPopulation() const;
 
+	/**
+	 * PV du corps frappable d'un nid, PAR PHASE — même logique d'échelle que la population : le
+	 * joueur mieux armé mérite des nids plus coriaces. Calibré sur la mesure du Zapper (5 dégâts
+	 * le coup, observé 2026-08-07) : phase 1 = 50 PV = 10 coups. 100 PV étaient « trop longs ».
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HostilePlanet|Nests|Population")
+	TArray<float> NestBodyHealthByPhase = { 50.f, 75.f, 100.f, 150.f, 200.f };
+
+	/** PV du corps de nid à la phase courante (dernière entrée au-delà du tableau). */
+	float GetNestBodyHealth() const;
+
 	/** Indice de phase du jeu (0 = première), -1 si le gestionnaire est introuvable. */
 	int32 GetGamePhaseIndex() const;
 

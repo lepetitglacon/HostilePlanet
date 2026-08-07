@@ -1,6 +1,7 @@
 #include "Siege/HP_SiegeComponent.h"
 
 #include "Siege/HP_BuildingHealthComponent.h"
+#include "Creatures/HP_Creature.h"
 #include "Nests/HP_BuildableNest.h"
 #include "Creature/FGCreature.h"
 #include "Creature/FGAction.h"
@@ -123,6 +124,13 @@ void UHP_SiegeComponent::UpdateSiege()
 		StopSiegeLoop();
 		return;
 	}
+
+	// RÉ-ASSERTION, et pas seulement au spawn. Une créature d'assaut n'a pas de spawner : le jeu la
+	// considère comme ORPHELINE et arme un timer pour la tuer. On ne sait pas QUAND il l'arme (le
+	// stub SML de `AFGCreature` est vide), donc un unique désamorçage au spawn pourrait arriver trop
+	// tôt — et la créature disparaîtrait quelques secondes plus tard sans rien laisser à lire.
+	// L'appel est idempotent et bon marché ; le refaire ici coûte moins qu'un assaut qui s'évapore.
+	AHP_Creature::EnsurePersistent(Creature);
 
 	AFGCreatureController* Controller = EnsureController();
 	if (!Controller)

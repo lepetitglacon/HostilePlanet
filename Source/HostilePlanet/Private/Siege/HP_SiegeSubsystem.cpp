@@ -1,5 +1,7 @@
 #include "Siege/HP_SiegeSubsystem.h"
 
+#include "Creatures/HP_Creature.h"
+
 #include "Siege/HP_SiegeComponent.h"
 
 #include "Creature/FGCreature.h"
@@ -159,6 +161,20 @@ void AHP_SiegeSubsystem::PreSaveGame_Implementation(int32 saveVersion, int32 gam
 
 void AHP_SiegeSubsystem::PostLoadGame_Implementation(int32 saveVersion, int32 gameVersion)
 {
+	// ⚠️ RESTAURATION ÉTEINTE PAR DÉFAUT (2026-08-07) — voir `bRestoreCreaturesOnLoad`.
+	//
+	// Ré-attacher le composant fait repartir `UpdateSiege()` sur des créatures sorties de la
+	// sauvegarde, et c'est dans cette boucle que le jeu plante une seconde après le début de partie.
+	// Tant que la cause exacte n'est pas établie, une partie rechargée doit d'abord se CHARGER.
+	if (!bRestoreCreaturesOnLoad)
+	{
+		UE_LOG(LogTemp, Log,
+			TEXT("[HP] Siege: restauration des creatures IGNOREE (%d en tampon) — bRestoreCreaturesOnLoad=false."),
+			SavedCreatures.Num());
+		SavedCreatures.Reset(); // le tampon se consomme quand même : sinon il grossit à chaque save
+		return;
+	}
+
 	// Reload : les hogs sont restaurés par le jeu, mais nus (ni composant de siège, ni
 	// controller). On leur re-attache leur cerveau ; EnsureController() refera le reste
 	// dès la première boucle de décision.
@@ -173,6 +189,15 @@ void AHP_SiegeSubsystem::PostLoadGame_Implementation(int32 saveVersion, int32 ga
 		{
 			continue; // déjà équipée (prudence : double PostLoadGame improbable mais gratuit)
 		}
+
+		// ⚠️ NE PAS appeler `AHP_Creature::EnsurePersistent()` ICI. On est dans `PostLoadGame`, donc
+		// dans `AFGGameMode::InitGameState()` : le monde n'est pas initialisé, les acteurs n'ont pas
+		// commencé à jouer, et `AFGCreatureSubsystem` n'est pas prêt à recevoir la notification que
+		// `SetIsPersistent()` diffuse (`mOnCreaturePersistenceChanged`). L'appel faisait planter le
+		// chargement de toute sauvegarde contenant des créatures de siège.
+		//
+		// La persistance est de toute façon ré-assertée à chaque tour de `UHP_SiegeComponent::UpdateSiege`,
+		// une fois le monde vivant — c'est précisément à ça que sert cette ré-assertion.
 
 		UHP_SiegeComponent* Siege = NewObject<UHP_SiegeComponent>(Creature);
 		Siege->SetMarchTarget(Data.MarchTarget);
@@ -194,7 +219,8 @@ void AHP_SiegeSubsystem::SpawnWave()
 	LaunchAssault(SiegeOrigin, SiegeOrigin, CountPerWave);
 }
 
-int32 AHP_SiegeSubsystem::LaunchAssault(const FVector& Origin, const FVector& TargetLocation, int32 Count)
+int32 AHP_SiegeSubsystem::LaunchAssault(const FVector& Origin, const FVector& TargetLocation, int32 Count,
+	TFunction<void(AFGCreature*)> OnSpawned)
 {
 	UWorld* World = GetWorld();
 	if (!World || !CreatureClass || !HasAuthority())
@@ -233,6 +259,7 @@ int32 AHP_SiegeSubsystem::LaunchAssault(const FVector& Origin, const FVector& Ta
 		Pending.Location = Origin + Offset;
 		Pending.MarchTarget = MarchTarget;
 		Pending.bCircling = bCirclingEnabled;
+		Pending.OnSpawned = OnSpawned;
 		PendingSpawns.Add(Pending);
 	}
 
@@ -269,6 +296,13 @@ void AHP_SiegeSubsystem::ProcessPendingSpawn()
 	if (AFGCreature* Creature = SpawnAssaultCreature(Pending))
 	{
 		Spawned.Add(Creature);
+
+		// Après l'ajout à `Spawned` : le rappel peut vouloir interroger le subsystem, il doit voir
+		// un état cohérent.
+		if (Pending.OnSpawned)
+		{
+			Pending.OnSpawned(Creature);
+		}
 	}
 }
 
@@ -289,6 +323,11 @@ AFGCreature* AHP_SiegeSubsystem::SpawnAssaultCreature(const FHP_PendingSpawn& Pe
 	{
 		return nullptr;
 	}
+
+	// SANS CECI, LE JEU LES EFFACE. Une créature spawnée sans `AFGCreatureSpawner` est un ORPHELIN au
+	// sens de `AFGCreature` (`mKillOrphanHandle`), donc une condamnée. Voir `AHP_Creature` pour le
+	// détail des deux leviers et de ce qui reste non prouvé.
+	AHP_Creature::EnsurePersistent(Creature);
 
 	UHP_SiegeComponent* Siege = NewObject<UHP_SiegeComponent>(Creature);
 	Siege->SetMarchTarget(Pending.MarchTarget);

@@ -1,13 +1,14 @@
 #include "Siege/HP_SiegeCommand.h"
 
 #include "Siege/HP_SiegeSubsystem.h"
+#include "Creatures/HP_Creature.h"
 #include "Command/CommandSender.h"
 #include "FGPlayerController.h"
 
 AHP_SiegeCommand::AHP_SiegeCommand()
 {
 	CommandName = TEXT("siege");
-	Usage = FText::FromString(TEXT("/siege [n] | /siege stop | /siege circle [on|off] | /siege debug"));
+	Usage = FText::FromString(TEXT("/siege [n] | stop | circle [on|off] | debug | persist [on|off] | restore [on|off]"));
 	MinNumberOfArguments = 0;
 	bOnlyUsableByPlayer = true;
 }
@@ -59,6 +60,50 @@ EExecutionStatus AHP_SiegeCommand::ExecuteCommand_Implementation(UCommandSender*
 		Sender->SendChatMessage(
 			FString::Printf(TEXT("Cercle+charge : %s."), bEnable ? TEXT("ON") : TEXT("OFF")),
 			FLinearColor::Green);
+		return EExecutionStatus::COMPLETED;
+	}
+
+	// /siege persist [on|off] -> RALLUME le mecanisme de persistance des creatures, eteint par
+	// defaut depuis le crash du 2026-08-07. C'est un cheat de BISECTION : si le jeu plante apres
+	// l'avoir allume, la cause est `AHP_Creature::EnsurePersistent`, pas la boucle de siege.
+	if (Arguments.Num() >= 1 && Arguments[0].Equals(TEXT("persist"), ESearchCase::IgnoreCase))
+	{
+		bool bEnable = !AHP_Creature::IsPersistenceEnabled();
+		if (Arguments.Num() >= 2)
+		{
+			bEnable = Arguments[1].Equals(TEXT("on"), ESearchCase::IgnoreCase);
+		}
+
+		AHP_Creature::SetPersistenceEnabled(bEnable);
+		Sender->SendChatMessage(
+			FString::Printf(TEXT("Persistance des creatures : %s."), bEnable ? TEXT("ON") : TEXT("OFF")),
+			bEnable ? FLinearColor::Yellow : FLinearColor::Green);
+		if (bEnable)
+		{
+			Sender->SendChatMessage(
+				TEXT("  Suspect n1 du crash du 07/08 : SetIsPersistent + ClearKillOrphanTimer, dont on ignore ce qu'ils font vraiment."),
+				FLinearColor::Yellow);
+		}
+		return EExecutionStatus::COMPLETED;
+	}
+
+	// /siege restore [on|off] -> ré-attache des composants aux creatures d'une sauvegarde.
+	// ⚠️ Lu pendant PostLoadGame : n'agit qu'au PROCHAIN chargement de partie.
+	if (Arguments.Num() >= 1 && Arguments[0].Equals(TEXT("restore"), ESearchCase::IgnoreCase))
+	{
+		bool bEnable = !Siege->bRestoreCreaturesOnLoad;
+		if (Arguments.Num() >= 2)
+		{
+			bEnable = Arguments[1].Equals(TEXT("on"), ESearchCase::IgnoreCase);
+		}
+
+		Siege->bRestoreCreaturesOnLoad = bEnable;
+		Sender->SendChatMessage(
+			FString::Printf(TEXT("Restauration des creatures au chargement : %s."), bEnable ? TEXT("ON") : TEXT("OFF")),
+			bEnable ? FLinearColor::Yellow : FLinearColor::Green);
+		Sender->SendChatMessage(
+			TEXT("  Lu au chargement : sauvegarde puis recharge la partie pour que ca prenne effet."),
+			FLinearColor::Yellow);
 		return EExecutionStatus::COMPLETED;
 	}
 

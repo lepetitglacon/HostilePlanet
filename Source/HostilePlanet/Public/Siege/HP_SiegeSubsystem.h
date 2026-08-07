@@ -78,9 +78,11 @@ public:
 	 * autour du joueur ET visaient ce qu'il y avait autour de lui. Là elles sortent du nid et
 	 * marchent vers la cellule visée, ce qui donne enfin une DIRECTION à une attaque.
 	 *
+	 * @param OnSpawned  Rappelé pour CHAQUE créature au moment où elle apparaît. Optionnel.
 	 * @return nombre de créatures effectivement spawnées (0 si le plafond MaxAlive est atteint).
 	 */
-	int32 LaunchAssault(const FVector& Origin, const FVector& TargetLocation, int32 Count);
+	int32 LaunchAssault(const FVector& Origin, const FVector& TargetLocation, int32 Count,
+		TFunction<void(AFGCreature*)> OnSpawned = nullptr);
 
 	/** Créatures encore en attente d'apparition (spawn étalé). Pour le HUD et les cheats. */
 	int32 GetPendingSpawnCount() const { return PendingSpawns.Num(); }
@@ -128,6 +130,24 @@ public:
 	/** Délai (s) entre deux apparitions d'un même groupe (spawn étalé, #36). ~2 frames à 60 fps. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HostilePlanet|Siege")
 	float SpawnStagger = 0.033f;
+
+	/**
+	 * Ré-attacher un `UHP_SiegeComponent` aux créatures restaurées d'une sauvegarde ? ÉTEINT (2026-08-07).
+	 *
+	 * POURQUOI ÉTEINT — c'est ce qui fait tourner `UpdateSiege()` sur des créatures sorties d'une
+	 * sauvegarde, et c'est dans cette boucle que le jeu plante une seconde après le début de partie
+	 * (pile symbolisée : `UHP_SiegeComponent::UpdateSiege` + `AHP_Creature::EnsurePersistent`).
+	 * Éteint, une partie rechargée se charge et se joue ; les hogs déjà posés redeviennent de la
+	 * faune inerte au lieu de reprendre leur assaut.
+	 *
+	 * Séparé de la persistance (`AHP_Creature::SetPersistenceEnabled`) EXPRÈS : les deux sont dans la
+	 * même pile, et les rallumer un par un (`/siege restore on`, `/siege persist on`) est ce qui
+	 * désignera le vrai coupable au lieu de le deviner.
+	 *
+	 * ⚠️ Lu pendant `PostLoadGame` : le changer en jeu n'agit qu'au PROCHAIN chargement de partie.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HostilePlanet|Siege")
+	bool bRestoreCreaturesOnLoad = false;
 
 	/** Classe spawnée (le hog du jeu, résolu en code dans le constructeur). */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "HostilePlanet|Siege")
@@ -181,6 +201,17 @@ private:
 		FVector Location = FVector::ZeroVector;
 		FVector MarchTarget = FVector::ZeroVector;
 		bool bCircling = true;
+
+		/**
+		 * Rappelé à l'apparition, pour que l'appelant sache QUELLE créature est née de SON assaut.
+		 *
+		 * Une `TFunction` et pas un pointeur vers l'appelant : le siège n'a aucune raison de
+		 * connaître les vagues (#50), et c'est bien lui qui doit rester le socle commun au cheat
+		 * `/siege`, aux nids et aux vagues. Le spawn étant ÉTALÉ sur plusieurs frames, l'appelant
+		 * ne peut pas récupérer ses créatures au retour de LaunchAssault : elles n'existent pas
+		 * encore.
+		 */
+		TFunction<void(AFGCreature*)> OnSpawned;
 	};
 
 	TArray<FHP_PendingSpawn> PendingSpawns;

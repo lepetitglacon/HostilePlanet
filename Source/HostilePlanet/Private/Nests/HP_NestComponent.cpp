@@ -2,7 +2,7 @@
 
 #include "Nests/HP_NestDirector.h"
 #include "Threat/HP_ThreatSubsystem.h"
-#include "Siege/HP_SiegeSubsystem.h"
+#include "Waves/HP_WaveSubsystem.h"
 
 #include "Creature/FGCreature.h"
 #include "Creature/FGCreatureSpawner.h"
@@ -304,8 +304,13 @@ int32 UHP_NestComponent::TryLaunchAssault(bool bForce)
 		return 0;
 	}
 
-	AHP_SiegeSubsystem* Siege = AHP_SiegeSubsystem::Get(this);
-	if (!Siege)
+	// UN NID N'ENVOIE PLUS DES CRÉATURES, IL ENVOIE UNE VAGUE (#50). C'est le même assaut, mais qui
+	// commence par un voyage : les créatures n'apparaissent qu'à l'arrivée, et seulement si
+	// quelqu'un est là pour les voir. Avant ce changement, un nid situé à 3 km du joueur faisait
+	// naître six créatures que le world partition effaçait aussitôt — l'attaque était décidée,
+	// payée, et n'avait jamais lieu.
+	AHP_WaveSubsystem* Waves = AHP_WaveSubsystem::Get(this);
+	if (!Waves)
 	{
 		return 0;
 	}
@@ -314,14 +319,18 @@ int32 UHP_NestComponent::TryLaunchAssault(bool bForce)
 		FMath::FloorToInt(Strength / FMath::Max(StrengthPerCreature, 0.01f)),
 		1, FMath::Max(1, MaxCreaturesPerAssault));
 
-	const int32 Sent = Siege->LaunchAssault(GetNestLocation(), TargetLocation, Wanted);
-	if (Sent <= 0)
+	const AHP_Wave* Wave = Waves->LaunchWave(this, TargetLocation, Wanted);
+	if (!Wave)
 	{
-		// Plafond atteint : on ne dépense RIEN. Sinon un nid se viderait à répétition sans envoyer
-		// personne, et la carte finirait avec des nids à zéro et aucune créature — un système qui
+		// Plafond de vagues atteint : on ne dépense RIEN. Sinon un nid se viderait à répétition sans
+		// rien envoyer, et la carte finirait avec des nids à zéro et aucune attaque — un système qui
 		// a l'air cassé alors qu'il se protège.
 		return 0;
 	}
+
+	// L'effectif ENGAGÉ, pas l'effectif spawné : la vague le porte jusqu'à sa matérialisation. Le
+	// nid paie l'assaut qu'il a décidé, comme avant.
+	const int32 Sent = Wanted;
 
 	AddStrength(-Sent * StrengthPerCreature);
 	LastTargetCell = TargetCell;

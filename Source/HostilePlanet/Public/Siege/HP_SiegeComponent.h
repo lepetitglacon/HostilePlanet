@@ -171,6 +171,29 @@ public:
 	/** Résumé lisible de l'état de combat (cheat /siege debug). */
 	FString GetDebugStatus();
 
+	/**
+	 * Priorité de cible : plus petit = attaqué en premier, -1 = jamais attaqué (#47).
+	 *
+	 * CE QUE LE JOUEUR RESSENT DÉCIDE, PAS CE QUI SERAIT « LOGIQUE ». Une créature qui viserait le
+	 * plus dommageable s'en prendrait aux générateurs — sauf qu'une centrale coupée entraîne une
+	 * boucle rétroactive pénible à relancer (plus d'énergie, donc plus de production de carburant,
+	 * donc plus d'énergie). Ça produit de la corvée, pas de la tension. Les machines de PRODUCTION
+	 * d'abord : leur perte se voit tout de suite sur les compteurs, se répare sans rien redémarrer,
+	 * et raconte exactement ce qu'on veut raconter.
+	 *
+	 * Convoyeurs, tuyaux et HUB sont EXCLUS, et c'est une décision de jeu :
+	 *   - un convoyeur cassé coûterait un kit pour un bout de tapis, cent fois par partie — la
+	 *     réparation deviendrait une taxe au lieu d'un choix ;
+	 *   - le HUB est le point de reprise du joueur ; l'attaquer serait une punition, pas un défi.
+	 *
+	 * ⚠️ PUBLIC PARCE QUE LA RÉSOLUTION ABSTRAITE DES VAGUES S'EN SERT AUSSI (#50). C'est même le
+	 * point : une vague qui se résout hors champ doit choisir ses cibles avec EXACTEMENT la même
+	 * règle qu'une créature sur place, sinon les deux modes divergent sur la NATURE de ce qu'ils
+	 * cassent — le risque que #50 signalait comme le plus coûteux du système. Réécrire un tri
+	 * « équivalent » ailleurs serait la façon la plus sûre de le faire arriver.
+	 */
+	static int32 GetTargetPriority(const AActor* Building);
+
 protected:
 	virtual void BeginPlay() override;
 	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
@@ -196,23 +219,6 @@ private:
 	void ReleaseToVanillaAI(class AFGCreatureController* Controller);
 
 	AActor* FindNearestBuildingWithin(float MaxRange) const;
-
-	/**
-	 * Priorité de cible : plus petit = attaqué en premier, -1 = jamais attaqué (#47).
-	 *
-	 * CE QUE LE JOUEUR RESSENT DÉCIDE, PAS CE QUI SERAIT « LOGIQUE ». Une créature qui viserait le
-	 * plus dommageable s'en prendrait aux générateurs — sauf qu'une centrale coupée entraîne une
-	 * boucle rétroactive pénible à relancer (plus d'énergie, donc plus de production de carburant,
-	 * donc plus d'énergie). Ça produit de la corvée, pas de la tension. Les machines de PRODUCTION
-	 * d'abord : leur perte se voit tout de suite sur les compteurs, se répare sans rien redémarrer,
-	 * et raconte exactement ce qu'on veut raconter.
-	 *
-	 * Convoyeurs, tuyaux et HUB sont EXCLUS, et c'est une décision de jeu :
-	 *   - un convoyeur cassé coûterait un kit pour un bout de tapis, cent fois par partie — la
-	 *     réparation deviendrait une taxe au lieu d'un choix ;
-	 *   - le HUB est le point de reprise du joueur ; l'attaquer serait une punition, pas un défi.
-	 */
-	static int32 GetTargetPriority(const AActor* Building);
 
 	/**
 	 * Distance à la SURFACE du bâtiment (boîte englobante de ses composants qui collisionnent).

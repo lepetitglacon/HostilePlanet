@@ -2,6 +2,7 @@
 
 #include "Nests/HP_NestComponent.h"
 #include "Debug/HP_DebugHud.h"
+#include "Waves/HP_WaveSubsystem.h"
 #include "Nests/HP_CreatureSpawner.h"
 #include "Creature/FGCreatureSpawner.h"
 #include "FGCreatureSubsystem.h"
@@ -949,6 +950,27 @@ void AHP_NestDirector::Arbitrate()
 	if (ActiveAssaults.Num() >= MaxConcurrentAssaults || GetCooldownRemaining() > 0.f)
 	{
 		return;
+	}
+
+	// LA PHASE OUVRE LE HARCELEMENT (#51). Avant, la carte est un decor : le joueur decouvre le
+	// jeu, pose son HUB, apprend les convoyeurs — se faire attaquer a ce moment-la n'apprend rien
+	// et n'a rien a defendre. La phase 2 est le moment ou il a une usine qui tourne et de quoi se
+	// battre, donc le moment ou une attaque devient une PARTIE du jeu plutot qu'une punition.
+	//
+	// C'est ici et pas dans le nid : les nids continuent d'accumuler pendant la phase 1 (leur jauge
+	// monte avec l'empreinte du joueur), ils sont simplement empeches de PARTIR. Une usine posee
+	// tot pres d'un vieux nid se prend donc une premiere vague serieuse des l'ouverture — ce qui
+	// est exactement l'histoire qu'on veut raconter, et que couper l'accumulation effacerait.
+	//
+	// `GetGamePhaseIndex()` renvoie -1 si le gestionnaire est introuvable : on ne bloque pas dans
+	// ce cas, sinon une lecture qui echoue eteindrait silencieusement tout le mod.
+	if (const AHP_WaveSubsystem* Waves = AHP_WaveSubsystem::Get(this))
+	{
+		const int32 Phase = GetGamePhaseIndex();
+		if (Phase >= 0 && Phase < Waves->MinGamePhaseForWaves)
+		{
+			return;
+		}
 	}
 
 	// Candidats : les nids qui ont de quoi payer ET qui ont quelque chose a attaquer.

@@ -8,6 +8,19 @@ class USceneComponent;
 class USkeletalMeshComponent;
 
 /**
+ * Ce que l'outil sait de sa cible, et que l'invite à l'écran affiche.
+ *
+ * Rempli par la boucle de surbrillance, qui calcule déjà tout ça pour choisir sa couleur. Le widget
+ * ne recalcule rien : sinon la ligne de texte et le halo pourraient se contredire.
+ */
+struct FHP_RepairPromptInfo
+{
+	float Integrity = 1.f;
+	int32 Cost = 0;
+	int32 Owned = 0;
+};
+
+/**
  * L'OUTIL DE RÉPARATION (#45) : le premier agent d'entretien du mod, et c'est le joueur.
  *
  * POURQUOI IL EXISTE ALORS QUE LE POSTE DE MAINTENANCE EST DÉJÀ LÀ. Parce que le poste ne répare
@@ -32,6 +45,12 @@ class HOSTILEPLANET_API AHP_RepairTool : public AFGEquipment
 
 public:
 	AHP_RepairTool();
+
+	/**
+	 * L'état de la cible visée, pour l'invite à l'écran. Renvoie false si on ne vise rien de
+	 * réparable — auquel cas l'invite ne doit rien afficher du tout.
+	 */
+	bool GetPromptInfo(FHP_RepairPromptInfo& OutInfo) const;
 
 	/** Portée (cm) du rayon de visée. 6 m : à bout de bras, pas une télécommande. */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "HostilePlanet|Maintenance")
@@ -93,4 +112,8 @@ private:
 
 	void UpdateOutline();
 	void ClearOutline();
+
+	/** Dernier état vu par la boucle de visée. Valide seulement si bHasPromptTarget. */
+	FHP_RepairPromptInfo PromptInfo;
+	bool bHasPromptTarget = false;
 };

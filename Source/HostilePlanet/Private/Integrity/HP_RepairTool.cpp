@@ -247,6 +247,7 @@ void AHP_RepairTool::Tick(float DeltaSeconds)
 
 void AHP_RepairTool::UnEquip()
 {
+	bHasPromptTarget = false;
 	ClearOutline();
 	Super::UnEquip();
 }
@@ -285,13 +286,25 @@ void AHP_RepairTool::UpdateOutline()
 
 	if (!bRepairable)
 	{
+		bHasPromptTarget = false;
 		ClearOutline();
 		return;
 	}
 
+	// Les chiffres de l'invite se rafraîchissent à CHAQUE passage, même si la cible n'a pas changé :
+	// l'intégrité descend pendant un assaut, et le stock de kits bouge quand on répare.
+	const int32 Cost = FMath::Max(1, Health->GetRepairCostInKits());
+	const UFGInventoryComponent* Inventory = Player ? Player->GetInventory() : nullptr;
+	const int32 Owned = Inventory ? Inventory->GetNumItems(UHP_MaintenanceKitDescriptor::StaticClass()) : 0;
+
+	PromptInfo.Integrity = Health->GetIntegrity();
+	PromptInfo.Cost = Cost;
+	PromptInfo.Owned = Owned;
+	bHasPromptTarget = true;
+
 	if (OutlinedActor == Buildable)
 	{
-		return; // déjà surligné, et la couleur ne dépend que de choses qui bougent peu
+		return; // déjà surligné : on ne refait pas le travail de Slate à chaque frame
 	}
 
 	ClearOutline();
@@ -302,14 +315,20 @@ void AHP_RepairTool::UpdateOutline()
 		return;
 	}
 
-	// LA COULEUR PORTE L'INFORMATION, avant même qu'un texte existe : vert « utilisable » si les
-	// kits suffisent, rouge sinon. Le joueur sait s'il peut agir sans avoir à cliquer pour rien.
-	const int32 Cost = FMath::Max(1, Health->GetRepairCostInKits());
-	const UFGInventoryComponent* Inventory = Player->GetInventory();
-	const int32 Owned = Inventory ? Inventory->GetNumItems(UHP_MaintenanceKitDescriptor::StaticClass()) : 0;
-
+	// LA COULEUR PORTE L'INFORMATION, en plus du texte : vert « utilisable » si les kits suffisent,
+	// rouge sinon. Deux signaux qui disent la même chose valent mieux qu'un seul qu'on peut rater.
 	Outline->ShowOutline(Buildable, Owned >= Cost ? EOutlineColor::OC_USABLE : EOutlineColor::OC_RED);
 	OutlinedActor = Buildable;
+}
+
+bool AHP_RepairTool::GetPromptInfo(FHP_RepairPromptInfo& OutInfo) const
+{
+	if (!bHasPromptTarget)
+	{
+		return false;
+	}
+	OutInfo = PromptInfo;
+	return true;
 }
 
 void AHP_RepairTool::ClearOutline()

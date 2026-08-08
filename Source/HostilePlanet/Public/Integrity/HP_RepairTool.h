@@ -47,6 +47,18 @@ public:
 	 */
 	virtual void Equip(class AFGCharacterPlayer* Character) override;
 
+	virtual void UnEquip() override;
+
+	/**
+	 * Met en surbrillance le bâtiment visé s'il est réparable.
+	 *
+	 * POURQUOI UN TICK ALORS QUE LE MOD ÉVITE LES TICKS. Parce que la question « qu'est-ce que je
+	 * vise ? » n'a pas d'événement : elle change à chaque mouvement de souris. C'est ce que fait
+	 * BulkUpgrade, avec le même garde-fou — on ne calcule QUE chez le joueur qui tient l'outil
+	 * (`IsEquipped() && IsLocalInstigator()`), donc rien du tout sur le serveur ni chez les autres.
+	 */
+	virtual void Tick(float DeltaSeconds) override;
+
 protected:
 	virtual void HandleDefaultEquipmentActionEvent(EDefaultEquipmentAction Action, EDefaultEquipmentActionEvent ActionEvent) override;
 
@@ -71,4 +83,14 @@ private:
 	void LogAttachDiagnostic(const TCHAR* When) const;
 
 	FTimerHandle DiagnosticTimerHandle;
+
+	/** Le bâtiment actuellement surligné, pour savoir quoi éteindre quand la visée change. */
+	UPROPERTY()
+	TObjectPtr<AActor> OutlinedActor = nullptr;
+
+	/** Trace depuis la caméra et renvoie le bâtiment visé, ou nullptr. Partagé avec la réparation. */
+	class AFGBuildable* TraceForBuildable(class AFGCharacterPlayer* Player) const;
+
+	void UpdateOutline();
+	void ClearOutline();
 };

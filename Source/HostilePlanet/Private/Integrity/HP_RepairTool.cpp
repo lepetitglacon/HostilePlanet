@@ -6,6 +6,8 @@
 #include "FGCharacterPlayer.h"
 #include "FGInventoryComponent.h"
 #include "Buildables/FGBuildable.h"
+#include "FGOutlineComponent.h"
+#include "FGBlueprintFunctionLibrary.h"
 
 #include "CharacterAnimationTypes.h"
 
@@ -32,7 +34,10 @@ AHP_RepairTool::AHP_RepairTool()
 	// Le point a retenir : un AFGEquipment ne montre rien tant que SIX choses ne sont pas en place,
 	// et il n'en signale AUCUNE. On copie donc un exemple qui marche, ligne par ligne.
 
-	PrimaryActorTick.bCanEverTick = false;
+	// Tick actif : la surbrillance suit la visée, qui change à chaque mouvement de souris. Le
+	// garde-fou est dans Tick(), pas ici.
+	PrimaryActorTick.bCanEverTick = true;
+	PrimaryActorTick.bStartWithTickEnabled = true;
 
 	mEquipmentSlot = EEquipmentSlot::ES_ARMS;
 	mArmAnimation = EArmEquipment::AE_Generic1Hand; // gabarit generique a une main
@@ -224,6 +229,104 @@ void AHP_RepairTool::HandleDefaultEquipmentActionEvent(EDefaultEquipmentAction A
 	{
 		Server_Repair();
 	}
+}
+
+void AHP_RepairTool::Tick(float DeltaSeconds)
+{
+	Super::Tick(DeltaSeconds);
+
+	// On ne calcule QUE chez le joueur qui tient l'outil : rien sur le serveur, rien chez les autres
+	// joueurs. Sans ce garde-fou, un tick de visée tournerait pour tout le monde en permanence.
+	if (!IsEquipped() || !IsLocalInstigator())
+	{
+		return;
+	}
+
+	UpdateOutline();
+}
+
+void AHP_RepairTool::UnEquip()
+{
+	ClearOutline();
+	Super::UnEquip();
+}
+
+AFGBuildable* AHP_RepairTool::TraceForBuildable(AFGCharacterPlayer* Player) const
+{
+	UWorld* World = GetWorld();
+	if (!Player || !World)
+	{
+		return nullptr;
+	}
+
+	// Depuis la caméra, pas depuis l'outil : c'est ce que le joueur croit viser.
+	const FVector Start = Player->GetCameraComponentWorldLocation();
+	const FVector End = Start + Player->GetCameraComponentForwardVector() * Reach;
+
+	FCollisionQueryParams QueryParams;
+	QueryParams.AddIgnoredActor(Player);
+	QueryParams.AddIgnoredActor(const_cast<AHP_RepairTool*>(this));
+
+	FHitResult Hit;
+	World->LineTraceSingleByChannel(Hit, Start, End, ECC_Visibility, QueryParams);
+
+	return Cast<AFGBuildable>(Hit.GetActor());
+}
+
+void AHP_RepairTool::UpdateOutline()
+{
+	AFGCharacterPlayer* Player = GetInstigatorCharacter();
+	AFGBuildable* Buildable = TraceForBuildable(Player);
+
+	// On LIT sans créer : balayer sa base du regard ne doit attacher aucun composant aux milliers
+	// de bâtiments intacts.
+	UHP_BuildingHealthComponent* Health = Buildable ? UHP_BuildingHealthComponent::Find(Buildable) : nullptr;
+	const bool bRepairable = Health && Health->GetIntegrity() < 1.f;
+
+	if (!bRepairable)
+	{
+		ClearOutline();
+		return;
+	}
+
+	if (OutlinedActor == Buildable)
+	{
+		return; // déjà surligné, et la couleur ne dépend que de choses qui bougent peu
+	}
+
+	ClearOutline();
+
+	UFGOutlineComponent* Outline = Player ? Player->GetOutline() : nullptr;
+	if (!Outline)
+	{
+		return;
+	}
+
+	// LA COULEUR PORTE L'INFORMATION, avant même qu'un texte existe : vert « utilisable » si les
+	// kits suffisent, rouge sinon. Le joueur sait s'il peut agir sans avoir à cliquer pour rien.
+	const int32 Cost = FMath::Max(1, Health->GetRepairCostInKits());
+	const UFGInventoryComponent* Inventory = Player->GetInventory();
+	const int32 Owned = Inventory ? Inventory->GetNumItems(UHP_MaintenanceKitDescriptor::StaticClass()) : 0;
+
+	Outline->ShowOutline(Buildable, Owned >= Cost ? EOutlineColor::OC_USABLE : EOutlineColor::OC_RED);
+	OutlinedActor = Buildable;
+}
+
+void AHP_RepairTool::ClearOutline()
+{
+	if (!OutlinedActor)
+	{
+		return;
+	}
+
+	if (AFGCharacterPlayer* Player = GetInstigatorCharacter())
+	{
+		if (UFGOutlineComponent* Outline = Player->GetOutline())
+		{
+			Outline->HideOutline(OutlinedActor);
+		}
+	}
+	OutlinedActor = nullptr;
 }
 
 void AHP_RepairTool::Server_Repair_Implementation()

@@ -3,7 +3,7 @@
 #include "CoreMinimal.h"
 #include "Components/ActorComponent.h"
 #include "Creature/FGCreature.h" // EMoveSpeed (vitesses réglées sur la créature)
-#include "HP_SiegeComponent.generated.h"
+#include "HP_HogLikeBuildableAttackComponent.generated.h"
 
 class AFGCreatureController;
 class UFGCreatureActionCharge;
@@ -41,12 +41,12 @@ enum class EHPSiegePhase : uint8
  * déplacement en code (MoveToActor / MoveToLocation). Autorité serveur uniquement.
  */
 UCLASS(ClassGroup = (HostilePlanet), meta = (BlueprintSpawnableComponent))
-class HOSTILEPLANET_API UHP_SiegeComponent : public UActorComponent
+class HOSTILEPLANET_API UHP_HogLikeBuildableAttackComponent : public UActorComponent
 {
 	GENERATED_BODY()
 
 public:
-	UHP_SiegeComponent();
+	UHP_HogLikeBuildableAttackComponent();
 
 	/** Destination de marche (point B). À appeler avant RegisterComponent (voir /siege). */
 	void SetMarchTarget(const FVector& InTarget);

@@ -46,7 +46,7 @@
  * qui précède est déduit de signatures, de noms de membres et de commentaires du header. On ne sait
  * notamment PAS si une créature spawnée sans spawner est seulement enregistrée auprès du subsystem,
  * ni à quel moment le timer orphelin s'arme. D'où le ré-assertion périodique dans
- * `UHP_SiegeComponent` plutôt qu'un unique appel au spawn : si le timer est armé plus tard, un seul
+ * `UHP_HogLikeBuildableAttackComponent` plutôt qu'un unique appel au spawn : si le timer est armé plus tard, un seul
  * appel ne suffirait pas, et on n'a aucun moyen de le vérifier autrement qu'en jeu.
  */
 UCLASS()
@@ -75,7 +75,7 @@ public:
 	 * appels déclenchent réellement, ni quand.
 	 *
 	 *   1. appelé depuis `PostLoadGame`, il plantait le chargement de toute sauvegarde ;
-	 *   2. déplacé dans la ré-assertion périodique de `UHP_SiegeComponent::UpdateSiege`, il apparaît
+	 *   2. déplacé dans la ré-assertion périodique de `UHP_HogLikeBuildableAttackComponent::UpdateSiege`, il apparaît
 	 *      dans la pile du crash au premier tour de boucle sur une partie rechargée.
 	 *
 	 * Un mécanisme dont on ne peut pas prédire l'effet et qui plante ne se corrige pas à l'aveugle :

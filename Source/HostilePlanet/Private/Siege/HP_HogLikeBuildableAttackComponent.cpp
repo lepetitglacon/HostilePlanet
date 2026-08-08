@@ -1,4 +1,4 @@
-#include "Siege/HP_SiegeComponent.h"
+#include "Siege/HP_HogLikeBuildableAttackComponent.h"
 
 #include "Siege/HP_BuildingHealthComponent.h"
 #include "Creatures/HP_Creature.h"
@@ -22,18 +22,18 @@
 #include "Engine/World.h"
 #include "TimerManager.h"
 
-UHP_SiegeComponent::UHP_SiegeComponent()
+UHP_HogLikeBuildableAttackComponent::UHP_HogLikeBuildableAttackComponent()
 {
 	PrimaryComponentTick.bCanEverTick = false;
 }
 
-void UHP_SiegeComponent::SetMarchTarget(const FVector& InTarget)
+void UHP_HogLikeBuildableAttackComponent::SetMarchTarget(const FVector& InTarget)
 {
 	MarchTarget = InTarget;
 	bHasMarchTarget = true;
 }
 
-void UHP_SiegeComponent::BeginPlay()
+void UHP_HogLikeBuildableAttackComponent::BeginPlay()
 {
 	Super::BeginPlay();
 
@@ -55,25 +55,25 @@ void UHP_SiegeComponent::BeginPlay()
 	{
 		if (UFGHealthComponent* Health = Creature->GetHealthComponent())
 		{
-			Health->DeathDelegate.AddDynamic(this, &UHP_SiegeComponent::OnCreatureDied);
+			Health->DeathDelegate.AddDynamic(this, &UHP_HogLikeBuildableAttackComponent::OnCreatureDied);
 		}
 	}
 
 	if (UWorld* World = GetWorld())
 	{
 		World->GetTimerManager().SetTimer(
-			SiegeTimerHandle, this, &UHP_SiegeComponent::UpdateSiege,
+			SiegeTimerHandle, this, &UHP_HogLikeBuildableAttackComponent::UpdateSiege,
 			UpdateInterval, /*bLoop=*/true, /*FirstDelay=*/0.5f);
 	}
 }
 
-void UHP_SiegeComponent::EndPlay(const EEndPlayReason::Type EndPlayReason)
+void UHP_HogLikeBuildableAttackComponent::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
 	if (AFGCreature* Creature = Cast<AFGCreature>(GetOwner()))
 	{
 		if (UFGHealthComponent* Health = Creature->GetHealthComponent())
 		{
-			Health->DeathDelegate.RemoveDynamic(this, &UHP_SiegeComponent::OnCreatureDied);
+			Health->DeathDelegate.RemoveDynamic(this, &UHP_HogLikeBuildableAttackComponent::OnCreatureDied);
 		}
 	}
 
@@ -81,12 +81,12 @@ void UHP_SiegeComponent::EndPlay(const EEndPlayReason::Type EndPlayReason)
 	Super::EndPlay(EndPlayReason);
 }
 
-void UHP_SiegeComponent::OnCreatureDied(AActor* DeadActor)
+void UHP_HogLikeBuildableAttackComponent::OnCreatureDied(AActor* DeadActor)
 {
 	StopSiegeLoop();
 }
 
-void UHP_SiegeComponent::StopSiegeLoop()
+void UHP_HogLikeBuildableAttackComponent::StopSiegeLoop()
 {
 	if (UWorld* World = GetWorld())
 	{
@@ -108,7 +108,7 @@ void UHP_SiegeComponent::StopSiegeLoop()
 	CurrentTarget = nullptr;
 }
 
-void UHP_SiegeComponent::UpdateSiege()
+void UHP_HogLikeBuildableAttackComponent::UpdateSiege()
 {
 	AActor* Owner = GetOwner();
 	UWorld* World = GetWorld();
@@ -300,7 +300,7 @@ void UHP_SiegeComponent::UpdateSiege()
 	}
 }
 
-void UHP_SiegeComponent::ReleaseToVanillaAI(AFGCreatureController* Controller)
+void UHP_HogLikeBuildableAttackComponent::ReleaseToVanillaAI(AFGCreatureController* Controller)
 {
 	// Notre boucle s'arrete d'abord : sans ca elle reprendrait la main au tick suivant et on
 	// alternerait entre les deux IA.
@@ -326,7 +326,7 @@ void UHP_SiegeComponent::ReleaseToVanillaAI(AFGCreatureController* Controller)
 	DestroyComponent();
 }
 
-int32 UHP_SiegeComponent::GetTargetPriority(const AActor* Building)
+int32 UHP_HogLikeBuildableAttackComponent::GetTargetPriority(const AActor* Building)
 {
 	if (!IsValid(Building))
 	{
@@ -370,7 +370,7 @@ int32 UHP_SiegeComponent::GetTargetPriority(const AActor* Building)
 	return 2;
 }
 
-float UHP_SiegeComponent::GetDistanceToTarget(const AActor* Target, const FVector& From)
+float UHP_HogLikeBuildableAttackComponent::GetDistanceToTarget(const AActor* Target, const FVector& From)
 {
 	if (!IsValid(Target))
 	{
@@ -393,7 +393,7 @@ float UHP_SiegeComponent::GetDistanceToTarget(const AActor* Target, const FVecto
 	return FMath::Sqrt(Box.ComputeSquaredDistanceToPoint(From));
 }
 
-bool UHP_SiegeComponent::IsIgnored(const AActor* Building) const
+bool UHP_HogLikeBuildableAttackComponent::IsIgnored(const AActor* Building) const
 {
 	for (const FIgnoredTarget& Ignored : IgnoredTargets)
 	{
@@ -405,7 +405,7 @@ bool UHP_SiegeComponent::IsIgnored(const AActor* Building) const
 	return false;
 }
 
-void UHP_SiegeComponent::GiveUpOnTarget(float Now)
+void UHP_HogLikeBuildableAttackComponent::GiveUpOnTarget(float Now)
 {
 	AActor* Target = CurrentTarget.Get();
 	if (!Target)
@@ -422,7 +422,7 @@ void UHP_SiegeComponent::GiveUpOnTarget(float Now)
 	SetPhase(EHPSiegePhase::Approach, Now);
 }
 
-AActor* UHP_SiegeComponent::FindNearestBuildingWithin(float MaxRange) const
+AActor* UHP_HogLikeBuildableAttackComponent::FindNearestBuildingWithin(float MaxRange) const
 {
 	UWorld* World = GetWorld();
 	AActor* Owner = GetOwner();
@@ -482,7 +482,7 @@ AActor* UHP_SiegeComponent::FindNearestBuildingWithin(float MaxRange) const
 	return Best;
 }
 
-bool UHP_SiegeComponent::IsValidTarget(AActor* Building)
+bool UHP_HogLikeBuildableAttackComponent::IsValidTarget(AActor* Building)
 {
 	// Le dismantle n'est pas instantané : un bâtiment mort peut encore figurer dans la liste du
 	// FGBuildableSubsystem pendant un tick. Sans ce filtre, la créature s'acharne sur un cadavre.
@@ -519,7 +519,7 @@ bool UHP_SiegeComponent::IsValidTarget(AActor* Building)
 	return true;
 }
 
-AFGCreatureController* UHP_SiegeComponent::EnsureController()
+AFGCreatureController* UHP_HogLikeBuildableAttackComponent::EnsureController()
 {
 	AFGCreature* Creature = Cast<AFGCreature>(GetOwner());
 	if (!Creature || !Creature->IsAliveAndWell())
@@ -548,7 +548,7 @@ AFGCreatureController* UHP_SiegeComponent::EnsureController()
 	return Controller;
 }
 
-void UHP_SiegeComponent::ReinitializeCreatureActions(AFGCreature* Creature, AController* Controller)
+void UHP_HogLikeBuildableAttackComponent::ReinitializeCreatureActions(AFGCreature* Creature, AController* Controller)
 {
 	if (!IsValid(Creature) || !IsValid(Controller))
 	{
@@ -564,7 +564,7 @@ void UHP_SiegeComponent::ReinitializeCreatureActions(AFGCreature* Creature, ACon
 	}
 }
 
-void UHP_SiegeComponent::UpdateCombat(AFGCreature* Creature, AFGCreatureController* Controller, AActor* Target, const FVector& OwnerLoc, float Now)
+void UHP_HogLikeBuildableAttackComponent::UpdateCombat(AFGCreature* Creature, AFGCreatureController* Controller, AActor* Target, const FVector& OwnerLoc, float Now)
 {
 	const FVector TargetLoc = Target->GetActorLocation();
 
@@ -661,7 +661,7 @@ void UHP_SiegeComponent::UpdateCombat(AFGCreature* Creature, AFGCreatureControll
 	}
 }
 
-FString UHP_SiegeComponent::GetDebugStatus()
+FString UHP_HogLikeBuildableAttackComponent::GetDebugStatus()
 {
 	AFGCreature* Creature = Cast<AFGCreature>(GetOwner());
 	if (!Creature)
@@ -733,14 +733,14 @@ FString UHP_SiegeComponent::GetDebugStatus()
 	return Out;
 }
 
-void UHP_SiegeComponent::SetPhase(EHPSiegePhase NewPhase, float Now)
+void UHP_HogLikeBuildableAttackComponent::SetPhase(EHPSiegePhase NewPhase, float Now)
 {
 	Phase = NewPhase;
 	PhaseStartTime = Now;
 	bChargeStarted = false;
 }
 
-void UHP_SiegeComponent::MoveAlongOrbit(AFGCreatureController* Controller, const FVector& OwnerLoc, const FVector& TargetLoc)
+void UHP_HogLikeBuildableAttackComponent::MoveAlongOrbit(AFGCreatureController* Controller, const FVector& OwnerLoc, const FVector& TargetLoc)
 {
 	// Vecteur cible -> créature projeté au sol : c'est notre position angulaire sur l'orbite.
 	FVector Radial = OwnerLoc - TargetLoc;
@@ -757,7 +757,7 @@ void UHP_SiegeComponent::MoveAlongOrbit(AFGCreatureController* Controller, const
 	Controller->MoveToLocation(NextPoint, AcceptanceRadius, /*bStopOnOverlap=*/true, /*bUsePathfinding=*/true, /*bProjectDestinationToNavigation=*/true);
 }
 
-UFGCreatureActionCharge* UHP_SiegeComponent::GetChargeAction(AFGCreature* Creature, AFGCreatureController* Controller)
+UFGCreatureActionCharge* UHP_HogLikeBuildableAttackComponent::GetChargeAction(AFGCreature* Creature, AFGCreatureController* Controller)
 {
 	// Résolu une seule fois : nullptr est un résultat valide (créature sans charge -> repli).
 	if (bChargeActionResolved)
@@ -789,7 +789,7 @@ UFGCreatureActionCharge* UHP_SiegeComponent::GetChargeAction(AFGCreature* Creatu
 	return nullptr;
 }
 
-void UHP_SiegeComponent::ApplyMoveSpeed(AFGCreature* Creature, EMoveSpeed DesiredSpeed)
+void UHP_HogLikeBuildableAttackComponent::ApplyMoveSpeed(AFGCreature* Creature, EMoveSpeed DesiredSpeed)
 {
 	if (!Creature || CurrentMoveSpeed == DesiredSpeed)
 	{

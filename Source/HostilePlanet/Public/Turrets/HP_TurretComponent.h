@@ -190,6 +190,34 @@ public:
 	UPROPERTY(BlueprintReadOnly, Category = "HostilePlanet")
 	int32 Kills = 0;
 
+	// --- Compteurs de banc (#81) : où passe le temps des tourelles ----------
+	// Agrégés sur TOUTES les tourelles du monde (statics) parce que la question du benchmark est
+	// globale — « que coûte LA défense » — pas locale à une tourelle. Trois postes :
+	//   Scan = AcquireTarget entier (itération sur les créatures, SES traces de LOS incluses) ;
+	//   Los  = les traces de ligne de vue seules (sous-ensemble de Scan, + la gate HasTargetInRange) ;
+	//   Fire = DoFireAt (dégâts + spawn du projectile).
+	// `Scan - Los` isole donc l'itération pure : c'est LE chiffre qui décide, dans #54, entre
+	// « une requête partagée suffit » et « il faut une grille spatiale / couverture pour les LOS ».
+	//
+	// Toujours actifs, pas seulement en mode banc : deux FPlatformTime::Seconds par scan sont
+	// invisibles à côté du scan lui-même, et un compteur qui n'existe qu'au banc ne peut pas
+	// répondre à « et en partie normale, ça coûte quoi ? ».
+
+	struct FBenchCounters
+	{
+		double ScanSec = 0.0;  // cumul AcquireTarget (LOS incluses)
+		double LosSec = 0.0;   // cumul HasLineOfSight
+		double FireSec = 0.0;  // cumul DoFireAt
+		uint64 ScanCalls = 0;
+		uint64 LosCalls = 0;
+		uint64 Shots = 0;
+	};
+
+	/** Totaux cumulés depuis le dernier reset. Le banc échantillonne des DELTAS, jamais le total. */
+	static const FBenchCounters& GetBenchCounters() { return BenchCounters; }
+
+	static void ResetBenchCounters() { BenchCounters = FBenchCounters(); }
+
 protected:
 	virtual void BeginPlay() override;
 	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
@@ -247,4 +275,7 @@ private:
 
 	/** Registre des tourelles vivantes, alimenté au BeginPlay (weak : pas de GC forcé). */
 	static TArray<TWeakObjectPtr<UHP_TurretComponent>> ActiveTurrets;
+
+	/** Compteurs de banc (voir GetBenchCounters). Écrits uniquement sur le game thread. */
+	static FBenchCounters BenchCounters;
 };

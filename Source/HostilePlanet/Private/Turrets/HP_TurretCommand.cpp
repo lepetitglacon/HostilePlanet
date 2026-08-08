@@ -3,6 +3,7 @@
 #include "Turrets/HP_TurretComponent.h"
 #include "Turrets/HP_TurretSchematic.h"
 #include "Turrets/HP_BuildableTurret.h"
+#include "Turrets/HP_TurretBench.h"
 #include "FGInventoryComponent.h"
 #include "Command/CommandSender.h"
 #include "FGPlayerController.h"
@@ -15,7 +16,7 @@
 AHP_TurretCommand::AHP_TurretCommand()
 {
 	CommandName = TEXT("turret");
-	Usage = FText::FromString(TEXT("/turret | /turret unlock | /turret ammo [n] | /turret off [all] | /turret stats | /turret set <range|dmg|rate|debug> <v>"));
+	Usage = FText::FromString(TEXT("/turret | /turret unlock | /turret ammo [n] | /turret off [all] | /turret stats | /turret set <range|dmg|rate|debug> <v> | /turret bench <T> [vague] [s] | bench ramp <T> [vague] | bench sim <T> <M> [s] | bench off"));
 	MinNumberOfArguments = 0;
 	bOnlyUsableByPlayer = true;
 }
@@ -87,6 +88,102 @@ EExecutionStatus AHP_TurretCommand::ExecuteCommand_Implementation(UCommandSender
 
 		Sender->SendChatMessage(
 			TEXT("Tourelle debloquee. Menu de construction (Q) > Organisation > Tours."),
+			FLinearColor::Green);
+		return EExecutionStatus::COMPLETED;
+	}
+
+	// /turret bench ... -> le banc de defense (#81) : vagues sans fin contre un anneau de tourelles.
+	//
+	// C'est la commande qui remplit la carte benchmark : une ligne de log par vague, et en mode
+	// ramp le point de rupture se trouve tout seul. `sim` joue la MEME bataille en pur calcul
+	// (l'axe C : ce que coutera la resolution hors champ de #57).
+	if (Arguments.Num() >= 1 && Arguments[0].Equals(TEXT("bench"), ESearchCase::IgnoreCase))
+	{
+		// /turret bench off
+		if (Arguments.Num() >= 2 && Arguments[1].Equals(TEXT("off"), ESearchCase::IgnoreCase))
+		{
+			if (AHP_TurretBench* Bench = AHP_TurretBench::Get())
+			{
+				Bench->StopBench(TEXT("arrete par /turret bench off"));
+				Sender->SendChatMessage(TEXT("Banc arrete. Bilan dans FactoryGame.log ([HP][bench])."), FLinearColor::Green);
+			}
+			else
+			{
+				Sender->SendChatMessage(TEXT("Aucun banc en cours."), FLinearColor::Yellow);
+			}
+			return EExecutionStatus::COMPLETED;
+		}
+
+		// /turret bench sim <T> <M> [s_simulees] -> la bataille en pur calcul, resultat immediat.
+		if (Arguments.Num() >= 2 && Arguments[1].Equals(TEXT("sim"), ESearchCase::IgnoreCase))
+		{
+			if (Arguments.Num() < 4)
+			{
+				Sender->SendChatMessage(TEXT("Usage : /turret bench sim <tourelles> <mobs> [s_simulees]"), FLinearColor::Red);
+				return EExecutionStatus::BAD_ARGUMENTS;
+			}
+
+			const int32 SimTurrets = FCString::Atoi(*Arguments[2]);
+			const int32 SimMobs = FCString::Atoi(*Arguments[3]);
+			const float SimSeconds = Arguments.Num() >= 5 ? FCString::Atof(*Arguments[4]) : 120.f;
+
+			const FString Report = AHP_TurretBench::RunNumericSim(SimTurrets, SimMobs, SimSeconds);
+			Sender->SendChatMessage(Report, FLinearColor::Green);
+			UE_LOG(LogTemp, Log, TEXT("[HP][bench] %s"), *Report);
+			return EExecutionStatus::COMPLETED;
+		}
+
+		// /turret bench ramp <T> [vague_depart]  |  /turret bench <T> [vague] [intervalle_s]
+		const bool bRamp = Arguments.Num() >= 2 && Arguments[1].Equals(TEXT("ramp"), ESearchCase::IgnoreCase);
+		const int32 ArgBase = bRamp ? 2 : 1;
+
+		// Sans argument chiffre : etat du banc en cours.
+		if (Arguments.Num() <= ArgBase)
+		{
+			if (const AHP_TurretBench* Bench = AHP_TurretBench::Get())
+			{
+				TArray<FString> Lines;
+				Bench->GetStatusLines(Lines);
+				for (const FString& Line : Lines)
+				{
+					Sender->SendChatMessage(Line, FLinearColor::Yellow);
+				}
+				return EExecutionStatus::COMPLETED;
+			}
+			Sender->SendChatMessage(TEXT("Usage : /turret bench <tourelles> [vague] [intervalle_s] | ramp <T> [vague] | sim <T> <M> | off"), FLinearColor::Red);
+			return EExecutionStatus::BAD_ARGUMENTS;
+		}
+
+		const int32 TurretCount = FCString::Atoi(*Arguments[ArgBase]);
+		const int32 WaveSize = Arguments.Num() > ArgBase + 1 ? FCString::Atoi(*Arguments[ArgBase + 1]) : 50;
+		const float Interval = Arguments.Num() > ArgBase + 2 ? FCString::Atof(*Arguments[ArgBase + 2]) : 3.f;
+
+		if (TurretCount <= 0 || WaveSize <= 0)
+		{
+			Sender->SendChatMessage(TEXT("Tourelles et vague doivent etre > 0."), FLinearColor::Red);
+			return EExecutionStatus::BAD_ARGUMENTS;
+		}
+
+		const AFGCharacterPlayer* Player = Cast<AFGCharacterPlayer>(PlayerController->GetControlledCharacter());
+		if (!Player)
+		{
+			Sender->SendChatMessage(TEXT("Pas de personnage : le banc se pose autour du joueur."), FLinearColor::Red);
+			return EExecutionStatus::UNCOMPLETED;
+		}
+
+		AHP_TurretBench* Bench = AHP_TurretBench::StartBench(
+			PlayerController->GetWorld(), Player->GetActorLocation(), TurretCount, WaveSize, Interval, bRamp);
+		if (!Bench)
+		{
+			Sender->SendChatMessage(
+				TEXT("Banc impossible : director de faune introuvable, ou aucun socle posable ici."),
+				FLinearColor::Red);
+			return EExecutionStatus::UNCOMPLETED;
+		}
+
+		Sender->SendChatMessage(FString::Printf(
+			TEXT("Banc demarre : %d tourelle(s), vagues de %d%s. /hud pour l'etat, [HP][bench] dans le log, /turret bench off pour finir."),
+			TurretCount, WaveSize, bRamp ? TEXT(" (ramp : ca grossit jusqu'a rupture)") : TEXT("")),
 			FLinearColor::Green);
 		return EExecutionStatus::COMPLETED;
 	}

@@ -14,6 +14,10 @@
  * - /turret off all             retire toutes les tourelles
  * - /turret stats               état de toutes les tourelles (portée, dégâts, kills)
  * - /turret set <k> <v>         règle range|dmg|rate|debug sur TOUTES les tourelles, à chaud
+ * - /turret bench <T> [vague] [s]   LE BANC (#81) : T tourelles en anneau + vagues sans fin
+ * - /turret bench ramp <T> [vague]  vagues croissantes jusqu'à crever le budget de frame
+ * - /turret bench sim <T> <M> [s]   la même bataille en PUR CALCUL (axe C, préfigure #57)
+ * - /turret bench off               arrêt + bilan (`[HP][bench]` dans FactoryGame.log)
  *
  * « Les cheats d'abord » : on prouve qu'une tourelle acquiert, tire et tue isolément — puis on
  * lance /siege pour voir si la défense tient. Le `set` évite de recompiler à chaque essai

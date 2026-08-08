@@ -18,6 +18,32 @@
 
 TArray<TWeakObjectPtr<UHP_TurretComponent>> UHP_TurretComponent::ActiveTurrets;
 
+UHP_TurretComponent::FBenchCounters UHP_TurretComponent::BenchCounters;
+
+namespace
+{
+	/**
+	 * Chronomètre à portée pour les compteurs de banc (#81) : cumule dans `Sink` à la sortie de la
+	 * fonction, quel que soit le chemin de retour. RAII plutôt qu'un start/stop posé à la main —
+	 * AcquireTarget a plusieurs sorties, et un chemin oublié fausserait la mesure en silence.
+	 */
+	struct FHP_ScopedBenchTimer
+	{
+		double& Sink;
+		uint64& Calls;
+		const double Start;
+
+		FHP_ScopedBenchTimer(double& InSink, uint64& InCalls)
+			: Sink(InSink), Calls(InCalls), Start(FPlatformTime::Seconds()) {}
+
+		~FHP_ScopedBenchTimer()
+		{
+			Sink += FPlatformTime::Seconds() - Start;
+			++Calls;
+		}
+	};
+}
+
 UHP_TurretComponent::UHP_TurretComponent()
 {
 	// Projectile réutilisé du jeu : la cartouche INTELLIGENTE du fusil, à tête chercheuse. C'est elle
@@ -327,6 +353,9 @@ void UHP_TurretComponent::TickComponent(float DeltaTime, ELevelTick TickType, FA
 
 bool UHP_TurretComponent::HasLineOfSight(const FVector& From, const AFGCreature* Target) const
 {
+	// Compteur de banc (#81) : les traces seules. C'est le poste suspecté de dominer le scan.
+	FHP_ScopedBenchTimer BenchTimer(BenchCounters.LosSec, BenchCounters.LosCalls);
+
 	const UWorld* World = GetWorld();
 	if (!World || !Target)
 	{
@@ -346,6 +375,9 @@ bool UHP_TurretComponent::HasLineOfSight(const FVector& From, const AFGCreature*
 
 AFGCreature* UHP_TurretComponent::AcquireTarget() const
 {
+	// Compteur de banc (#81) : le scan entier, traces de LOS incluses. `Scan - Los` = itération pure.
+	FHP_ScopedBenchTimer BenchTimer(BenchCounters.ScanSec, BenchCounters.ScanCalls);
+
 	UWorld* World = GetWorld();
 	if (!World)
 	{
@@ -466,6 +498,9 @@ void UHP_TurretComponent::FireAtCurrentTarget()
 
 void UHP_TurretComponent::DoFireAt(AFGCreature* Target)
 {
+	// Compteur de banc (#81) : le tir — dégâts + spawn du projectile.
+	FHP_ScopedBenchTimer BenchTimer(BenchCounters.FireSec, BenchCounters.Shots);
+
 	AActor* Owner = GetOwner();
 	UWorld* World = GetWorld();
 	if (!Owner || !World || !Target)

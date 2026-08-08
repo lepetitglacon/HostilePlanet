@@ -40,49 +40,24 @@ AHP_RepairTool::AHP_RepairTool()
 	// L'animation de bras du pic à roche : un outil métallique à une main, exactement notre cas.
 	mArmAnimation = EArmEquipment::AE_ResourceCollector;
 
-	// ⚠️ ENFANT du root hérité, PAS le root. La classe de base crée son propre RootComponent et
-	// c'est LUI qui est accroché au socket ; le remplacer casse la chaîne d'attache — c'était la
-	// première cause de l'outil invisible. Le mesh de la tronçonneuse est lui aussi un enfant.
-	ToolMesh = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("ToolMesh"));
-	if (RootComponent)
-	{
-		ToolMesh->SetupAttachment(RootComponent);
-	}
-	else
-	{
-		RootComponent = ToolMesh;
-	}
-
-	// La clé à molette des babioles du jeu : le seul mesh de vraie clé du contenu vanilla, et il dit
-	// ce que l'outil fait sans une ligne d'explication. Elle est faite pour pendre à une ceinture,
-	// donc à cette échelle-là elle est minuscule — d'où le facteur.
-	static ConstructorHelpers::FObjectFinder<UStaticMesh> WrenchMesh(
-		TEXT("/Game/FactoryGame/Equipment/Trinkets/Trinkets/SM_Trinket_Wrench_01.SM_Trinket_Wrench_01"));
-	if (WrenchMesh.Succeeded())
-	{
-		ToolMesh->SetStaticMesh(WrenchMesh.Object);
-		ToolMesh->SetRelativeScale3D(FVector(4.f));
-	}
-
-	ToolMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
-
-	// 5. Sans le contexte d'entrée par defaut, l'action PrimaryFire n'est jamais routee jusqu'a
-	//    l'equipement : le clic ne fait rien. Coche sur la tronconneuse, et oublie ici au premier
-	//    jet — d'ou un outil qui ne reagissait pas non plus.
+	// 4. Sans le contexte d'entrée par défaut, l'action PrimaryFire n'est jamais routée jusqu'à
+	//    l'équipement : le clic ne fait rien. Coché sur la tronçonneuse, oublié ici au premier jet —
+	//    c'est ce qui empêchait aussi l'outil de réagir.
 	mNeedsDefaultEquipmentMappingContext = true;
 
-	// 4. Le rendu PREMIÈRE PERSONNE passe par une table nom-de-composant -> matériaux « 1p »
-	//    (projection Panini). Sans entrée pour notre composant, le mesh peut ne pas apparaître en
-	//    vue subjective, ou se décaler quand le joueur change son FOV.
-	//    D'où l'importance du nom « ToolMesh » : c'est la CLÉ de cette table.
-	static ConstructorHelpers::FObjectFinder<UMaterialInterface> FirstPersonMaterial(
-		TEXT("/Game/FactoryGame/Equipment/ResourceCollector/Material/MI_Rockpick_01_1p.MI_Rockpick_01_1p"));
-	if (FirstPersonMaterial.Succeeded())
-	{
-		FFirstPersonMaterialArray Materials;
-		Materials.FirstPersonMaterials.Add(FirstPersonMaterial.Object);
-		mComponentNameToFirstPersonMaterials.Add(TEXT("ToolMesh"), Materials);
-	}
+	// PAS DE MESH ICI — et c'est délibéré, après deux échecs.
+	//
+	// Un UStaticMeshComponent créé dans ce constructeur ne s'affiche NI en première NI en troisième
+	// personne, sans le moindre message. C'est le même mur que la tourelle : la structure visuelle
+	// d'un équipement se monte dans une coquille Blueprint, comme le fait CHAQUE équipement du jeu
+	// (`Equip_Chainsaw` = root C++ + `Chainsaw_skl` ajouté dans le BP).
+	//
+	// Le BP apporte donc le mesh ET son entrée dans `mComponentNameToFirstPersonMaterials` (la
+	// table est indexée par nom de composant : elle doit désigner le composant du BP, qu'on ne
+	// connaît pas d'ici). Tout le reste — slot, socket, animation, entrée, visée, coût, réparation —
+	// reste dans cette classe et se change par un simple Ship.
+	//
+	// Recette : docs/recette_BP_outil_reparation.md
 }
 
 void AHP_RepairTool::Equip(AFGCharacterPlayer* Character)
@@ -106,26 +81,22 @@ void AHP_RepairTool::Equip(AFGCharacterPlayer* Character)
 
 void AHP_RepairTool::LogAttachDiagnostic(const TCHAR* When) const
 {
-	if (!ToolMesh)
-	{
-		UE_LOG(LogHPRepairTool, Warning, TEXT("[HP][diag] (%s) ToolMesh est NUL."), When);
-		return;
-	}
-
-	const USceneComponent* AttachParent = GetRootComponent() ? GetRootComponent()->GetAttachParent() : nullptr;
+	const USceneComponent* Root = GetRootComponent();
+	const USceneComponent* AttachParent = Root ? Root->GetAttachParent() : nullptr;
 
 	UE_LOG(LogHPRepairTool, Warning,
-		TEXT("[HP][diag] (%s) mesh=%s | root=%s | parent d'attache=%s | socket=%s | visible=%d cachejeu=%d | pos=%s | echelle=%s | materiaux=%d"),
+		TEXT("[HP][diag] (%s) root=%s | parent d'attache=%s | socket=%s | pos=%s | composants visuels=%d"),
 		When,
-		ToolMesh->GetStaticMesh() ? *ToolMesh->GetStaticMesh()->GetName() : TEXT("AUCUN"),
-		GetRootComponent() ? *GetRootComponent()->GetName() : TEXT("AUCUN"),
+		Root ? *Root->GetName() : TEXT("AUCUN"),
 		AttachParent ? *AttachParent->GetName() : TEXT("AUCUN — l'acteur n'est accroche a rien"),
-		GetRootComponent() ? *GetRootComponent()->GetAttachSocketName().ToString() : TEXT("-"),
-		ToolMesh->IsVisible() ? 1 : 0,
-		ToolMesh->bHiddenInGame ? 1 : 0,
-		*ToolMesh->GetComponentLocation().ToCompactString(),
-		*ToolMesh->GetComponentScale().ToCompactString(),
-		ToolMesh->GetNumMaterials());
+		Root ? *Root->GetAttachSocketName().ToString() : TEXT("-"),
+		Root ? *Root->GetComponentLocation().ToCompactString() : TEXT("-"),
+		[this]()
+		{
+			TArray<UPrimitiveComponent*> Primitives;
+			const_cast<AHP_RepairTool*>(this)->GetComponents<UPrimitiveComponent>(Primitives);
+			return Primitives.Num();
+		}());
 }
 
 void AHP_RepairTool::HandleDefaultEquipmentActionEvent(EDefaultEquipmentAction Action, EDefaultEquipmentActionEvent ActionEvent)

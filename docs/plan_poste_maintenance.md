@@ -214,18 +214,38 @@ consomme des kits de l'inventaire du joueur et on remonte l'intégrité.
 descendent dans l'inventaire du joueur. Viser une machine intacte ne consomme rien et n'attache
 aucun composant.
 
-**Le visuel aussi est en C++, et il a demandé un aller-retour.** Premier essai : l'outil s'équipait
-et réparait, mains vides. `AFGEquipment` ne fournit aucun mesh — tous les équipements du jeu sont des
-Blueprints — et on en a d'abord conclu qu'il fallait une coquille BP. Les captures de `Equip_Chainsaw`
-ont montré que ce Blueprint ne fait que **remplir des propriétés**, toutes accessibles depuis un
-constructeur C++. Le seul obstacle était de ne pas connaître les valeurs.
+**Le comportement est validé en jeu** : l'outil s'équipe, le clic gauche répare, les kits
+descendent. La cause du clic mort était `mNeedsDefaultEquipmentMappingContext`, non posé — c'est lui
+qui applique le contexte d'entrée.
 
-Quatre réglages, dont aucun ne produit d'erreur quand il manque, plus une erreur de structure :
-`mAttachSocket = "hand_lSocket"`, la table des matériaux 1P (`"ToolMesh"` → `MI_Rockpick_01_1p`), et
-surtout le mesh **enfant** du `RootComponent` hérité et non à sa place. Tout est relevé dans
-→ **[reference_equipement_en_main.md](reference_equipement_en_main.md)**.
+**Le visuel passe par un Blueprint, après deux échecs en C++.** Un `UStaticMeshComponent` créé dans
+le constructeur de l'équipement ne s'affiche **ni en première ni en troisième personne**, sans le
+moindre message. Même mur que la tourelle invisible. Chaque équipement du jeu monte son visuel dans
+un BP (`Equip_Chainsaw` = root C++ + `Chainsaw_skl` ajouté dans le BP) : on copie la structure au
+lieu de la contourner. Bénéfice concret — le mesh se place **à la souris dans le viewport**, au lieu
+de deviner un Transform et de payer un Ship pour le vérifier.
 
-**État : fait, à vérifier en jeu.** Aucun passage par l'éditeur.
+Le mesh est donc retiré du C++. La classe garde tout le reste : slot `ES_ARMS`, socket
+`hand_lSocket`, `AE_ResourceCollector`, entrée, visée, coût, réparation.
+→ **[recette_BP_outil_reparation.md](recette_BP_outil_reparation.md)**, clic par clic.
+
+**État : comportement fait et validé. Visuel en attente de la coquille BP.**
+
+### Étape 6 bis — L'invite à l'écran « réparer »
+
+Rien ne dit au joueur qu'un bâtiment est réparable ni quelle touche presser. Il faut une invite du
+type « [touche] Réparer — 3 kits », affichée quand l'outil est en main **et** que le bâtiment visé
+est abîmé, comme le jeu le fait pour ses propres interactions.
+
+Le C++ a déjà tout ce qu'il faut : la visée (le même trace que la réparation) et le prix
+(`GetRepairCostInKits`). Reste à choisir le support d'affichage — la piste à creuser est
+`GetEquipmentLookAtDescOverride` / `OnInteractWidgetAddedOrRemoved` de `AFGEquipment`, qui existent
+précisément pour ça.
+
+> ❓ **À confirmer** : l'invite doit-elle annoncer le **clic gauche** (ce qui marche aujourd'hui) ou
+> faut-il déplacer la réparation sur le **clic droit** ? Hypothèse retenue : garder le clic gauche et
+> écrire la bonne touche dans l'invite — le clic droit est libre pour un futur mode secondaire
+> (réparer tout à portée ?).
 
 ### Étape 7 — Le rumba (corps de l'agent)
 
@@ -356,9 +376,11 @@ s'appuyant sur les leçons déjà tirées dans [UI_Widget_Guide.md](UI_Widget_Gu
 - 2026-08-08 — étapes 1 à 4 faites et committées (`6c2346a`) ; ajout de l'étape 11 (les deux
   inspections éditeur, détaillées clic par clic), l'ancienne étape 11 devient 12 ; précision sur qui
   lance le Ship
-- 2026-08-08 — retour de jeu sur l'outil : fonctionnel mais invisible en main. Diagnostic corrigé
-  après relevé sur `Equip_Chainsaw` — pas besoin de coquille BP, les quatre réglages manquants se
-  posent en C++. Recette BP remplacée par `reference_equipement_en_main.md`
+- 2026-08-08 — retour de jeu sur l'outil, en trois temps : (1) invisible ; (2) relevé sur
+  `Equip_Chainsaw` → les réglages manquants posés en C++, dont
+  `mNeedsDefaultEquipmentMappingContext` qui **fait marcher le clic** ; (3) toujours invisible en 1ʳᵉ
+  ET 3ᵉ personne → le mesh quitte le C++ pour une coquille BP, comme chaque équipement du jeu. Ajout
+  de l'étape 6 bis (invite à l'écran)
 - 2026-08-08 — étapes 5 et 6 faites : la ronde passe dans `UHP_RepairAgentComponent`, la requête
   « le plus abîmé » remonte dans le subsystem, `/repair auto` remplace la boucle du bâtiment, et
   l'outil de réparation à main existe (#45). Question ouverte du `/repair auto` tranchée : gardé.

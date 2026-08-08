@@ -4,7 +4,7 @@
 #include "Equipment/FGEquipment.h"
 #include "HP_RepairTool.generated.h"
 
-class UStaticMeshComponent;
+// (le mesh vit dans la coquille Blueprint, pas ici — voir HP_RepairTool.cpp)
 
 /**
  * L'OUTIL DE RÉPARATION (#45) : le premier agent d'entretien du mod, et c'est le joueur.
@@ -54,11 +54,7 @@ private:
 	UFUNCTION(Server, Reliable)
 	void Server_Repair();
 
-	/** La carcasse de l'outil. La classe de base n'en fournit aucune : on la crée nous-mêmes. */
-	UPROPERTY(VisibleAnywhere, Category = "HostilePlanet|Maintenance")
-	TObjectPtr<UStaticMeshComponent> ToolMesh;
-
-	/** Écrit l'état réel du mesh dans le log. Voir `Equip`. À supprimer avec lui. */
+	/** Écrit l'état réel de l'attache dans le log. Voir `Equip`. À supprimer avec lui. */
 	void LogAttachDiagnostic(const TCHAR* When) const;
 
 	FTimerHandle DiagnosticTimerHandle;

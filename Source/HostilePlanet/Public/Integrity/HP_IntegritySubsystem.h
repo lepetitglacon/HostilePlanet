@@ -132,6 +132,22 @@ public:
 	 */
 	int32 GetRepairCostInKits(const AActor* Building);
 
+	// --- Retour visuel des dégâts (#44) -------------------------------------
+
+	/**
+	 * Distance (cm) au-delà de laquelle un bâtiment abîmé n'affiche plus rien. 80 m : la fumée reste
+	 * visible du bout d'une grande allée, et le budget ne dépend pas de la taille de l'usine.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HostilePlanet|Integrity")
+	float VfxVisibleDistance = 8000.f;
+
+	/**
+	 * Nombre maximum d'effets allumés en même temps. Garde-fou dur : une base entière ravagée
+	 * n'allume pas trois cents panaches. Les plus proches gagnent.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HostilePlanet|Integrity")
+	int32 VfxMaxSimultaneous = 24;
+
 	/** Coût par phase de déblocage (indice 0 = phase 1). Au-delà, la dernière entrée s'applique. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HostilePlanet|Integrity")
 	TArray<int32> RepairCostByPhase = { 1, 2, 5, 10, 50 };
@@ -155,6 +171,17 @@ private:
 	bool bTechTiersBuilt = false;
 
 	void BuildRecipeTechTiers();
+
+	/**
+	 * Allume/éteint les effets de dégâts, à 2 Hz, sur le SEUL registre des abîmés.
+	 *
+	 * Une boucle unique pour tout le mod plutôt qu'un tick par bâtiment : le coût suit les dégâts,
+	 * pas la taille de l'usine, et il n'y a rien à enregistrer quand une machine casse ou guérit.
+	 * Voir `UHP_IntegrityVfxComponent` pour l'écart assumé avec `IFGSignificanceInterface`.
+	 */
+	void VfxTick();
+
+	FTimerHandle VfxTimerHandle;
 
 	UPROPERTY(SaveGame)
 	TArray<FHP_IntegritySaveData> SavedDamaged;

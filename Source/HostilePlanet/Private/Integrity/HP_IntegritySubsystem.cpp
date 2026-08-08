@@ -1,6 +1,7 @@
 #include "Integrity/HP_IntegritySubsystem.h"
 
 #include "Siege/HP_BuildingHealthComponent.h"
+#include "Integrity/HP_IntegrityVfxComponent.h"
 #include "Debug/HP_DebugHud.h"
 
 #include "Buildables/FGBuildable.h"
@@ -15,6 +16,9 @@
 #include "Engine/World.h"
 #include "GameFramework/Actor.h"
 #include "Subsystem/SubsystemActorManager.h"
+#include "TimerManager.h"
+#include "GameFramework/PlayerController.h"
+#include "GameFramework/Pawn.h"
 
 AHP_IntegritySubsystem* AHP_IntegritySubsystem::Get(const UObject* WorldContext)
 {
@@ -105,6 +109,78 @@ void AHP_IntegritySubsystem::Remember(const UHP_BuildingHealthComponent* Health)
 void AHP_IntegritySubsystem::Forget(const AActor* Building)
 {
 	Damaged.Remove(MakeBuildingKey(Building));
+}
+
+void AHP_IntegritySubsystem::VfxTick()
+{
+	if (!UHP_IntegrityVfxComponent::IsEnabledGlobally() || Damaged.Num() == 0)
+	{
+		return;
+	}
+
+	UWorld* World = GetWorld();
+	APlayerController* LocalPlayer = World ? World->GetFirstPlayerController() : nullptr;
+	const APawn* Pawn = LocalPlayer ? LocalPlayer->GetPawn() : nullptr;
+	if (!Pawn)
+	{
+		return; // pas de joueur local (serveur dédié) : rien à afficher pour personne
+	}
+
+	const FVector Eye = Pawn->GetActorLocation();
+	const float MaxDistSq = VfxVisibleDistance * VfxVisibleDistance;
+
+	// On trie les candidats par distance pour que le plafond garde LES PLUS PROCHES — sinon le
+	// garde-fou éteindrait au hasard, et la machine devant soi pourrait rester muette.
+	struct FCandidate { AActor* Building; float DistSq; float Integrity; };
+	TArray<FCandidate> Candidates;
+	Candidates.Reserve(Damaged.Num());
+
+	for (const TPair<FName, FHP_IntegritySaveData>& Pair : Damaged)
+	{
+		AActor* Building = Pair.Value.Building;
+		if (!IsValid(Building))
+		{
+			continue;
+		}
+
+		const float DistSq = FVector::DistSquared(Eye, Building->GetActorLocation());
+		const UHP_BuildingHealthComponent* Health = UHP_BuildingHealthComponent::Find(Building);
+		const float Integrity = Health ? Health->GetIntegrity()
+			: (Pair.Value.MaxHealth > 0.f ? Pair.Value.Health / Pair.Value.MaxHealth : 1.f);
+
+		if (DistSq > MaxDistSq || Integrity >= 1.f)
+		{
+			// Hors de portée ou réparé : on éteint SANS créer de composant à ceux qui n'en ont pas.
+			if (UHP_IntegrityVfxComponent* Vfx = UHP_IntegrityVfxComponent::Find(Building))
+			{
+				Vfx->SetEffectActive(false);
+			}
+			continue;
+		}
+
+		Candidates.Add({ Building, DistSq, Integrity });
+	}
+
+	Candidates.Sort([](const FCandidate& A, const FCandidate& B) { return A.DistSq < B.DistSq; });
+
+	for (int32 Index = 0; Index < Candidates.Num(); ++Index)
+	{
+		const bool bWithinBudget = Index < VfxMaxSimultaneous;
+
+		UHP_IntegrityVfxComponent* Vfx = bWithinBudget
+			? UHP_IntegrityVfxComponent::FindOrAdd(Candidates[Index].Building)
+			: UHP_IntegrityVfxComponent::Find(Candidates[Index].Building);
+		if (!Vfx)
+		{
+			continue;
+		}
+
+		Vfx->SetEffectActive(bWithinBudget);
+		if (bWithinBudget)
+		{
+			Vfx->ApplyIntegrity(Candidates[Index].Integrity);
+		}
+	}
 }
 
 AActor* AHP_IntegritySubsystem::FindMostDamagedNear(const FVector& Origin, float Radius,

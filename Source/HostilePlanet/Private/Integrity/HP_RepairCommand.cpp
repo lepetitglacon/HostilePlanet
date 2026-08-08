@@ -5,6 +5,7 @@
 #include "Integrity/HP_IntegritySubsystem.h"
 #include "Integrity/HP_BuildableMaintenanceStation.h"
 #include "Integrity/HP_RepairAgentComponent.h"
+#include "Integrity/HP_IntegrityVfxComponent.h"
 #include "Command/CommandSender.h"
 #include "FGPlayerController.h"
 #include "FGCharacterPlayer.h"
@@ -18,7 +19,7 @@
 AHP_RepairCommand::AHP_RepairCommand()
 {
 	CommandName = TEXT("repair");
-	Usage = FText::FromString(TEXT("/repair - repare le batiment vise (coute des kits) | /repair cheat [all] - gratuit, vise ou toute la carte | /repair cost - le prix | /repair kit [n] - diagnostic de l'item | /repair list - les abimes | /repair auto [on|off] - ronde du poste"));
+	Usage = FText::FromString(TEXT("/repair - repare le batiment vise (coute des kits) | /repair cheat [all] - gratuit, vise ou toute la carte | /repair cost - le prix | /repair kit [n] - diagnostic de l'item | /repair list - les abimes | /repair auto [on|off] - ronde du poste | /repair vfx [on|off] - fumee"));
 	MinNumberOfArguments = 0;
 	bOnlyUsableByPlayer = true;
 }
@@ -130,6 +131,42 @@ EExecutionStatus AHP_RepairCommand::ExecuteCommand_Implementation(UCommandSender
 				TEXT("^ taille de pile a 0 : c'est la cause. Le descripteur n'est pas lu comme le jeu l'attend."),
 				FLinearColor::Red);
 		}
+		return EExecutionStatus::COMPLETED;
+	}
+
+	// --- /repair vfx [on|off] : le retour visuel des degats (#44) ------------
+	//
+	// Purement cosmetique, donc coupable a chaud : c'est la contrainte du ticket (« si ca pese, ca
+	// saute »). Sans interrupteur, on ne saurait pas mesurer ce que ca coute.
+	if (Arguments.Num() >= 1 && Arguments[0].Equals(TEXT("vfx"), ESearchCase::IgnoreCase))
+	{
+		bool bWanted = !UHP_IntegrityVfxComponent::IsEnabledGlobally();
+		if (Arguments.Num() >= 2)
+		{
+			if (Arguments[1].Equals(TEXT("on"), ESearchCase::IgnoreCase)) { bWanted = true; }
+			else if (Arguments[1].Equals(TEXT("off"), ESearchCase::IgnoreCase)) { bWanted = false; }
+		}
+
+		UHP_IntegrityVfxComponent::SetEnabledGlobally(bWanted);
+
+		// Coupe : on eteint tout de suite ce qui brule deja, sinon les panaches restent figes.
+		if (!bWanted)
+		{
+			if (AHP_IntegritySubsystem* Integrity = AHP_IntegritySubsystem::Get(this))
+			{
+				for (const TPair<FName, FHP_IntegritySaveData>& Pair : Integrity->GetDamaged())
+				{
+					if (UHP_IntegrityVfxComponent* Vfx = UHP_IntegrityVfxComponent::Find(Pair.Value.Building))
+					{
+						Vfx->SetEffectActive(false);
+					}
+				}
+			}
+		}
+
+		Sender->SendChatMessage(
+			FString::Printf(TEXT("Fumee sur les batiments abimes : %s."), bWanted ? TEXT("ALLUMEE") : TEXT("eteinte")),
+			bWanted ? FLinearColor::Green : FLinearColor::Yellow);
 		return EExecutionStatus::COMPLETED;
 	}
 

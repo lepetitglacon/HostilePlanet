@@ -16,12 +16,13 @@ UHP_RepairToolDescriptor::UHP_RepairToolDescriptor()
 
 	// C'est LUI que le jeu equipe quand on met l'item dans la barre d'outils.
 	//
-	// COQUILLE BP SI ELLE EXISTE, sinon la classe C++ nue. Ce n'est pas de la prudence : un
-	// AFGEquipment ne porte AUCUN mesh — tous les equipements du jeu sont des Blueprints — et deux
-	// reglages indispensables n'existent que dans l'editeur : le socket d'attache sur le squelette
-	// du personnage (mAttachSocket) et la table des materiaux premiere personne. Sans coquille,
-	// l'outil fonctionne mais reste INVISIBLE dans la main.
-	// Recette : docs/recette_BP_outil_reparation.md
+	// COQUILLE BP SI ELLE EXISTE, sinon la classe C++ — qui se suffit a elle-meme aujourd'hui.
+	//
+	// Un AFGEquipment ne porte aucun mesh (tous les equipements du jeu sont des Blueprints), mais
+	// ces Blueprints ne font que REMPLIR DES PROPRIETES : AHP_RepairTool les pose toutes dans son
+	// constructeur. Ce repli ne sert donc qu'a pouvoir corriger un reglage sans recompiler, si le
+	// besoin s'en presentait un jour.
+	// Voir docs/reference_equipement_en_main.md
 	static ConstructorHelpers::FClassFinder<AHP_RepairTool> BPTool(
 		TEXT("/HostilePlanet/Equipment/Equip_HP_RepairTool.Equip_HP_RepairTool_C"));
 	mEquipmentClass = AHP_RepairTool::StaticClass();

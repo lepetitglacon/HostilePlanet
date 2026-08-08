@@ -7,9 +7,12 @@
 #include "FGInventoryComponent.h"
 #include "Buildables/FGBuildable.h"
 
+#include "CharacterAnimationTypes.h"
+
 #include "Components/StaticMeshComponent.h"
 #include "CollisionQueryParams.h"
 #include "Engine/StaticMesh.h"
+#include "Materials/MaterialInterface.h"
 #include "Engine/World.h"
 #include "UObject/ConstructorHelpers.h"
 
@@ -17,20 +20,41 @@ DEFINE_LOG_CATEGORY_STATIC(LogHPRepairTool, Log, All);
 
 AHP_RepairTool::AHP_RepairTool()
 {
-	// ES_ARMS est le slot « tenu en main » du jeu — il n'existe pas de ES_HANDS ; c'est celui de la
-	// tronçonneuse, du fusil et du scanner. Il n'écoute que le clic gauche : viser et réparer,
-	// aucun mode secondaire. Sans `mDefaultEquipmentActions`,
-	// `HandleDefaultEquipmentActionEvent` ne serait JAMAIS appelé — l'action doit être déclarée
-	// pour que le jeu la relaie.
+	// TOUS CES RÉGLAGES SONT RELEVÉS SUR `Equip_Chainsaw`, PAS DEVINÉS. Un AFGEquipment ne montre
+	// rien tant que quatre choses ne sont pas en place, et il n'en signale aucune : l'équipement
+	// s'équipe, fonctionne, et les mains restent vides. Voir docs/reference_equipement_en_main.md
+	// pour les valeurs relevées et la façon de les relire.
+
+	// 1. ES_ARMS est le slot « tenu en main » — il n'existe pas de ES_HANDS.
 	mEquipmentSlot = EEquipmentSlot::ES_ARMS;
+
+	// 2. Sans cette déclaration, `HandleDefaultEquipmentActionEvent` n'est JAMAIS appelé : le clic
+	//    n'arrive pas jusqu'à nous.
 	mDefaultEquipmentActions = static_cast<uint8>(EDefaultEquipmentAction::PrimaryFire);
 
-	ToolMesh = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("ToolMesh"));
-	RootComponent = ToolMesh;
+	// 3. Le socket de la main sur le squelette du joueur. Ce nom ne figure dans aucun header — il
+	//    vit dans l'asset de squelette, et se relit sur n'importe quel équipement du jeu.
+	mAttachSocket = TEXT("hand_lSocket");
 
-	// La clé à molette des babioles du jeu : c'est le seul mesh de vraie clé du contenu vanilla, et
-	// il dit ce que l'outil fait sans une ligne d'explication. Elle est faite pour pendre à une
-	// ceinture, donc à cette échelle-là elle est minuscule — d'où le facteur.
+	// L'animation de bras du pic à roche : un outil métallique à une main, exactement notre cas.
+	mArmAnimation = EArmEquipment::AE_ResourceCollector;
+
+	// ⚠️ ENFANT du root hérité, PAS le root. La classe de base crée son propre RootComponent et
+	// c'est LUI qui est accroché au socket ; le remplacer casse la chaîne d'attache — c'était la
+	// première cause de l'outil invisible. Le mesh de la tronçonneuse est lui aussi un enfant.
+	ToolMesh = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("ToolMesh"));
+	if (RootComponent)
+	{
+		ToolMesh->SetupAttachment(RootComponent);
+	}
+	else
+	{
+		RootComponent = ToolMesh;
+	}
+
+	// La clé à molette des babioles du jeu : le seul mesh de vraie clé du contenu vanilla, et il dit
+	// ce que l'outil fait sans une ligne d'explication. Elle est faite pour pendre à une ceinture,
+	// donc à cette échelle-là elle est minuscule — d'où le facteur.
 	static ConstructorHelpers::FObjectFinder<UStaticMesh> WrenchMesh(
 		TEXT("/Game/FactoryGame/Equipment/Trinkets/Trinkets/SM_Trinket_Wrench_01.SM_Trinket_Wrench_01"));
 	if (WrenchMesh.Succeeded())
@@ -40,6 +64,19 @@ AHP_RepairTool::AHP_RepairTool()
 	}
 
 	ToolMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+
+	// 4. Le rendu PREMIÈRE PERSONNE passe par une table nom-de-composant -> matériaux « 1p »
+	//    (projection Panini). Sans entrée pour notre composant, le mesh peut ne pas apparaître en
+	//    vue subjective, ou se décaler quand le joueur change son FOV.
+	//    D'où l'importance du nom « ToolMesh » : c'est la CLÉ de cette table.
+	static ConstructorHelpers::FObjectFinder<UMaterialInterface> FirstPersonMaterial(
+		TEXT("/Game/FactoryGame/Equipment/ResourceCollector/Material/MI_Rockpick_01_1p.MI_Rockpick_01_1p"));
+	if (FirstPersonMaterial.Succeeded())
+	{
+		FFirstPersonMaterialArray Materials;
+		Materials.FirstPersonMaterials.Add(FirstPersonMaterial.Object);
+		mComponentNameToFirstPersonMaterials.Add(TEXT("ToolMesh"), Materials);
+	}
 }
 
 void AHP_RepairTool::HandleDefaultEquipmentActionEvent(EDefaultEquipmentAction Action, EDefaultEquipmentActionEvent ActionEvent)

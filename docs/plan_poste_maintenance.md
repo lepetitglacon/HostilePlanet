@@ -30,9 +30,8 @@ des kits (#46, fait).
 - [x] Kit de maintenance + recette + déblocage (#46)
 - [x] `UHP_BuildingHealthComponent` avec intégrité, réparation et prix (#41)
 - [x] Worktree `integrity-v03` monté (`curl -s localhost:7799/api/state | jq`)
-- [ ] Éditeur nécessaire à deux endroits seulement : la coquille visuelle de l'outil (étape 6,
-      [recette_BP_outil_reparation.md](recette_BP_outil_reparation.md)) et l'UI (étapes 11-12). Tout
-      le reste se teste par un Ship + relance du jeu
+- [ ] Éditeur nécessaire pour l'UI seulement (étapes 11-12). Tout le reste, **y compris le visuel de
+      l'outil tenu en main**, se fait en C++ et se teste par un Ship + relance du jeu
 
 > 💡 **Qui shippe** : c'est Esteban qui lance `alpakit.sh`, pas l'assistant — plusieurs sessions
 > travaillent sur `integrity-v03` en même temps, et deux AutomationTool en parallèle se marchent
@@ -215,12 +214,18 @@ consomme des kits de l'inventaire du joueur et on remonte l'intégrité.
 descendent dans l'inventaire du joueur. Viser une machine intacte ne consomme rien et n'attache
 aucun composant.
 
-**État : logique faite et vérifiée en jeu. Visuel manquant** — l'outil s'équipe et fonctionne, mais
-les mains restent vides : `AFGEquipment` ne fournit **aucun mesh** (tous les équipements du jeu sont
-des Blueprints), et deux réglages n'existent que dans l'éditeur — le socket d'attache et la table des
-matériaux première personne. Le descripteur cherche donc désormais une coquille
-`/HostilePlanet/Equipment/Equip_HP_RepairTool` et retombe sur la classe C++ nue si elle manque.
-→ **[recette_BP_outil_reparation.md](recette_BP_outil_reparation.md)**, clic par clic.
+**Le visuel aussi est en C++, et il a demandé un aller-retour.** Premier essai : l'outil s'équipait
+et réparait, mains vides. `AFGEquipment` ne fournit aucun mesh — tous les équipements du jeu sont des
+Blueprints — et on en a d'abord conclu qu'il fallait une coquille BP. Les captures de `Equip_Chainsaw`
+ont montré que ce Blueprint ne fait que **remplir des propriétés**, toutes accessibles depuis un
+constructeur C++. Le seul obstacle était de ne pas connaître les valeurs.
+
+Quatre réglages, dont aucun ne produit d'erreur quand il manque, plus une erreur de structure :
+`mAttachSocket = "hand_lSocket"`, la table des matériaux 1P (`"ToolMesh"` → `MI_Rockpick_01_1p`), et
+surtout le mesh **enfant** du `RootComponent` hérité et non à sa place. Tout est relevé dans
+→ **[reference_equipement_en_main.md](reference_equipement_en_main.md)**.
+
+**État : fait, à vérifier en jeu.** Aucun passage par l'éditeur.
 
 ### Étape 7 — Le rumba (corps de l'agent)
 
@@ -351,8 +356,9 @@ s'appuyant sur les leçons déjà tirées dans [UI_Widget_Guide.md](UI_Widget_Gu
 - 2026-08-08 — étapes 1 à 4 faites et committées (`6c2346a`) ; ajout de l'étape 11 (les deux
   inspections éditeur, détaillées clic par clic), l'ancienne étape 11 devient 12 ; précision sur qui
   lance le Ship
-- 2026-08-08 — retour de jeu sur l'outil : fonctionnel mais invisible en main. Ajout de la recette
-  BP de la coquille et bascule du descripteur vers cette coquille (repli sur la classe C++ nue)
+- 2026-08-08 — retour de jeu sur l'outil : fonctionnel mais invisible en main. Diagnostic corrigé
+  après relevé sur `Equip_Chainsaw` — pas besoin de coquille BP, les quatre réglages manquants se
+  posent en C++. Recette BP remplacée par `reference_equipement_en_main.md`
 - 2026-08-08 — étapes 5 et 6 faites : la ronde passe dans `UHP_RepairAgentComponent`, la requête
   « le plus abîmé » remonte dans le subsystem, `/repair auto` remplace la boucle du bâtiment, et
   l'outil de réparation à main existe (#45). Question ouverte du `/repair auto` tranchée : gardé.

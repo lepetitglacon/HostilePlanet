@@ -261,8 +261,15 @@ AFGBuildable* AHP_RepairTool::TraceForBuildable(AFGCharacterPlayer* Player) cons
 	}
 
 	// Depuis la caméra, pas depuis l'outil : c'est ce que le joueur croit viser.
+	//
+	// LA PORTÉE EST CELLE DU JEU, pas une valeur à nous. `GetUseDistance()` est la distance à
+	// laquelle le jeu propose « appuyez sur F » — et comme notre invite est injectée DANS ce
+	// widget, elle n'apparaît pas avant. Avec une portée plus longue, le halo s'allumait seul,
+	// plusieurs mètres avant le texte : deux signaux du même système qui se contredisent.
+	// La règle devient lisible : ce que tu peux ouvrir, tu peux le réparer.
+	const float UseDistance = Player->GetUseDistance();
 	const FVector Start = Player->GetCameraComponentWorldLocation();
-	const FVector End = Start + Player->GetCameraComponentForwardVector() * Reach;
+	const FVector End = Start + Player->GetCameraComponentForwardVector() * (UseDistance > 0.f ? UseDistance : Reach);
 
 	FCollisionQueryParams QueryParams;
 	QueryParams.AddIgnoredActor(Player);

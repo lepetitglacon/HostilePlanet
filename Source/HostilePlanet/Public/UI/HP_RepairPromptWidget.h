@@ -4,6 +4,7 @@
 #include "Blueprint/UserWidget.h"
 #include "HP_RepairPromptWidget.generated.h"
 
+class UBorder;
 class UTextBlock;
 
 /**
@@ -40,6 +41,14 @@ private:
 	/** L'outil de réparation tenu par le joueur local, ou nullptr s'il n'en tient pas. */
 	class AHP_RepairTool* FindEquippedTool() const;
 
+	/** Copie la police du texte natif de l'invite, une seule fois. Voir l'implementation. */
+	void AdoptGameTextStyle();
+
+	UPROPERTY()
+	TObjectPtr<UBorder> PromptBorder;
+
 	UPROPERTY()
 	TObjectPtr<UTextBlock> PromptText;
+
+	bool bStyleAdopted = false;
 };

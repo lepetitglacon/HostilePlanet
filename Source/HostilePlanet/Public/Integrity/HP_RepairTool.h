@@ -52,7 +52,11 @@ public:
 	 */
 	bool GetPromptInfo(FHP_RepairPromptInfo& OutInfo) const;
 
-	/** Portée (cm) du rayon de visée. 6 m : à bout de bras, pas une télécommande. */
+	/**
+	 * Portée (cm) de secours. En pratique on utilise `AFGCharacterPlayer::GetUseDistance()` — la
+	 * distance d'interaction du jeu — pour que le halo et l'invite apparaissent au même moment.
+	 * Cette valeur ne sert que si le personnage n'en donne pas.
+	 */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "HostilePlanet|Maintenance")
 	float Reach = 600.f;
 

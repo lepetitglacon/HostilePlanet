@@ -130,10 +130,12 @@ void UHP_RepairPromptWidget::NativeTick(const FGeometry& MyGeometry, float InDel
 		return;
 	}
 
-	// Formulation resserree, dans le registre du jeu : un etat, un prix, un stock. Le mot « kit »
-	// au singulier partout — le jeu ne dit pas « 1 kit(s) ».
+	// L'etat, le geste, le prix, le stock. La touche est ECRITE EN DUR : le jeu, lui, lit la
+	// touche reellement liee et l'affiche dans un carre (mKeyContainer). On ne sait pas encore
+	// faire ca — un joueur qui rebinderait son tir principal verrait une touche fausse. A reprendre
+	// via l'Enhanced Input si ca se presente.
 	PromptText->SetText(FText::FromString(FString::Printf(
-		TEXT("Integrite %.0f %%  ·  Reparer : %d kit  ·  en stock : %d"),
+		TEXT("Integrite %.0f %%  ·  Clic gauche : reparer (%d kit, en stock : %d)"),
 		Info.Integrity * 100.f, Info.Cost, Info.Owned)));
 
 	// Le texte prend la couleur du halo : vert si on peut reparer, rouge sinon. Deux signaux qui

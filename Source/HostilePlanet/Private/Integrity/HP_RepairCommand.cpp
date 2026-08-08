@@ -2,6 +2,7 @@
 
 #include "Integrity/HP_MaintenanceKitDescriptor.h"
 #include "Siege/HP_BuildingHealthComponent.h"
+#include "Integrity/HP_IntegritySubsystem.h"
 #include "Command/CommandSender.h"
 #include "FGPlayerController.h"
 #include "FGCharacterPlayer.h"
@@ -15,7 +16,7 @@
 AHP_RepairCommand::AHP_RepairCommand()
 {
 	CommandName = TEXT("repair");
-	Usage = FText::FromString(TEXT("/repair - repare le batiment vise (coute des kits) | /repair cheat [all] - gratuit, vise ou toute la carte | /repair cost - le prix | /repair kit [n] - diagnostic de l'item"));
+	Usage = FText::FromString(TEXT("/repair - repare le batiment vise (coute des kits) | /repair cheat [all] - gratuit, vise ou toute la carte | /repair cost - le prix | /repair kit [n] - diagnostic de l'item | list"));
 	MinNumberOfArguments = 0;
 	bOnlyUsableByPlayer = true;
 }
@@ -126,6 +127,76 @@ EExecutionStatus AHP_RepairCommand::ExecuteCommand_Implementation(UCommandSender
 			Sender->SendChatMessage(
 				TEXT("^ taille de pile a 0 : c'est la cause. Le descripteur n'est pas lu comme le jeu l'attend."),
 				FLinearColor::Red);
+		}
+		return EExecutionStatus::COMPLETED;
+	}
+
+	// /repair list -> LA VUE de la carte #60, version texte : ou est le degat, combien ca coute.
+	// Lit le registre des abimes (#43) — la meme source que le poste de maintenance, jamais un
+	// parcours de tous les buildables.
+	if (Arguments.Num() >= 1 && Arguments[0].Equals(TEXT("list"), ESearchCase::IgnoreCase))
+	{
+		AHP_IntegritySubsystem* Integrity = AHP_IntegritySubsystem::Get(this);
+		if (!Integrity)
+		{
+			Sender->SendChatMessage(TEXT("Subsystem d'integrite introuvable."), FLinearColor::Red);
+			return EExecutionStatus::UNCOMPLETED;
+		}
+
+		const FVector Here = PlayerController->GetPawnLocation();
+
+		struct FDamagedLine
+		{
+			FString Text;
+			float Dist = 0.f;
+		};
+		TArray<FDamagedLine> Entries;
+
+		for (const TPair<FName, FHP_IntegritySaveData>& Pair : Integrity->GetDamaged())
+		{
+			AActor* Building = Pair.Value.Building;
+			if (IsValid(Building))
+			{
+				const UHP_BuildingHealthComponent* Health = UHP_BuildingHealthComponent::Find(Building);
+				const float BuildingIntegrity = Health ? Health->GetIntegrity()
+					: (Pair.Value.MaxHealth > 0.f ? Pair.Value.Health / Pair.Value.MaxHealth : 0.f);
+				const int32 Cost = Health
+					? const_cast<UHP_BuildingHealthComponent*>(Health)->GetRepairCostInKits()
+					: UHP_BuildingHealthComponent::GetFullRepairCostInKits(Building);
+
+				FDamagedLine Line;
+				Line.Dist = FVector::Dist(Here, Building->GetActorLocation());
+				Line.Text = FString::Printf(TEXT("  %s : %.0f %%  a %.0f m  (%d kit(s))"),
+					*Building->GetName(), BuildingIntegrity * 100.f, Line.Dist / 100.f, Cost);
+				Entries.Add(MoveTemp(Line));
+			}
+			else
+			{
+				FDamagedLine Line;
+				Line.Dist = TNumericLimits<float>::Max(); // en fin de liste : on ne sait pas ou c'est
+				Line.Text = FString::Printf(TEXT("  (decharge) %s"), *Pair.Key.ToString());
+				Entries.Add(MoveTemp(Line));
+			}
+		}
+
+		if (Entries.Num() == 0)
+		{
+			Sender->SendChatMessage(TEXT("Aucun batiment abime : l'usine est saine."), FLinearColor::Green);
+			return EExecutionStatus::COMPLETED;
+		}
+
+		// Le plus proche d'abord : la question du joueur est « ou dois-je aller ? ».
+		Entries.Sort([](const FDamagedLine& A, const FDamagedLine& B) { return A.Dist < B.Dist; });
+
+		Sender->SendChatMessage(FString::Printf(TEXT("%d batiment(s) abime(s) :"), Entries.Num()), FLinearColor::Yellow);
+		constexpr int32 MaxLines = 12;
+		for (int32 Index = 0; Index < Entries.Num() && Index < MaxLines; ++Index)
+		{
+			Sender->SendChatMessage(Entries[Index].Text, FLinearColor::White);
+		}
+		if (Entries.Num() > MaxLines)
+		{
+			Sender->SendChatMessage(FString::Printf(TEXT("  ... et %d autres"), Entries.Num() - MaxLines), FLinearColor::White);
 		}
 		return EExecutionStatus::COMPLETED;
 	}

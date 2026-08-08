@@ -3,6 +3,8 @@
 #include "Integrity/HP_MaintenanceKitDescriptor.h"
 #include "Siege/HP_BuildingHealthComponent.h"
 #include "Integrity/HP_IntegritySubsystem.h"
+#include "Integrity/HP_BuildableMaintenanceStation.h"
+#include "Integrity/HP_RepairAgentComponent.h"
 #include "Command/CommandSender.h"
 #include "FGPlayerController.h"
 #include "FGCharacterPlayer.h"
@@ -16,7 +18,7 @@
 AHP_RepairCommand::AHP_RepairCommand()
 {
 	CommandName = TEXT("repair");
-	Usage = FText::FromString(TEXT("/repair - repare le batiment vise (coute des kits) | /repair cheat [all] - gratuit, vise ou toute la carte | /repair cost - le prix | /repair kit [n] - diagnostic de l'item | list"));
+	Usage = FText::FromString(TEXT("/repair - repare le batiment vise (coute des kits) | /repair cheat [all] - gratuit, vise ou toute la carte | /repair cost - le prix | /repair kit [n] - diagnostic de l'item | /repair list - les abimes | /repair auto [on|off] - ronde du poste"));
 	MinNumberOfArguments = 0;
 	bOnlyUsableByPlayer = true;
 }
@@ -128,6 +130,48 @@ EExecutionStatus AHP_RepairCommand::ExecuteCommand_Implementation(UCommandSender
 				TEXT("^ taille de pile a 0 : c'est la cause. Le descripteur n'est pas lu comme le jeu l'attend."),
 				FLinearColor::Red);
 		}
+		return EExecutionStatus::COMPLETED;
+	}
+
+	// --- /repair auto [on|off] : la ronde de transition ----------------------
+	//
+	// Depuis que le poste ne repare plus lui-meme (la ronde est passee dans l'agent), il faut un
+	// moyen de la faire tourner avant que le rumba ait un corps — sinon on perdrait le banc d'essai
+	// entre les deux. Le poste porte donc un agent eteint, et ce cheat l'allume.
+	if (Arguments.Num() >= 1 && Arguments[0].Equals(TEXT("auto"), ESearchCase::IgnoreCase))
+	{
+		AHP_BuildableMaintenanceStation* Station =
+			AHP_BuildableMaintenanceStation::FindNearest(this, PlayerController->GetPawnLocation());
+		if (!Station)
+		{
+			Sender->SendChatMessage(TEXT("Aucun poste de maintenance sur la carte. Pose-en un d'abord."), FLinearColor::Red);
+			return EExecutionStatus::COMPLETED;
+		}
+
+		UHP_RepairAgentComponent* Agent = Station->GetStationAgent();
+		if (!Agent)
+		{
+			Sender->SendChatMessage(TEXT("Ce poste n'a pas d'agent (version du mod incoherente ?)."), FLinearColor::Red);
+			return EExecutionStatus::UNCOMPLETED;
+		}
+
+		// Sans argument, on bascule : un cheat qu'on tape entre deux essais ne doit pas obliger a se
+		// souvenir de l'etat courant.
+		bool bWanted = !Agent->IsRoundActive();
+		if (Arguments.Num() >= 2)
+		{
+			if (Arguments[1].Equals(TEXT("on"), ESearchCase::IgnoreCase)) { bWanted = true; }
+			else if (Arguments[1].Equals(TEXT("off"), ESearchCase::IgnoreCase)) { bWanted = false; }
+		}
+
+		Agent->SetRoundActive(bWanted);
+
+		Sender->SendChatMessage(
+			FString::Printf(TEXT("Ronde du poste : %s (rayon %.0f m, un passage toutes les %.0f s). Stock : %d kit(s), %d batterie(s). Repares : %d."),
+				bWanted ? TEXT("ALLUMEE") : TEXT("eteinte"),
+				Agent->RepairRadius / 100.f, Agent->RepairInterval,
+				Station->GetKitCount(), Station->GetBatteryCount(), Station->GetRepairedTotal()),
+			bWanted ? FLinearColor::Green : FLinearColor::Yellow);
 		return EExecutionStatus::COMPLETED;
 	}
 

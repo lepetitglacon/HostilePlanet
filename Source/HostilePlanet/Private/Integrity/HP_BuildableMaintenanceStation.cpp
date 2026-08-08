@@ -1,17 +1,17 @@
 #include "Integrity/HP_BuildableMaintenanceStation.h"
 
-#include "Integrity/HP_IntegritySubsystem.h"
 #include "Integrity/HP_MaintenanceKitDescriptor.h"
-#include "Siege/HP_BuildingHealthComponent.h"
+#include "Integrity/HP_RepairAgentComponent.h"
 
 #include "FGInventoryComponent.h"
 #include "FGFactoryConnectionComponent.h"
 #include "Resources/FGItemDescriptor.h"
 #include "Hologram/FGFactoryHologram.h"
 #include "Components/StaticMeshComponent.h"
+#include "Engine/Engine.h"
 #include "Engine/StaticMesh.h"
 #include "Engine/World.h"
-#include "TimerManager.h"
+#include "EngineUtils.h"
 #include "UObject/ConstructorHelpers.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogHPMaintenance, Log, All);
@@ -84,6 +84,10 @@ AHP_BuildableMaintenanceStation::AHP_BuildableMaintenanceStation()
 	Input1->SetRelativeRotation(FRotator(0.f, 0.f, 0.f));
 	Input1->SetDirection(EFactoryConnectionDirection::FCD_INPUT);
 	Input1->SetConnectorClearance(100.f);
+
+	// L'agent de transition (`/repair auto`), éteint tant qu'on ne l'allume pas : un composant sans
+	// ronde active ne pose aucun timer et ne coûte rien.
+	StationAgent = CreateDefaultSubobject<UHP_RepairAgentComponent>(TEXT("StationAgent"));
 }
 
 void AHP_BuildableMaintenanceStation::BeginPlay()
@@ -125,24 +129,13 @@ void AHP_BuildableMaintenanceStation::BeginPlay()
 		Input1->SetInventory(BatteryInventory);
 	}
 
-	if (HasAuthority())
+	// L'agent de transition puise dans CE poste. Il reste éteint : `/repair auto` l'allume. Un poste
+	// posé ne répare donc rien tant qu'aucun agent ne travaille pour lui — c'est la décision, pas un
+	// oubli.
+	if (StationAgent)
 	{
-		if (UWorld* World = GetWorld())
-		{
-			World->GetTimerManager().SetTimer(
-				RepairTimerHandle, this, &AHP_BuildableMaintenanceStation::RepairTick,
-				FMath::Max(RepairInterval, 1.f), /*bLoop=*/true);
-		}
+		StationAgent->SetHomeStation(this);
 	}
-}
-
-void AHP_BuildableMaintenanceStation::EndPlay(const EEndPlayReason::Type EndPlayReason)
-{
-	if (UWorld* World = GetWorld())
-	{
-		World->GetTimerManager().ClearTimer(RepairTimerHandle);
-	}
-	Super::EndPlay(EndPlayReason);
 }
 
 int32 AHP_BuildableMaintenanceStation::GetKitCount() const
@@ -155,89 +148,48 @@ int32 AHP_BuildableMaintenanceStation::GetBatteryCount() const
 	return (BatteryInventory && BatteryItemClass) ? BatteryInventory->GetNumItems(BatteryItemClass) : 0;
 }
 
-void AHP_BuildableMaintenanceStation::RepairTick()
+bool AHP_BuildableMaintenanceStation::ConsumeKits(int32 Count)
 {
-	AHP_IntegritySubsystem* Integrity = AHP_IntegritySubsystem::Get(this);
-	if (!Integrity || Integrity->GetDamagedCount() == 0)
+	// Tout ou rien : une réparation à moitié payée laisserait un bâtiment à 40 % et des kits en
+	// moins, c'est-à-dire le pire des deux mondes.
+	if (Count <= 0 || !KitInventory || GetKitCount() < Count)
 	{
-		return;
+		return false;
 	}
 
-	const FVector Here = GetActorLocation();
-	const float RadiusSq = RepairRadius * RepairRadius;
+	KitInventory->Remove(UHP_MaintenanceKitDescriptor::StaticClass(), Count);
+	return true;
+}
 
-	// LE PLUS ABÎMÉ D'ABORD, pas le plus proche : c'est le tri qui rend le plus de production.
-	AActor* Best = nullptr;
-	UHP_BuildingHealthComponent* BestHealth = nullptr;
-	float BestIntegrity = 1.f;
-
-	for (const TPair<FName, FHP_IntegritySaveData>& Pair : Integrity->GetDamaged())
-	{
-		AActor* Building = Pair.Value.Building;
-		if (!IsValid(Building) || Building == this)
-		{
-			continue; // acteur non chargé : hors de portée du poste, par définition
-		}
-		if (FVector::DistSquared(Here, Building->GetActorLocation()) > RadiusSq)
-		{
-			continue;
-		}
-
-		// La vérité vivante d'abord (composant), la mémoire ensuite : un bâtiment chargé peut
-		// avoir bougé depuis le dernier Remember.
-		UHP_BuildingHealthComponent* Health = UHP_BuildingHealthComponent::Find(Building);
-		const float BuildingIntegrity = Health ? Health->GetIntegrity()
-			: (Pair.Value.MaxHealth > 0.f ? Pair.Value.Health / Pair.Value.MaxHealth : 1.f);
-
-		if (BuildingIntegrity < BestIntegrity)
-		{
-			BestIntegrity = BuildingIntegrity;
-			Best = Building;
-			BestHealth = Health;
-		}
-	}
-
-	if (!Best || BestIntegrity >= 1.f)
-	{
-		return;
-	}
-
-	// Le composant peut ne pas exister si seul le registre se souvient : FindOrAdd le recrée, et
-	// RestoreInto (déclenché à sa création) lui rend l'état mémorisé avant qu'on lise le prix.
-	if (!BestHealth)
-	{
-		BestHealth = UHP_BuildingHealthComponent::FindOrAdd(Best);
-		if (!BestHealth)
-		{
-			return;
-		}
-	}
-
-	// LE MÊME PRIX QUE /repair (proportionnel au manque, barème par phase) : deux chemins de
-	// réparation, une seule économie.
-	const int32 Cost = FMath::Max(1, BestHealth->GetRepairCostInKits());
-	const int32 Kits = GetKitCount();
-
-	if (Kits < Cost)
-	{
-		// La pénurie se dit UNE fois par cible, pas toutes les 5 secondes.
-		if (LastShortageTarget != Best)
-		{
-			LastShortageTarget = Best;
-			UE_LOG(LogHPMaintenance, Log,
-				TEXT("[HP] Poste de maintenance : %d kit(s) en stock, %d requis pour %s — en attente de livraison."),
-				Kits, Cost, *Best->GetName());
-		}
-		return;
-	}
-
-	KitInventory->Remove(UHP_MaintenanceKitDescriptor::StaticClass(), Cost);
-	BestHealth->SetIntegrity(1.f);
-	LastShortageTarget = nullptr;
-
+void AHP_BuildableMaintenanceStation::NotifyRepairDone(int32 KitsSpent)
+{
 	++RepairedTotal;
-	KitsSpentTotal += Cost;
+	KitsSpentTotal += KitsSpent;
+}
 
-	UE_LOG(LogHPMaintenance, Log, TEXT("[HP] Poste de maintenance : %s remis a neuf (%d kit(s), %d repare(s) au total)."),
-		*Best->GetName(), Cost, RepairedTotal);
+AHP_BuildableMaintenanceStation* AHP_BuildableMaintenanceStation::FindNearest(
+	const UObject* WorldContext, const FVector& Origin)
+{
+	UWorld* World = GEngine ? GEngine->GetWorldFromContextObject(WorldContext, EGetWorldErrorMode::ReturnNull) : nullptr;
+	if (!World)
+	{
+		return nullptr;
+	}
+
+	// Un poste par base, quelques-uns par partie : un TActorIterator suffit, et il n'est appelé que
+	// depuis un cheat — jamais dans une boucle de jeu.
+	AHP_BuildableMaintenanceStation* Best = nullptr;
+	float BestDistSq = TNumericLimits<float>::Max();
+
+	for (TActorIterator<AHP_BuildableMaintenanceStation> It(World); It; ++It)
+	{
+		const float DistSq = FVector::DistSquared(Origin, It->GetActorLocation());
+		if (DistSq < BestDistSq)
+		{
+			BestDistSq = DistSq;
+			Best = *It;
+		}
+	}
+
+	return Best;
 }

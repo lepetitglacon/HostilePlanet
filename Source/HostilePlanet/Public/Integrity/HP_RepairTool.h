@@ -1,0 +1,50 @@
+#pragma once
+
+#include "CoreMinimal.h"
+#include "Equipment/FGEquipment.h"
+#include "HP_RepairTool.generated.h"
+
+class UStaticMeshComponent;
+
+/**
+ * L'OUTIL DE RÉPARATION (#45) : le premier agent d'entretien du mod, et c'est le joueur.
+ *
+ * POURQUOI IL EXISTE ALORS QUE LE POSTE DE MAINTENANCE EST DÉJÀ LÀ. Parce que le poste ne répare
+ * plus rien tout seul (voir `UHP_RepairAgentComponent`) : il stocke, il montre, il héberge. En
+ * début de partie il n'y a ni poste ni rumba — juste des machines abîmées et un joueur qui doit y
+ * aller. Sa portée, c'est son bras ; sa lenteur, c'est le prix de la phase 1. Le rumba puis les
+ * drones ne feront que déléguer ce geste.
+ *
+ * CE QU'IL FAIT. On vise un bâtiment, on clique : s'il est abîmé et qu'on a les kits, il repasse à
+ * 100 %. Le prix vient de `GetRepairCostInKits()` — le MÊME barème que `/repair` et que les agents.
+ * Trois chemins de réparation, une seule économie : c'est la règle qui empêche l'un des trois de
+ * devenir le raccourci évident.
+ *
+ * OÙ VIT LA DÉCISION. Le clic arrive sur la machine du joueur, la réparation se fait sur le
+ * SERVEUR : un client ne décide pas de l'état d'un bâtiment ni du contenu d'un inventaire. D'où le
+ * `Server_Repair` — c'est exactement ce que fait `AFGConsumableEquipment` pour manger une baie.
+ */
+UCLASS()
+class HOSTILEPLANET_API AHP_RepairTool : public AFGEquipment
+{
+	GENERATED_BODY()
+
+public:
+	AHP_RepairTool();
+
+	/** Portée (cm) du rayon de visée. 6 m : à bout de bras, pas une télécommande. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "HostilePlanet|Maintenance")
+	float Reach = 600.f;
+
+protected:
+	virtual void HandleDefaultEquipmentActionEvent(EDefaultEquipmentAction Action, EDefaultEquipmentActionEvent ActionEvent) override;
+
+private:
+	/** Le geste, côté serveur : viser, vérifier, payer, réparer. */
+	UFUNCTION(Server, Reliable)
+	void Server_Repair();
+
+	/** La carcasse de l'outil. La classe de base n'en fournit aucune : on la crée nous-mêmes. */
+	UPROPERTY(VisibleAnywhere, Category = "HostilePlanet|Maintenance")
+	TObjectPtr<UStaticMeshComponent> ToolMesh;
+};

@@ -30,7 +30,11 @@ des kits (#46, fait).
 - [x] Kit de maintenance + recette + déblocage (#46)
 - [x] `UHP_BuildingHealthComponent` avec intégrité, réparation et prix (#41)
 - [x] Worktree `integrity-v03` monté (`curl -s localhost:7799/api/state | jq`)
-- [ ] Rien côté éditeur avant l'étape 9 — tout ce qui précède se teste par `alpakit.sh` + relance
+- [ ] Rien côté éditeur avant l'étape 11 — tout ce qui précède se teste par un Ship + relance du jeu
+
+> 💡 **Qui shippe** : c'est Esteban qui lance `alpakit.sh`, pas l'assistant — plusieurs sessions
+> travaillent sur `integrity-v03` en même temps, et deux AutomationTool en parallèle se marchent
+> dessus. L'assistant code, committe, et signale quand il y a de quoi shipper.
 
 ## Décisions
 
@@ -171,26 +175,45 @@ Forme retenue : un `UHP_RepairAgentComponent` porté par l'agent, qui reçoit un
 poste (source des kits) et expose `TryRepairOne()`. Le poste, lui, ne garde que le stock, les
 compteurs, et la liste de ses agents.
 
-**Résultat attendu** : à cette étape, plus rien ne se répare tout seul en jeu — c'est normal et c'est
-la décision D1. `/repair list` et `/repair` à la main restent les seuls chemins jusqu'à l'étape 8.
+La sélection de cible, elle, remonte d'un cran : `AHP_IntegritySubsystem::FindMostDamagedNear()`.
+Ils sont déjà trois à en avoir besoin (l'agent, `/repair list`, l'UI du poste), et trois définitions
+de « le plus abîmé » finiraient par ne pas désigner le même bâtiment.
 
-> ❓ **À confirmer** : faut-il garder une commande `/repair auto` qui fait tourner la boucle sans
-> agent, le temps que le rumba existe ? Hypothèse retenue : oui, en cheat pur, pour ne pas perdre le
-> banc d'essai de la boucle entre l'étape 5 et l'étape 8.
+Le poste garde la caisse (`ConsumeKits`, tout ou rien) et les compteurs ; l'agent dépense.
+
+**`/repair auto [on|off]`** allume la ronde de transition — un `UHP_RepairAgentComponent` porté par
+le poste lui-même, éteint par défaut. Ce n'est pas un brouillon : c'est exactement le composant qui
+sera monté sur le rumba, simplement porté par le bâtiment en attendant qu'un corps existe. Sans
+argument la commande bascule.
+
+**Résultat attendu** : un poste posé ne répare plus rien tant qu'on n'a pas tapé `/repair auto` —
+c'est la décision D1, pas un oubli. Une fois allumée, la ronde se comporte exactement comme avant.
+
+**État : fait** (`build.sh` OK).
 
 ### Étape 6 — L'outil de réparation à main (#45)
 
 Équipement tenu en main : trace depuis la caméra, si la cible est un `AFGBuildable` abîmé, on
 consomme des kits de l'inventaire du joueur et on remonte l'intégrité.
 
-- Base : `AFGEquipment` (`Source/FactoryGame/Public/Equipment/FGEquipment.h`).
-- Modèle de consommation : `FGConsumableEquipment` (l'équipement qui dépense un item à l'usage).
+- Base : `AFGEquipment`, slot **`ES_ARMS`** — c'est le slot « tenu en main » du jeu (tronçonneuse,
+  fusil, scanner). `ES_HANDS` n'existe pas.
+- Le clic n'arrive que si `mDefaultEquipmentActions` déclare `PrimaryFire` ; sans ça,
+  `HandleDefaultEquipmentActionEvent` n'est jamais appelé.
+- La réparation part en **`Server_Repair`** (RPC) : un client ne décide pas de l'état d'un bâtiment
+  ni du contenu d'un inventaire. Même schéma que `AFGConsumableEquipment::Server_Consume`.
 - Prix : `UHP_BuildingHealthComponent::GetRepairCostInKits()` — le **même** barème que le reste,
   sinon les chemins de réparation divergent.
-- Recette : craftable à l'atelier d'équipement, ce qui referme la boucle de fiction avec l'étape 1.
+- Recette : **uniquement** à l'atelier d'équipement (`BP_WorkshopComponent`), ce qui referme la
+  boucle de fiction avec l'étape 1. 4 plaques renforcées + 2 rotors, 10 s.
+- Assets empruntés : mesh `SM_Trinket_Wrench_01` (la seule vraie clé du contenu vanilla, prévue pour
+  pendre à une ceinture → agrandie ×4), icônes de la tronçonneuse.
 
-**Résultat attendu** : viser une machine abîmée, clic, la barre d'intégrité remonte, les kits
-descendent dans l'inventaire du joueur. Viser une machine intacte ne consomme rien.
+**Résultat attendu** : viser une machine abîmée, clic, l'intégrité remonte à 100 %, les kits
+descendent dans l'inventaire du joueur. Viser une machine intacte ne consomme rien et n'attache
+aucun composant.
+
+**État : fait** (`build.sh` OK).
 
 ### Étape 7 — Le rumba (corps de l'agent)
 
@@ -231,21 +254,53 @@ n'importe quel widget dans le designer, mais tout son contenu vit en C++.
 
 **Résultat attendu** : le widget apparaît dans la palette du designer UMG sous la catégorie du mod.
 
-### Étape 11 — Coquille BP de l'UI du poste (ÉDITEUR — recette pas-à-pas)
+### Étape 11 — Relever les deux inconnues du guide UI (ÉDITEUR, lecture seule)
 
-Seule étape qui exige l'éditeur. À écrire clic par clic dans un `recette_widget_poste_maintenance.md`
-au moment de la faire, en s'appuyant sur les leçons déjà tirées dans
-[UI_Widget_Guide.md](UI_Widget_Guide.md) :
+Deux inspections, **rien à modifier, rien à sauvegarder**. Sans elles, la recette de l'étape 12
+devinerait à nouveau la façon d'alimenter une grille d'inventaire — c'est exactement ce qui a produit
+les slots magenta de la tourelle. Peut se faire **à n'importe quel moment**, indépendamment des
+étapes 1 à 10.
+
+Prérequis : un build éditeur de ce worktree (`build.sh`, ou le bouton *Build* du manager sur la ligne
+`integrity-v03`) — le manager n'en a aucun d'enregistré pour cette branche aujourd'hui.
+
+1. Ouvrir l'éditeur (`run-editor.sh`, ou *Ouvrir l'éditeur Unreal* dans le manager).
+2. Dans le **Content Browser** (panneau du bas), cliquer l'icône **Settings** (roue dentée, en haut à
+   droite du panneau) et cocher **Show Engine Content** *et* **Show Plugin Content**. Sans ça, le
+   contenu du jeu n'apparaît pas dans l'arborescence.
+3. Coller ce chemin dans la barre de recherche du Content Browser : `Widget_Storage`.
+   L'asset est à `Content/FactoryGame/Buildable/-Shared/Widgets/Widget_Storage`.
+4. Double-cliquer dessus. La fenêtre du **UMG Designer** s'ouvre.
+5. En haut à droite de cette fenêtre, cliquer l'onglet **Graph** (à côté de *Designer*).
+   **À relever n°1** : dans le bandeau, ou via le bouton **Class Settings** (barre d'outils du haut)
+   → panneau **Details** à droite → section **Class Options** → champ **Parent Class**. Noter le nom
+   exact. *C'est là que vit le `Init` qui alimente réellement l'inventaire.*
+6. Fermer, puis chercher `Widget_Inventory` — asset à
+   `Content/FactoryGame/Interface/UI/InGame/Widget_Inventory`. Double-cliquer.
+7. **À relever n°2** : même chemin (**Class Settings** → **Parent Class**), puis dans le panneau
+   **My Blueprint** (à gauche), section **Functions** : noter **toute fonction publique dont un
+   paramètre est un `FGInventoryComponent`** — son nom exact et l'ordre de ses paramètres.
+8. **À relever n°3** : toujours dans `Widget_Inventory`, onglet **Designer**, sélectionner le widget
+   racine et regarder dans **Details** ce qui fixe le **nombre de colonnes** / la taille de la grille
+   (une variable exposée, un Uniform Grid, une taille en dur).
+
+**Résultat attendu** : trois réponses écrites quelque part. Elles remplacent le bloc « Ce qu'il reste
+à confirmer » de [UI_Widget_Guide.md](UI_Widget_Guide.md) §5, et rendent l'étape 12 mécanique.
+
+> 💡 Ne rien sauvegarder en sortant. Si l'éditeur propose *Save selected assets*, répondre non : ce
+> sont des assets du jeu, on les lit, on ne les touche pas.
+
+### Étape 12 — Coquille BP de l'UI du poste (ÉDITEUR — recette pas-à-pas)
+
+À écrire clic par clic dans un `recette_widget_poste_maintenance.md` au moment de la faire, en
+s'appuyant sur les leçons déjà tirées dans [UI_Widget_Guide.md](UI_Widget_Guide.md) :
 
 - fenêtre `Widget_Window_DarkMode`, contenu dans un panneau **avec fond** (sinon il s'écrase sur le
   titre) ;
 - les grilles d'inventaire **encadrées**, jamais posées à nu ;
 - `Block Movement` + `Block Mouse Look` cochés, sinon le prompt du monde reste affiché ;
-- alimentation des grilles au bon endroit du graphe (`Event Init`, pas `Event Construct`).
-
-> ❓ **À confirmer avant d'écrire la recette** : les deux inspections encore ouvertes du guide UI —
-> la classe parente de `Widget_Storage`, et la vraie fonction publique de `Widget_Inventory` qui
-> reçoit un `FGInventoryComponent`. Sans elles, la recette devinerait à nouveau.
+- alimentation des grilles au bon endroit du graphe (`Event Init`, pas `Event Construct`), avec la
+  fonction relevée à l'étape 11 — et non une fonction devinée.
 
 ## Vérification finale
 
@@ -286,3 +341,10 @@ au moment de la faire, en s'appuyant sur les leçons déjà tirées dans
 
 - 2026-08-08 — création : mesh atelier, deux inventaires (kits + batteries vanilla), bascule
   réparateur → hub, progression main/rumba/drones, découpage de l'UI en Slate C++ + coquille BP
+- 2026-08-08 — étapes 1 à 4 faites et committées (`6c2346a`) ; ajout de l'étape 11 (les deux
+  inspections éditeur, détaillées clic par clic), l'ancienne étape 11 devient 12 ; précision sur qui
+  lance le Ship
+- 2026-08-08 — étapes 5 et 6 faites : la ronde passe dans `UHP_RepairAgentComponent`, la requête
+  « le plus abîmé » remonte dans le subsystem, `/repair auto` remplace la boucle du bâtiment, et
+  l'outil de réparation à main existe (#45). Question ouverte du `/repair auto` tranchée : gardé.
+  Piège relevé : `ES_HANDS` n'existe pas, le slot en main est `ES_ARMS`

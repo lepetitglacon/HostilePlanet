@@ -8,20 +8,23 @@ class UStaticMeshComponent;
 class UFGInventoryComponent;
 class UFGFactoryConnectionComponent;
 class UFGItemDescriptor;
+class UHP_RepairAgentComponent;
 
 /**
- * LE POSTE DE MAINTENANCE (#60) : alimenté en kits par convoyeur, il répare TOUT SEUL les
- * bâtiments abîmés dans son rayon. C'est ce qui ferme la boucle de la v0.3 — le joueur n'est plus
- * obligé de revenir à pied après chaque harcèlement.
+ * LE POSTE DE MAINTENANCE (#60) : le centre de l'entretien de la base. Il **stocke** (kits et
+ * batteries), il **montre** (la liste des abîmés), et il **héberge les agents** qui, eux, réparent.
  *
- * Il ne tient AUCUNE liste : il consomme le registre des abîmés du subsystem d'intégrité (#43) —
- * « on stocke l'exception, pas la norme », et une seule source de vérité pour `/repair list`, la
- * réparation manuelle et l'automatique.
+ * IL NE RÉPARE PLUS LUI-MÊME (2026-08-08). Il l'a fait, et c'était le problème : un bâtiment qui
+ * balaye son rayon rend décoratifs le rumba puis les drones prévus après lui. La ronde est donc
+ * partie dans `UHP_RepairAgentComponent`, qui explique le raisonnement en détail. Le poste garde la
+ * caisse et les compteurs ; l'agent dépense.
  *
- * Toujours le plus abîmé d'abord : c'est le tri qui minimise la production perdue (une machine à
- * 10 % produit à 10 %). Une réparation = remise à 100 %, payée en kits au prix du subsystem
- * (`GetRepairCostInKits`, proportionnel au manque) — le MÊME prix que `/repair`, sinon les deux
- * chemins divergeraient.
+ * Conséquence assumée : **un poste sans agent ne répare rien.** C'est ce qui laisse sa place à
+ * l'outil de réparation à main (#45) en début de partie.
+ *
+ * Il ne tient AUCUNE liste non plus : il consomme le registre des abîmés du subsystem d'intégrité
+ * (#43) — « on stocke l'exception, pas la norme », et une seule source de vérité pour
+ * `/repair list`, la réparation manuelle et les agents.
  *
  * DEUX STOCKS, DEUX TAPIS : les kits (ce qu'on dépense) et les batteries vanilla (ce qui fait
  * tourner les agents). Le patron vient du jeu — `AFGBuildableDroneStation` tient de la même façon
@@ -40,13 +43,8 @@ class HOSTILEPLANET_API AHP_BuildableMaintenanceStation : public AFGBuildableFac
 public:
 	AHP_BuildableMaintenanceStation();
 
-	/** Rayon (cm) de couverture. 300 m : la base principale, pas la carte. */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HostilePlanet|Maintenance")
-	float RepairRadius = 30000.f;
-
-	/** Période (s) du passage de réparation. Une machine toutes les 5 s, pas un robinet magique. */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HostilePlanet|Maintenance")
-	float RepairInterval = 5.f;
+	/** Le poste le plus proche d'un point, ou nullptr. Sert aux cheats et aux agents orphelins. */
+	static AHP_BuildableMaintenanceStation* FindNearest(const UObject* WorldContext, const FVector& Origin);
 
 	/** Kits en stock (lisible par les cheats). */
 	int32 GetKitCount() const;
@@ -54,17 +52,31 @@ public:
 	/** Batteries en stock — l'énergie des agents d'entretien (rumbas, puis drones). */
 	int32 GetBatteryCount() const;
 
+	/**
+	 * Retire des kits pour une réparation. Renvoie false et ne retire RIEN si le stock ne suffit
+	 * pas — une réparation à moitié payée n'existe pas.
+	 */
+	bool ConsumeKits(int32 Count);
+
+	/** Un agent vient de réparer : le poste tient les compteurs de tout ce qu'il alimente. */
+	void NotifyRepairDone(int32 KitsSpent);
+
 	int32 GetRepairedTotal() const { return RepairedTotal; }
 	int32 GetKitsSpentTotal() const { return KitsSpentTotal; }
 
+	/**
+	 * L'agent de transition, éteint par défaut, que `/repair auto` allume.
+	 *
+	 * Il existe pour ne pas perdre le banc d'essai de la ronde entre le moment où le poste a cessé
+	 * de réparer et celui où le rumba roulera. Ce n'est pas un brouillon : c'est exactement le
+	 * composant qui sera monté sur le rumba, simplement porté par le bâtiment en attendant.
+	 */
+	UHP_RepairAgentComponent* GetStationAgent() const { return StationAgent; }
+
 protected:
 	virtual void BeginPlay() override;
-	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 
 private:
-	/** Un passage : le bâtiment le plus abîmé du rayon, remis à neuf si les kits suffisent. */
-	void RepairTick();
-
 	UPROPERTY(VisibleAnywhere, Category = "HostilePlanet|Maintenance")
 	TObjectPtr<UStaticMeshComponent> Mesh;
 
@@ -91,11 +103,10 @@ private:
 	UPROPERTY()
 	TSubclassOf<UFGItemDescriptor> BatteryItemClass;
 
+	/** La ronde de transition (`/repair auto`). Voir GetStationAgent. */
+	UPROPERTY(VisibleAnywhere, Category = "HostilePlanet|Maintenance")
+	TObjectPtr<UHP_RepairAgentComponent> StationAgent;
+
 	int32 RepairedTotal = 0;
 	int32 KitsSpentTotal = 0;
-
-	/** Dernière cible en pénurie déjà signalée — le log ne répète pas la même plainte toutes les 5 s. */
-	TWeakObjectPtr<AActor> LastShortageTarget;
-
-	FTimerHandle RepairTimerHandle;
 };

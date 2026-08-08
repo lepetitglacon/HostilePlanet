@@ -95,6 +95,24 @@ public:
 
 	int32 GetDamagedCount() const { return Damaged.Num(); }
 
+	/**
+	 * Le bâtiment LE PLUS ABÎMÉ dans un rayon, ou nullptr s'il n'y en a aucun.
+	 *
+	 * Le plus abîmé et non le plus proche : à kits égaux, remettre en route une machine à 10 %
+	 * rend dix fois plus de production qu'une machine à 90 %. C'est le seul tri qui se justifie
+	 * pour un réparateur automatique.
+	 *
+	 * La requête vit ICI et pas chez l'appelant parce qu'ils sont déjà trois à en avoir besoin —
+	 * l'agent d'entretien, la vue `/repair list`, et l'UI du poste. Une seule définition de « le
+	 * plus abîmé », sinon les trois finiront par ne pas désigner le même bâtiment.
+	 *
+	 * `OutHealth` reçoit le composant de la cible, déjà résolu — l'appelant a besoin du prix juste
+	 * après, autant ne pas le rechercher deux fois. Il peut être nul si seul le registre se
+	 * souvient du bâtiment : c'est à l'appelant de décider s'il le recrée.
+	 */
+	AActor* FindMostDamagedNear(const FVector& Origin, float Radius,
+		UHP_BuildingHealthComponent*& OutHealth, const AActor* Ignore = nullptr) const;
+
 	// --- Prix d'une remise a neuf (#45, #46) ---------------------------------
 
 	/**

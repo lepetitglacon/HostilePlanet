@@ -13,6 +13,7 @@
 #include "Nests/HP_NestSchematic.h"
 #include "Integrity/HP_MaintenanceKitSchematic.h"
 #include "Integrity/HP_MaintenanceStationSchematic.h"
+#include "Integrity/HP_RepairToolSchematic.h"
 #include "Integrity/HP_IntegritySubsystem.h"
 #include "Nests/HP_NestDirector.h"
 #include "Debug/HP_HudCommand.h"
@@ -53,6 +54,7 @@ UHP_GameWorldModule::UHP_GameWorldModule()
 	// Kit de maintenance (#46) : meme chaine automatique, Schematic -> Recipe -> Descriptor.
 	mSchematics.Add(UHP_MaintenanceKitSchematic::StaticClass());
 	mSchematics.Add(UHP_MaintenanceStationSchematic::StaticClass()); // #60 : le poste de maintenance
+	mSchematics.Add(UHP_RepairToolSchematic::StaticClass()); // #45 : l'outil de reparation a main
 
 	// Subsystem persistant (AModSubsystem + IFGSaveInterface) : SML le spawn/restaure par nom.
 	// C'est ce qui fait survivre la valeur de Threat à un save/load.

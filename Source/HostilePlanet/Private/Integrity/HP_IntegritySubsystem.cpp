@@ -107,6 +107,46 @@ void AHP_IntegritySubsystem::Forget(const AActor* Building)
 	Damaged.Remove(MakeBuildingKey(Building));
 }
 
+AActor* AHP_IntegritySubsystem::FindMostDamagedNear(const FVector& Origin, float Radius,
+	UHP_BuildingHealthComponent*& OutHealth, const AActor* Ignore) const
+{
+	OutHealth = nullptr;
+
+	AActor* Best = nullptr;
+	float BestIntegrity = 1.f;
+	const float RadiusSq = Radius * Radius;
+
+	for (const TPair<FName, FHP_IntegritySaveData>& Pair : Damaged)
+	{
+		AActor* Building = Pair.Value.Building;
+		if (!IsValid(Building) || Building == Ignore)
+		{
+			// Acteur non chargé : hors de portée de qui que ce soit, par définition — on ne sait
+			// même pas où il est. Il reste dans le registre pour la vue, pas pour la ronde.
+			continue;
+		}
+		if (FVector::DistSquared(Origin, Building->GetActorLocation()) > RadiusSq)
+		{
+			continue;
+		}
+
+		// La vérité vivante d'abord (composant), la mémoire ensuite : un bâtiment chargé peut avoir
+		// pris des coups depuis le dernier Remember.
+		UHP_BuildingHealthComponent* Health = UHP_BuildingHealthComponent::Find(Building);
+		const float BuildingIntegrity = Health ? Health->GetIntegrity()
+			: (Pair.Value.MaxHealth > 0.f ? Pair.Value.Health / Pair.Value.MaxHealth : 1.f);
+
+		if (BuildingIntegrity < BestIntegrity)
+		{
+			BestIntegrity = BuildingIntegrity;
+			Best = Building;
+			OutHealth = Health;
+		}
+	}
+
+	return (BestIntegrity < 1.f) ? Best : nullptr;
+}
+
 void AHP_IntegritySubsystem::BuildRecipeTechTiers()
 {
 	bTechTiersBuilt = true;

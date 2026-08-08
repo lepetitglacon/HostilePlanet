@@ -51,6 +51,18 @@ public:
 	/** Destination de marche (point B). À appeler avant RegisterComponent (voir /siege). */
 	void SetMarchTarget(const FVector& InTarget);
 
+	/**
+	 * Re-pointe les `UFGAction` d'une créature sur son controller ACTUEL.
+	 *
+	 * ⚠️ INDISPENSABLE APRÈS TOUT REMPLACEMENT DE CONTROLLER (crash vécu 2026-08-08, pile
+	 * symbolisée) : les actions gardent un weak vers le controller qui les a initialisées, et le
+	 * jeu — comme nous — ne ré-initialise que ce qui ne l'a JAMAIS été (`HasBeenInitialized`).
+	 * Détruire un controller (rétrogradation de forme) empoisonne donc les actions pour tous les
+	 * controllers suivants : le premier Behavior Tree ou la première charge qui les exécute part
+	 * avec un controller nul (`SetupTarget` -> `GetRandomWeightedTarget(this=null)`).
+	 */
+	static void ReinitializeCreatureActions(class AFGCreature* Creature, AController* Controller);
+
 	/** Destination de marche courante (photographiée par le subsystem à la sauvegarde). */
 	FVector GetMarchTarget() const { return MarchTarget; }
 

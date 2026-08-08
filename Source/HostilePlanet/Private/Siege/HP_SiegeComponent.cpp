@@ -138,14 +138,18 @@ void UHP_SiegeComponent::UpdateSiege()
 		return; // pas encore possédé : on réessaiera au prochain tick
 	}
 
-	// Coupe le Behavior Tree FG une seule fois, pour qu'il ne re-cible pas le joueur.
+	// Coupe le Behavior Tree FG, DÉFINITIVEMENT. `StopLogic` seul ne survit pas à l'aggro : un
+	// coup du joueur fait redémarrer la logique, et le BT relancé re-cible le joueur — ou pire,
+	// exécute des actions au controller périmé (crash vécu 2026-08-08). Un brain détruit ne
+	// redémarre pas : `RestartLogic` sans brain est un no-op.
 	if (!bBrainStopped)
 	{
 		if (UBrainComponent* Brain = Controller->GetBrainComponent())
 		{
 			Brain->StopLogic(TEXT("HP_Siege"));
-			bBrainStopped = true;
+			Brain->DestroyComponent();
 		}
+		bBrainStopped = true;
 	}
 
 	// Prise en main de l'orientation, une seule fois : sans ça le modèle garde le regard hérité
@@ -302,16 +306,20 @@ void UHP_SiegeComponent::ReleaseToVanillaAI(AFGCreatureController* Controller)
 	// alternerait entre les deux IA.
 	StopSiegeLoop();
 
-	if (Controller && bBrainStopped)
+	// Le brain du controller de siège a été DÉTRUIT (anti-redémarrage) : rendre la créature au
+	// vanilla, c'est un controller TOUT NEUF avec son BT d'usine — pas un RestartLogic sur un
+	// brain qui n'existe plus.
+	if (AFGCreature* Creature = Cast<AFGCreature>(GetOwner()))
 	{
-		if (UBrainComponent* Brain = Controller->GetBrainComponent())
+		if (Controller)
 		{
-			// Meme cle qu'au StopLogic : le Behavior Tree tient une liste de raisons d'arret, et
-			// ne repart que si la notre est levee nommement.
-			Brain->RestartLogic();
+			Controller->UnPossess();
+			Controller->Destroy();
 		}
-		bBrainStopped = false;
+		Creature->SpawnDefaultController();
+		ReinitializeCreatureActions(Creature, Creature->GetController());
 	}
+	bBrainStopped = false;
 
 	// Le composant a fini son travail : il se retire. La creature redevient une creature du jeu,
 	// et plus rien de HostilePlanet ne tourne dessus.
@@ -531,7 +539,29 @@ AFGCreatureController* UHP_SiegeComponent::EnsureController()
 		}
 	}
 
+	// Les actions doivent suivre le controller COURANT — voir ReinitializeCreatureActions.
+	if (Controller)
+	{
+		ReinitializeCreatureActions(Creature, Controller);
+	}
+
 	return Controller;
+}
+
+void UHP_SiegeComponent::ReinitializeCreatureActions(AFGCreature* Creature, AController* Controller)
+{
+	if (!IsValid(Creature) || !IsValid(Controller))
+	{
+		return;
+	}
+
+	for (UFGAction* Action : Creature->GetAllCreatureActions())
+	{
+		if (Action && Action->GetController() != Controller)
+		{
+			Action->InitializeAction(Controller, Creature);
+		}
+	}
 }
 
 void UHP_SiegeComponent::UpdateCombat(AFGCreature* Creature, AFGCreatureController* Controller, AActor* Target, const FVector& OwnerLoc, float Now)
@@ -745,8 +775,9 @@ UFGCreatureActionCharge* UHP_SiegeComponent::GetChargeAction(AFGCreature* Creatu
 	{
 		if (UFGCreatureActionCharge* Charge = Cast<UFGCreatureActionCharge>(Action))
 		{
-			// L'action doit connaître son porteur avant d'être exécutable.
-			if (!Charge->HasBeenInitialized())
+			// L'action doit connaître son porteur ACTUEL : « déjà initialisée » ne suffit pas, le
+			// controller d'origine a pu être détruit depuis (rétrogradation de forme).
+			if (!Charge->HasBeenInitialized() || Charge->GetController() != Controller)
 			{
 				Charge->InitializeAction(Controller, Creature);
 			}

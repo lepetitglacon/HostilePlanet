@@ -2134,6 +2134,10 @@ void AHP_FaunaDirector::ApplyFormToActor(const FHP_CreatureGroup& Group, AFGCrea
 		else if (!Creature->GetController())
 		{
 			Creature->SpawnDefaultController();
+			// Un controller précédent a pu mourir (rétrogradation) : les actions de la créature
+			// doivent suivre le nouveau, sinon le BT vanilla exécute des actions au controller
+			// nul — voir ReinitializeCreatureActions (crash vécu 2026-08-08).
+			UHP_SiegeComponent::ReinitializeCreatureActions(Creature, Creature->GetController());
 		}
 	}
 	else

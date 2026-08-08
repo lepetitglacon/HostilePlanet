@@ -136,6 +136,25 @@ protected:
 
 	AActor* FindNearestBuildingWithin(float MaxRange) const;
 
+	/**
+	 * Existe-t-il un chemin navmesh complet jusqu'à ce bâtiment ?
+	 *
+	 * C'est la règle qui décide de ce qu'une créature TERRESTRE peut menacer. Une base surélevée ou
+	 * une plateforme flottante n'est donc plus attaquée du tout — assumé (#79) : l'altitude sera
+	 * l'affaire des créatures volantes, dans un jalon ultérieur.
+	 */
+	bool IsReachable(const AActor* Building) const;
+
+	/**
+	 * Combien de temps (s) une cible jugée injoignable reste écartée.
+	 *
+	 * Plus long que le cooldown d'abandon ordinaire : une cible hors navmesh ne le redevient pas
+	 * toute seule, sauf si le joueur construit une rampe. Inutile de repayer une requête de chemin
+	 * pour elle toutes les cinq secondes.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HostilePlanet|Siege")
+	float UnreachableCooldown = 30.f;
+
 	/** Distance à la SURFACE du bâtiment (boîte englobante), repli sur le centre. */
 	static float GetDistanceToTarget(const AActor* Target, const FVector& From);
 

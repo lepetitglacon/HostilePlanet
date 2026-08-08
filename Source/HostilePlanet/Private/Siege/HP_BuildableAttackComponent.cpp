@@ -13,6 +13,8 @@
 #include "Buildables/FGBuildable.h"
 #include "Buildables/FGBuildableFactory.h"
 #include "Buildables/FGBuildableGenerator.h"
+#include "NavigationSystem.h"
+#include "NavigationPath.h"
 #include "Buildables/FGBuildableConveyorBase.h"
 #include "Buildables/FGBuildablePipeBase.h"
 #include "Buildables/FGBuildableTradingPost.h"
@@ -464,7 +466,59 @@ AActor* UHP_BuildableAttackComponent::FindNearestBuildingWithin(float MaxRange) 
 		}
 	}
 
+	// ON NE S'ENGAGE PAS SUR CE QU'ON NE PEUT PAS ATTEINDRE (#79).
+	//
+	// Avant, l'inaccessibilite se DECOUVRAIT en echouant : la creature s'acharnait GiveUpTimeout
+	// secondes, abandonnait, prenait la suivante, recommencait. Sur une base surelevee, un assaut
+	// entier se consumait en tentatives vaines — sans rien casser, et sans que le joueur voie
+	// autre chose que des betes qui tournent en rond.
+	//
+	// UNE SEULE requete de chemin, sur le vainqueur, et pas sur les 5 000 candidats : le tri par
+	// priorite puis distance a deja fait le travail. Si le vainqueur est injoignable, on le met au
+	// panier des ignores et on rend nullptr — le tour suivant designera le meilleur des restants.
+	// La convergence coute quelques tours au lieu de quelques dizaines de secondes.
+	if (Best && !IsReachable(Best))
+	{
+		FIgnoredTarget Unreachable;
+		Unreachable.Building = Best;
+		Unreachable.Until = GetWorld()->GetTimeSeconds() + FMath::Max(UnreachableCooldown, 1.f);
+		const_cast<UHP_BuildableAttackComponent*>(this)->IgnoredTargets.Add(Unreachable);
+		return nullptr;
+	}
+
 	return Best;
+}
+
+bool UHP_BuildableAttackComponent::IsReachable(const AActor* Building) const
+{
+	UWorld* World = GetWorld();
+	AActor* Owner = GetOwner();
+	if (!World || !Owner || !Building)
+	{
+		return false;
+	}
+
+	UNavigationSystemV1* NavSys = UNavigationSystemV1::GetCurrent(World);
+	if (!NavSys)
+	{
+		return true; // pas de navmesh : on ne bloque rien, l'ancien comportement reprend la main
+	}
+
+	// On vise la SURFACE du batiment, pas son centre : le centre d'une grande machine est dans la
+	// geometrie, donc hors navmesh, et toute cible volumineuse passerait pour injoignable.
+	const FVector Origin = Owner->GetActorLocation();
+	FVector Closest = Building->GetActorLocation();
+	if (const UPrimitiveComponent* Root = Cast<UPrimitiveComponent>(Building->GetRootComponent()))
+	{
+		Root->GetClosestPointOnCollision(Origin, Closest);
+	}
+
+	const UNavigationPath* Path = NavSys->FindPathToLocationSynchronously(World, Origin, Closest, Owner);
+
+	// PARTIEL = INJOIGNABLE. Un chemin partiel s'arrete au bord du navmesh, c'est-a-dire au pied
+	// des pilotis : c'est exactement le cas qu'on veut ecarter, et il ne se distingue d'un vrai
+	// chemin que par ce drapeau.
+	return Path && Path->IsValid() && !Path->IsPartial();
 }
 
 bool UHP_BuildableAttackComponent::IsValidTarget(AActor* Building)

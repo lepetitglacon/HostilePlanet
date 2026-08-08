@@ -82,9 +82,8 @@ EExecutionStatus AHP_NestCommand::ExecuteCommand_Implementation(UCommandSender* 
 		                                           : (Arguments[1].ToLower() == TEXT("on") || Arguments[1] == TEXT("1"));
 		Director->bEnabled = bEnable;
 		Sender->SendChatMessage(bEnable
-			? FString::Printf(TEXT("Arbitrage ON (max %d simultane(s), %.0fs entre deux)."),
-				Director->MaxConcurrentAssaults, Director->MinDelayBetweenAssaults)
-			: FString(TEXT("Arbitrage COUPE : les nids n'attaquent plus qu'a la main (/nest attack).")),
+			? TEXT("Attaques automatiques ON : l'orchestrateur (director de faune) relance des qu'un nid est pret.")
+			: TEXT("Attaques automatiques COUPEES : les nids n'attaquent plus qu'a la main (/nest attack)."),
 			FLinearColor::Green);
 		return EExecutionStatus::COMPLETED;
 	}
@@ -256,16 +255,8 @@ EExecutionStatus AHP_NestCommand::HandleAttack(UCommandSender* Sender)
 
 	const int32 Sent = Nest->TryLaunchAssault(/*bForce=*/true);
 
-	// Le cheat court-circuite l'arbitrage, mais l'assaut doit quand meme etre COMPTE : sinon on
-	// declenche a la main puis le director en lance un deuxieme dans la foulee, croyant la carte
-	// calme.
-	if (Sent > 0)
-	{
-		if (AHP_NestDirector* Director = AHP_NestDirector::Get(this))
-		{
-			Director->NotifyAssaultLaunched(Nest, Sent);
-		}
-	}
+	// Plus rien a notifier : l'orchestrateur (director de faune) compte les GROUPES d'assaut
+	// eux-memes — un assaut lance a la main est vu comme n'importe quel autre.
 	if (Sent <= 0)
 	{
 		// Deux causes possibles, et les distinguer evite de chercher un bug la ou il n'y en a pas.

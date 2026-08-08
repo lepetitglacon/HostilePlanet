@@ -47,11 +47,6 @@ void AHP_NestDirector::BeginPlay()
 		return;
 	}
 
-	const float Interval = FMath::Max(ArbitrateInterval, 0.5f);
-	GetWorld()->GetTimerManager().SetTimer(
-		ArbitrateTimerHandle, this, &AHP_NestDirector::Arbitrate,
-		Interval, /*bLoop=*/true, /*FirstDelay=*/Interval);
-
 	// Tourniquet d'accumulation : UN timer pour tous les nids, et non un timer par nid. A
 	// plusieurs centaines de nids promus, la seconde solution ferait des centaines de reveils par
 	// seconde pour faire avancer des jauges qui bougent de 0,02 par seconde.
@@ -94,13 +89,13 @@ void AHP_NestDirector::BeginPlay()
 			}
 			else
 			{
-				NestHudCache.Add(FString::Printf(TEXT("assauts en cours %d/%d  |  prochain dans %.0fs"),
-					GetActiveAssaultCount(), MaxConcurrentAssaults, GetCooldownRemaining()));
-
-				// Le gate de phase etait INVISIBLE : « pourquoi rien n'attaque ? » n'avait aucune
-				// reponse a l'ecran. Une ligne quand il bloque, rien quand il ne bloque pas.
+				// L'etat des attaques vient de l'ORCHESTRATEUR (director de faune) : ce registre
+				// ne compte plus rien lui-meme.
 				if (const AHP_FaunaDirector* Fauna = AHP_FaunaDirector::Get(this))
 				{
+					NestHudCache.Add(FString::Printf(TEXT("assauts en cours %d  |  prochaine fenetre dans %.0fs"),
+						Fauna->GetAssaultGroupCount(), Fauna->GetAutoAssaultCooldownRemaining()));
+
 					const int32 Phase = GetGamePhaseIndex();
 					if (Phase >= 0 && Phase < Fauna->MinGamePhaseForAssaults)
 					{
@@ -203,7 +198,6 @@ void AHP_NestDirector::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
 	if (UWorld* World = GetWorld())
 	{
-		World->GetTimerManager().ClearTimer(ArbitrateTimerHandle);
 		World->GetTimerManager().ClearTimer(AccumulateTimerHandle);
 		World->GetTimerManager().ClearTimer(PromoteTimerHandle);
 		World->GetTimerManager().ClearTimer(NestDebugTimerHandle);
@@ -212,58 +206,6 @@ void AHP_NestDirector::EndPlay(const EEndPlayReason::Type EndPlayReason)
 	FHP_DebugHud::UnregisterSection(TEXT("nests"));
 
 	Super::EndPlay(EndPlayReason);
-}
-
-void AHP_NestDirector::PruneAssaults()
-{
-	const UWorld* World = GetWorld();
-	if (!World)
-	{
-		return;
-	}
-
-	const float Now = World->GetTimeSeconds();
-	ActiveAssaults.RemoveAll([this, Now](const FHP_ActiveAssault& Assault)
-	{
-		// Fenêtre de temps, et pas « toutes les créatures sont mortes ». Un assaut dont deux hogs
-		// se sont perdus dans un canyon ne doit pas bloquer la carte pour toujours — et la durée
-		// de vie d'une créature ne dit rien de l'état de l'attaque.
-		return (Now - Assault.StartTime) >= AssaultWindow;
-	});
-}
-
-int32 AHP_NestDirector::GetActiveAssaultCount() const
-{
-	return ActiveAssaults.Num();
-}
-
-float AHP_NestDirector::GetCooldownRemaining() const
-{
-	const UWorld* World = GetWorld();
-	if (!World)
-	{
-		return 0.f;
-	}
-
-	const float Elapsed = World->GetTimeSeconds() - LastAssaultTime;
-	return FMath::Max(0.f, MinDelayBetweenAssaults - Elapsed);
-}
-
-void AHP_NestDirector::NotifyAssaultLaunched(UHP_NestComponent* Nest, int32 CreaturesSent)
-{
-	const UWorld* World = GetWorld();
-	if (!World || CreaturesSent <= 0)
-	{
-		return;
-	}
-
-	FHP_ActiveAssault Assault;
-	Assault.Nest = Nest;
-	Assault.StartTime = World->GetTimeSeconds();
-	Assault.CreaturesSent = CreaturesSent;
-	ActiveAssaults.Add(Assault);
-
-	LastAssaultTime = Assault.StartTime;
 }
 
 FName AHP_NestDirector::MakeNestKey(const AActor* Owner)
@@ -973,98 +915,4 @@ void AHP_NestDirector::DrawNestDebug(const FVector& ViewLocation)
 
 	NestDebugLastLocation = ViewLocation;
 	bNestDebugHasDrawn = true;
-}
-
-void AHP_NestDirector::Arbitrate()
-{
-	if (!HasAuthority() || !bEnabled)
-	{
-		return;
-	}
-
-	PruneAssaults();
-
-	if (ActiveAssaults.Num() >= MaxConcurrentAssaults || GetCooldownRemaining() > 0.f)
-	{
-		return;
-	}
-
-	// LA PHASE OUVRE LE HARCELEMENT (#51). Avant, la carte est un decor : le joueur decouvre le
-	// jeu, pose son HUB, apprend les convoyeurs — se faire attaquer a ce moment-la n'apprend rien
-	// et n'a rien a defendre. La phase 2 est le moment ou il a une usine qui tourne et de quoi se
-	// battre, donc le moment ou une attaque devient une PARTIE du jeu plutot qu'une punition.
-	//
-	// C'est ici et pas dans le nid : les nids continuent d'accumuler pendant la phase 1 (leur jauge
-	// monte avec l'empreinte du joueur), ils sont simplement empeches de PARTIR. Une usine posee
-	// tot pres d'un vieux nid se prend donc une premiere vague serieuse des l'ouverture — ce qui
-	// est exactement l'histoire qu'on veut raconter, et que couper l'accumulation effacerait.
-	//
-	// `GetGamePhaseIndex()` renvoie -1 si le gestionnaire est introuvable : on ne bloque pas dans
-	// ce cas, sinon une lecture qui echoue eteindrait silencieusement tout le mod.
-	if (const AHP_FaunaDirector* Fauna = AHP_FaunaDirector::Get(this))
-	{
-		const int32 Phase = GetGamePhaseIndex();
-		if (Phase >= 0 && Phase < Fauna->MinGamePhaseForAssaults)
-		{
-			return;
-		}
-	}
-
-	// Candidats : les nids qui ont de quoi payer ET qui ont quelque chose a attaquer.
-	//
-	// LE TRI EST FAIT SUR L'OPPORTUNITE, pas sur la force. Trier par force seule marchait tant que
-	// les nids etaient rares et inegaux ; avec 86 nids qui plafonnent tous a 100, « le plus fort »
-	// devient une egalite generalisee, donc un ordre arbitraire — et le nid tire au sort n'a le
-	// plus souvent rien a portee. Resultat vecu : des assauts qui ne partent jamais vers la base.
-	//
-	// L'opportunite, c'est le score que le nid calcule deja pour choisir sa cible : empreinte de
-	// la cellule visee divisee par la distance. Trier dessus revient exactement a ce qu'il faut —
-	// « le nid le mieux place par rapport a la zone la plus habitee attaque en premier ».
-	struct FCandidate
-	{
-		UHP_NestComponent* Nest = nullptr;
-		float Score = 0.f;
-	};
-
-	TArray<FCandidate> Candidates;
-	for (const TWeakObjectPtr<UHP_NestComponent>& Weak : UHP_NestComponent::GetAll())
-	{
-		UHP_NestComponent* Nest = Weak.Get();
-		if (!IsValid(Nest) || Nest->GetStrength() < Nest->AttackThreshold)
-		{
-			continue;
-		}
-
-		const float Score = Nest->GetBestTargetScore();
-		if (Score <= 0.f)
-		{
-			continue; // rien a attaquer a portee de CE nid : inutile de lui faire perdre un tour
-		}
-
-		Candidates.Add(FCandidate{ Nest, Score });
-	}
-
-	if (Candidates.Num() == 0)
-	{
-		return;
-	}
-
-	Candidates.Sort([](const FCandidate& A, const FCandidate& B)
-	{
-		// A opportunite egale, le plus charge : il enverra le plus gros groupe.
-		return (A.Score != B.Score) ? (A.Score > B.Score) : (A.Nest->GetStrength() > B.Nest->GetStrength());
-	});
-
-	// UN seul par tour. Les autres gardent leur force et repasseront : ils ne perdent rien a
-	// attendre, et c'est ce qui etale les attaques dans le temps.
-	for (const FCandidate& Candidate : Candidates)
-	{
-		const int32 Sent = Candidate.Nest->TryLaunchAssault(/*bForce=*/false);
-		if (Sent > 0)
-		{
-			NotifyAssaultLaunched(Candidate.Nest, Sent);
-			return;
-		}
-		// Sent == 0 malgre un score positif : plafond de creatures. On essaie le suivant.
-	}
 }

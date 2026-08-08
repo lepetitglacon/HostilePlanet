@@ -395,6 +395,17 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HostilePlanet|Fauna|Assault")
 	int32 MinGamePhaseForAssaults = 1;
 
+	/**
+	 * Secondes entre la FIN d'un assaut et le droit d'en lancer un autre — le « petit timer » qui
+	 * évite l'enchaînement instantané. La cadence réelle vient des nids : sans un nid à 50 %+,
+	 * rien ne part, cooldown écoulé ou pas.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HostilePlanet|Fauna|Assault")
+	float AssaultCooldownSeconds = 90.f;
+
+	/** Secondes avant la prochaine fenêtre de lancement automatique (0 = maintenant). Pour le HUD. */
+	float GetAutoAssaultCooldownRemaining() const;
+
 	// --- Benchmark (#70) -------------------------------------------------------
 
 	/**
@@ -568,6 +579,21 @@ private:
 
 	/** Recompose le texte du bandeau d'assaut (états, effectifs, distances) + l'issue en flash. */
 	void UpdateAssaultBanner();
+
+	/**
+	 * L'ORCHESTRATEUR UNIQUE des attaques (décision 2026-08-08). L'ancien monde avait DEUX
+	 * chefs — l'arbitre des nids (fenêtre de 180 s, aveugle à la vie réelle des groupes) et le
+	 * director — et le premier ne savait jamais qu'un assaut était FINI : après la première vague,
+	 * plus rien ne partait. Désormais : pas d'assaut en cours + cooldown écoulé + un nid à
+	 * `AttackThreshold`+ avec une cible → le mieux placé (opportunité) attaque. Le NestDirector
+	 * n'est plus qu'un registre bas niveau des nids (promotion, mémoire, soulagement, factions).
+	 */
+	void AutoAssaultTick();
+
+	/** La fin d'un assaut (anéanti, terminé, dissous) arme le cooldown avant le suivant. */
+	void ScheduleAssaultCooldown();
+
+	float NextAutoAssaultTime = 0.f;
 
 	/** Message système dans le chat du joueur local (alerte d'attaque). */
 	void BroadcastAlert(const FString& Line);

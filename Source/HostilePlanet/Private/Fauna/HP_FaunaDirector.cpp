@@ -1135,6 +1135,7 @@ void AHP_FaunaDirector::AssaultTick(float DeltaSeconds)
 			OutcomeFlashUntil = (GetWorld() ? GetWorld()->GetTimeSeconds() : 0.f) + 10.f;
 			BroadcastAlert(AssaultOutcomeFlash);
 			Groups.Remove(Key);
+			ScheduleAssaultCooldown();
 			RefreshHudCache();
 			continue;
 		}
@@ -1198,6 +1199,7 @@ void AHP_FaunaDirector::AssaultTick(float DeltaSeconds)
 				}
 			}
 			Groups.Remove(Key);
+			ScheduleAssaultCooldown();
 			RefreshHudCache();
 			continue;
 		}
@@ -1227,7 +1229,92 @@ void AHP_FaunaDirector::AssaultTick(float DeltaSeconds)
 		}
 	}
 
+	AutoAssaultTick();
 	UpdateAssaultBanner();
+}
+
+void AHP_FaunaDirector::ScheduleAssaultCooldown()
+{
+	if (const UWorld* World = GetWorld())
+	{
+		NextAutoAssaultTime = World->GetTimeSeconds() + FMath::Max(AssaultCooldownSeconds, 0.f);
+	}
+}
+
+float AHP_FaunaDirector::GetAutoAssaultCooldownRemaining() const
+{
+	const UWorld* World = GetWorld();
+	return World ? FMath::Max(NextAutoAssaultTime - World->GetTimeSeconds(), 0.f) : 0.f;
+}
+
+void AHP_FaunaDirector::AutoAssaultTick()
+{
+	// « Quand le compteur est à 0 » : un seul assaut automatique à la fois — c'est lui qu'on
+	// combat, pas une file d'attente.
+	if (GetAssaultGroupCount() > 0)
+	{
+		return;
+	}
+
+	const UWorld* World = GetWorld();
+	if (!World || World->GetTimeSeconds() < NextAutoAssaultTime)
+	{
+		return;
+	}
+
+	// L'interrupteur reste `/nest director on|off` : une seule poignée, connue, dans le HUD.
+	const AHP_NestDirector* Nests = AHP_NestDirector::Get(this);
+	if (!Nests || !Nests->bEnabled)
+	{
+		return;
+	}
+
+	// La phase ouvre le harcèlement (#51) : les nids accumulent avant, ils ne PARTENT qu'après.
+	const int32 Phase = Nests->GetGamePhaseIndex();
+	if (Phase >= 0 && Phase < MinGamePhaseForAssaults)
+	{
+		return;
+	}
+
+	// Sélection à l'OPPORTUNITÉ (héritée de l'ancien arbitre) : le score que le nid calcule pour
+	// choisir sa cible — empreinte visée / distance. « Le plus fort » ne départage rien quand tous
+	// plafonnent ; le mieux PLACÉ, si.
+	UHP_NestComponent* Best = nullptr;
+	float BestScore = 0.f;
+	for (const TWeakObjectPtr<UHP_NestComponent>& Weak : UHP_NestComponent::GetAll())
+	{
+		UHP_NestComponent* Nest = Weak.Get();
+		if (!IsValid(Nest) || Nest->GetStrength() < Nest->AttackThreshold)
+		{
+			continue;
+		}
+		const float Score = Nest->GetBestTargetScore();
+		if (Score > BestScore
+			|| (Score == BestScore && Best && Score > 0.f && Nest->GetStrength() > Best->GetStrength()))
+		{
+			BestScore = Score;
+			Best = Nest;
+		}
+	}
+
+	if (!Best || BestScore <= 0.f)
+	{
+		// Rien de prêt : on ne re-scanne pas à 1 Hz — GetBestTargetScore interroge la grille de
+		// menace pour chaque nid, et les jauges bougent lentement.
+		NextAutoAssaultTime = World->GetTimeSeconds() + 5.f;
+		return;
+	}
+
+	const int32 Sent = Best->TryLaunchAssault(/*bForce=*/false);
+	if (Sent > 0)
+	{
+		UE_LOG(LogHPFauna, Log, TEXT("[HP] Orchestrateur : assaut automatique de %d creatures (jauge %.0f%%)."),
+			Sent, Best->GetStrengthFraction() * 100.f);
+	}
+	else
+	{
+		NextAutoAssaultTime = World->GetTimeSeconds() + 5.f; // plafond ou refus : on retentera
+	}
 }
 
 void AHP_FaunaDirector::UpdateAssaultBanner()
@@ -1405,6 +1492,7 @@ int32 AHP_FaunaDirector::DisbandAssaults()
 
 	if (AssaultKeys.Num() > 0)
 	{
+		ScheduleAssaultCooldown();
 		RefreshHudCache();
 	}
 	return AssaultKeys.Num();

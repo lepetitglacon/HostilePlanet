@@ -103,22 +103,6 @@ struct FHP_NestSaveData
 	bool bDestroyed = false;
 };
 
-/** Trace d'un assaut lancé, pour plafonner les attaques concurrentes. */
-USTRUCT()
-struct FHP_ActiveAssault
-{
-	GENERATED_BODY()
-
-	UPROPERTY()
-	TWeakObjectPtr<UHP_NestComponent> Nest;
-
-	/** Temps monde du lancement. L'assaut est considéré terminé après AssaultWindow. */
-	UPROPERTY()
-	float StartTime = 0.f;
-
-	UPROPERTY()
-	int32 CreaturesSent = 0;
-};
 
 /**
  * Arbitre global des attaques de nids.
@@ -262,23 +246,11 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HostilePlanet|Nests|Relief")
 	float ReliefRadiusScale = 1.5f;
 
-	/** Nombre maximum d'assauts considérés « en cours » simultanément. */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HostilePlanet|Nests|Director")
-	int32 MaxConcurrentAssaults = 1;
-
-	/** Délai minimum (s) entre deux lancements, même si le plafond n'est pas atteint. */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HostilePlanet|Nests|Director")
-	float MinDelayBetweenAssaults = 90.f;
-
-	/** Durée (s) au bout de laquelle un assaut cesse d'être compté comme en cours. */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HostilePlanet|Nests|Director")
-	float AssaultWindow = 180.f;
-
-	/** Période d'arbitrage (s). Inutile d'y regarder plus souvent : les jauges bougent lentement. */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HostilePlanet|Nests|Director")
-	float ArbitrateInterval = 5.f;
-
-	/** Arbitrage actif ? Coupé, les nids ne partent plus qu'à la main (`/nest attack`). */
+	/**
+	 * Attaques automatiques actives ? LU PAR L'ORCHESTRATEUR du director de faune
+	 * (`AutoAssaultTick`, décision 2026-08-08) : ce registre ne décide plus rien lui-même.
+	 * Coupé, les nids ne partent plus qu'à la main (`/nest attack`).
+	 */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HostilePlanet|Nests|Director")
 	bool bEnabled = true;
 
@@ -363,14 +335,6 @@ public:
 	int32 GetReinforcedCount() const { return ReinforcedCount; }
 
 
-	/** Secondes restantes avant qu'un nouvel assaut soit autorisé (0 = tout de suite). */
-	float GetCooldownRemaining() const;
-
-	/** Assauts encore comptés comme en cours. */
-	int32 GetActiveAssaultCount() const;
-
-	/** Un assaut vient de partir hors arbitrage (cheat) : on l'enregistre quand même. */
-	void NotifyAssaultLaunched(UHP_NestComponent* Nest, int32 CreaturesSent);
 
 	// --- Calque de debug des nids (`/nest debug show`) -----------------------
 	// Hébergé ici parce que le director est le seul acteur du système de nids qui ait un monde et
@@ -403,9 +367,6 @@ protected:
 	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 
 private:
-	/** Callback du timer : choisit au plus un nid et le laisse attaquer. */
-	void Arbitrate();
-
 	// --- Promotion des spawners de la carte (#31) ----------------------------
 
 	/**
@@ -419,12 +380,6 @@ private:
 
 	/** Fait avancer les jauges, K nids par seconde, en tourniquet. */
 	void AccumulateTick();
-
-	/** Purge les assauts sortis de la fenêtre. */
-	void PruneAssaults();
-
-	UPROPERTY()
-	TArray<FHP_ActiveAssault> ActiveAssaults;
 
 	/**
 	 * La mémoire vive des nids, y compris ceux dont la cellule est déchargée.
@@ -459,10 +414,6 @@ private:
 	float BiomeVolumesTime = -1000.f;
 
 	static constexpr float BiomeVolumesRefresh = 60.f;
-
-	float LastAssaultTime = -10000.f;
-
-	FTimerHandle ArbitrateTimerHandle;
 
 	/** Callback du calque : ne redessine que si le joueur a bougé (les nids, eux, ne bougent pas). */
 	void NestDebugTick();

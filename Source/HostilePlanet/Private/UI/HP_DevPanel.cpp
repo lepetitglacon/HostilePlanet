@@ -171,6 +171,13 @@ namespace
 				FHP_PanelStateDelegate::CreateLambda([]() { return UHP_NestComponent::bAccumulationEnabled; }) },
 			{ TEXT("Calque nids"), TEXT("nest debug show on"), TEXT("nest debug show off"), TEXT(""),
 				SubsystemSwitch(&AHP_NestDirector::IsNestDebugDrawEnabled) },
+			// ON = verrou ouvert, donc "nest gate off" (aucune phase requise). L'interrupteur parle
+			// du RESULTAT vu du joueur — « les assauts passent-ils ? » — et pas du seuil interne :
+			// un bouton "Verrou" allume quand rien ne part serait exactement le contresens qu'on
+			// vient de corriger dans le HUD.
+			{ TEXT("Assauts auto"), TEXT("nest gate off"), TEXT("nest gate on"),
+				TEXT("Ouvre le verrou de phase : sans lui, rien ne part avant la phase 2"),
+				SubsystemSwitch(&AHP_FaunaDirector::IsAssaultPhaseGateOpen) },
 		},
 		{
 			{ TEXT("Poser un nid"), TEXT("nest spawn") },

@@ -1247,6 +1247,20 @@ float AHP_FaunaDirector::GetAutoAssaultCooldownRemaining() const
 	return World ? FMath::Max(NextAutoAssaultTime - World->GetTimeSeconds(), 0.f) : 0.f;
 }
 
+bool AHP_FaunaDirector::IsAssaultPhaseGateOpen() const
+{
+	const AHP_NestDirector* Nests = AHP_NestDirector::Get(this);
+	if (!Nests)
+	{
+		return true;
+	}
+
+	// Phase illisible (-1, gestionnaire pas encore là) : on laisse passer. Bloquer sur une lecture
+	// ratée éteindrait le mod en silence, ce qui est exactement le défaut qu'on répare ici.
+	const int32 Phase = Nests->GetGamePhaseIndex();
+	return Phase < 0 || Phase >= MinGamePhaseForAssaults;
+}
+
 void AHP_FaunaDirector::AutoAssaultTick()
 {
 	// « Quand le compteur est à 0 » : un seul assaut automatique à la fois — c'est lui qu'on
@@ -1270,8 +1284,10 @@ void AHP_FaunaDirector::AutoAssaultTick()
 	}
 
 	// La phase ouvre le harcèlement (#51) : les nids accumulent avant, ils ne PARTENT qu'après.
-	const int32 Phase = Nests->GetGamePhaseIndex();
-	if (Phase >= 0 && Phase < MinGamePhaseForAssaults)
+	// `/nest gate 0` ouvre le verrou pour la session — c'est le seul moyen de tester CE chemin
+	// (l'orchestrateur choisit le nid) sans finir le Space Elevator ; `/nest attack` court-circuite
+	// l'orchestrateur et ne prouve donc rien sur lui.
+	if (!IsAssaultPhaseGateOpen())
 	{
 		return;
 	}

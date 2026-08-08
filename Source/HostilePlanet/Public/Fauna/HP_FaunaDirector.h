@@ -389,11 +389,30 @@ public:
 	float AssaultVanillaDistance = 5000.f;
 
 	/**
-	 * Indice de phase (0-based) à partir duquel les nids attaquent AUTOMATIQUEMENT. Les cheats
-	 * passent outre. Repris tel quel du système de vagues (#51).
+	 * Indice de phase (0-based) à partir duquel les nids attaquent AUTOMATIQUEMENT. Repris tel quel
+	 * du système de vagues (#51).
+	 *
+	 * ⚠️ CE VERROU EST LA PREMIÈRE CHOSE QUI FAIT CROIRE À UNE PANNE (vécu 2026-08-08 : 22 nids à
+	 * 100 %, cooldown à 0, rien ne part). Il est parfaitement silencieux côté gameplay — seul le HUD
+	 * le dit — et une partie de test se joue presque toujours en phase 1. `/nest gate 0` l'ouvre
+	 * sans avoir à finir le Space Elevator ; `/nest attack` restait le seul chemin avant ça, et il
+	 * ne teste PAS l'orchestrateur, seulement le nid.
+	 *
+	 * Réglage de session : ce n'est PAS un SaveGame, un rechargement rend le défaut. C'est voulu —
+	 * un cheat qui se sauvegarde finit par mentir sur ce que le mod fait par défaut.
 	 */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HostilePlanet|Fauna|Assault")
 	int32 MinGamePhaseForAssaults = 1;
+
+	/** Défaut de `MinGamePhaseForAssaults`, pour que `/nest gate on` sache où revenir. */
+	static constexpr int32 DefaultMinGamePhaseForAssaults = 1;
+
+	/**
+	 * Le verrou de phase laisse-t-il passer les assauts MAINTENANT ? Sans phase lisible, il passe.
+	 * Une seule vérité, lue par l'orchestrateur, par le HUD et par l'interrupteur du panneau — les
+	 * trois divergeaient dès qu'on touchait au seuil.
+	 */
+	bool IsAssaultPhaseGateOpen() const;
 
 	/**
 	 * Secondes entre la FIN d'un assaut et le droit d'en lancer un autre — le « petit timer » qui

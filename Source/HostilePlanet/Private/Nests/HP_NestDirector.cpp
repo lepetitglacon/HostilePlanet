@@ -93,14 +93,24 @@ void AHP_NestDirector::BeginPlay()
 				// ne compte plus rien lui-meme.
 				if (const AHP_FaunaDirector* Fauna = AHP_FaunaDirector::Get(this))
 				{
-					NestHudCache.Add(FString::Printf(TEXT("assauts en cours %d  |  prochaine fenetre dans %.0fs"),
-						Fauna->GetAssaultGroupCount(), Fauna->GetAutoAssaultCooldownRemaining()));
+					// UN COMPTEUR A ZERO VEUT DIRE « ca part maintenant ». Annoncer une fenetre
+					// ouverte pendant que le verrou de phase retient tout, c'est faire passer un
+					// refus pour une panne — la ligne suivante le disait deja, mais on ne lit pas
+					// la ligne 2 quand la ligne 1 promet une attaque imminente.
+					const bool bGateOpen = Fauna->IsAssaultPhaseGateOpen();
+					const FString Window = bGateOpen
+						? FString::Printf(TEXT("prochaine fenetre dans %.0fs"),
+							Fauna->GetAutoAssaultCooldownRemaining())
+						: FString(TEXT("aucune fenetre : verrou de phase"));
 
-					const int32 Phase = GetGamePhaseIndex();
-					if (Phase >= 0 && Phase < Fauna->MinGamePhaseForAssaults)
+					NestHudCache.Add(FString::Printf(TEXT("assauts en cours %d  |  %s"),
+						Fauna->GetAssaultGroupCount(), *Window));
+
+					if (!bGateOpen)
 					{
-						NestHudCache.Add(FString::Printf(TEXT("attaques auto BLOQUEES : phase %d requise (actuelle %d)"),
-							Fauna->MinGamePhaseForAssaults + 1, Phase + 1));
+						NestHudCache.Add(FString::Printf(
+							TEXT("attaques auto BLOQUEES : phase %d requise (actuelle %d) — /nest gate 0 pour ouvrir"),
+							Fauna->MinGamePhaseForAssaults + 1, GetGamePhaseIndex() + 1));
 					}
 				}
 			}

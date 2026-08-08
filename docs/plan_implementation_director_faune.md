@@ -306,6 +306,16 @@ une régression de ciblage serait indistinguable d'une erreur de renommage.
 > ⚠️ `GetTargetPriority` doit vivre sur la classe **abstraite** : c'est ce qui garantit qu'une
 > attaque en champ et une résolution abstraite hors champ visent les mêmes bâtiments.
 
+> ✅ **2026-08-08 — LES 8 ÉTAPES SONT EXÉCUTÉES.** Étape 8 : renommage (`10d41be`) puis extraction —
+> `UHP_BuildableAttackComponent` (abstraite : ciblage, priorité, re-ciblage, dégâts, cycle de vie,
+> controller, `GetTargetPriority` et `ReinitializeCreatureActions` en statiques) et
+> `UHP_HogLikeBuildableAttackComponent` (chorégraphie Approche/Cercle/Charge seulement). Coutures :
+> `UpdateCombat` (pure virtuelle), `OnTargetChanged`, `StopAttackLoop`. La frappe au contact vivait
+> déjà dans la boucle générique — la découpe du plan tombait exactement sur le joint naturel.
+> Au passage : le maître (`bMasterEnabled`) passe VRAI par défaut — le mod s'active seul (dev).
+> Restent les queues de finition listées au journal (calibration abstrait/vécu, calque, rancune sur
+> la repop, PV de nid sauvegardés) et le test du critère de sortie.
+
 ## Vérification finale
 
 - [ ] Aucune créature n'apparaît ni ne disparaît sans que le director l'ait décidé

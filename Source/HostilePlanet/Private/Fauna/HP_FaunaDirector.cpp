@@ -8,7 +8,7 @@
 #include "Nests/HP_NestComponent.h" // IsHostileCreatureClass : seule la faune hostile se groupe
 #include "Nests/HP_NestDirector.h"
 #include "Siege/HP_BuildingHealthComponent.h" // résolution abstraite des assauts
-#include "Siege/HP_HogLikeBuildableAttackComponent.h" // GetTargetPriority : la même règle de ciblage partout (#47)
+#include "Siege/HP_HogLikeBuildableAttackComponent.h" // la chorégraphie concrète des assaillants // GetTargetPriority : la même règle de ciblage partout (#47)
 #include "Threat/HP_ThreatSubsystem.h" // cellule visée + bâtiments de la cellule
 
 #include "Buildables/FGBuildable.h"
@@ -1353,7 +1353,7 @@ AActor* AHP_FaunaDirector::FindAbstractTarget(const FIntPoint& Cell, int32& OutC
 		{
 			continue;
 		}
-		const int32 Priority = UHP_HogLikeBuildableAttackComponent::GetTargetPriority(Building);
+		const int32 Priority = UHP_BuildableAttackComponent::GetTargetPriority(Building);
 		if (Priority < 0)
 		{
 			continue; // jamais attaqué (convoyeurs, tuyaux, HUB)
@@ -2122,7 +2122,7 @@ void AHP_FaunaDirector::ApplyFormToActor(const FHP_CreatureGroup& Group, AFGCrea
 	{
 		if (Group.Role == EHP_GroupRole::Assault)
 		{
-			if (!Creature->FindComponentByClass<UHP_HogLikeBuildableAttackComponent>())
+			if (!Creature->FindComponentByClass<UHP_BuildableAttackComponent>())
 			{
 				UHP_HogLikeBuildableAttackComponent* Siege = NewObject<UHP_HogLikeBuildableAttackComponent>(Creature);
 				// La destination du groupe est le repli du composant quand plus rien n'est
@@ -2137,7 +2137,7 @@ void AHP_FaunaDirector::ApplyFormToActor(const FHP_CreatureGroup& Group, AFGCrea
 			// Un controller précédent a pu mourir (rétrogradation) : les actions de la créature
 			// doivent suivre le nouveau, sinon le BT vanilla exécute des actions au controller
 			// nul — voir ReinitializeCreatureActions (crash vécu 2026-08-08).
-			UHP_HogLikeBuildableAttackComponent::ReinitializeCreatureActions(Creature, Creature->GetController());
+			UHP_BuildableAttackComponent::ReinitializeCreatureActions(Creature, Creature->GetController());
 		}
 	}
 	else
@@ -2145,7 +2145,7 @@ void AHP_FaunaDirector::ApplyFormToActor(const FHP_CreatureGroup& Group, AFGCrea
 		// Rétrogradation : le cerveau rend les clés, quel qu'il soit. Le composant de siège
 		// d'abord (c'est lui qui tient le controller d'un assaillant), puis le controller
 		// lui-même — un AIController orphelin continuerait de payer perception et behavior tree.
-		if (UHP_HogLikeBuildableAttackComponent* Siege = Creature->FindComponentByClass<UHP_HogLikeBuildableAttackComponent>())
+		if (UHP_BuildableAttackComponent* Siege = Creature->FindComponentByClass<UHP_BuildableAttackComponent>())
 		{
 			Siege->DestroyComponent();
 		}

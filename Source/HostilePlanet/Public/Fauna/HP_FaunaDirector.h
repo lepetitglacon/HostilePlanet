@@ -687,9 +687,13 @@ private:
 	/** Interrupteur du système fenêtre. Runtime pur, pas sauvegardé : se rallume à la main. */
 	bool bWindowEnabled = false;
 
-	/** L'état du maître, et LUI est sauvegardé : le choix du joueur survit au rechargement. */
+	/**
+	 * L'état du maître, sauvegardé. VRAI par défaut depuis le 2026-08-08 : le mod est en
+	 * développement actif, il s'active seul sur une partie neuve — `/hp off` reste la sortie,
+	 * et le choix survit au rechargement dans les deux sens.
+	 */
 	UPROPERTY(SaveGame)
-	bool bMasterEnabled = false;
+	bool bMasterEnabled = true;
 
 	/** Applique (ou retire) les quatre leviers du maître, sans toucher au drapeau sauvegardé. */
 	void ApplyMasterLevers(bool bEnabled);

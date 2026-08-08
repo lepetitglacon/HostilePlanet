@@ -92,6 +92,21 @@ void AHP_RepairTool::LogAttachDiagnostic(const TCHAR* When) const
 	const USceneComponent* Root = GetRootComponent();
 	const USceneComponent* AttachParent = Root ? Root->GetAttachParent() : nullptr;
 
+	// LA CLASSE RÉELLE D'ABORD. « Zéro composant visuel » a deux causes opposées — la coquille BP
+	// n'est pas utilisée (on tourne sur la classe C++ nue), ou elle l'est mais son mesh a disparu —
+	// et sans ce nom on ne peut pas les distinguer. Une coquille donne « Equip_HP_RepairTool_C ».
+	UE_LOG(LogHPRepairTool, Warning, TEXT("[HP][diag] (%s) CLASSE = %s"), When, *GetClass()->GetName());
+
+	// Puis TOUS les composants, pas seulement les visuels : si le mesh du BP existe mais n'est pas
+	// reconnu comme primitive, il apparaîtra quand même ici, avec sa vraie classe.
+	TArray<UActorComponent*> AllComponents;
+	const_cast<AHP_RepairTool*>(this)->GetComponents(AllComponents);
+	for (const UActorComponent* Component : AllComponents)
+	{
+		UE_LOG(LogHPRepairTool, Warning, TEXT("[HP][diag]   composant : %s (%s)"),
+			*Component->GetName(), *Component->GetClass()->GetName());
+	}
+
 	UE_LOG(LogHPRepairTool, Warning,
 		TEXT("[HP][diag] (%s) root=%s | parent d'attache=%s | socket=%s | pos=%s | composants visuels=%d"),
 		When,

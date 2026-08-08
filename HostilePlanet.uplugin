@@ -1,7 +1,7 @@
 {
 	"FileVersion": 3,
-	"Version": 3,
-	"VersionName": "0.2.1",
+	"Version": 4,
+	"VersionName": "0.3.0",
 	"FriendlyName": "Hostile Planet",
 	"Description": "A Satisfactory mod.",
 	"Category": "Modding",
@@ -29,6 +29,6 @@
 			"SemVersion": "^3.12.0"
 		}
 	],
-	"SemVersion": "0.2.1",
+	"SemVersion": "0.3.0",
 	"GameVersion": ">=491125"
 }

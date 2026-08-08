@@ -6,6 +6,7 @@
 
 #include "FGInventoryComponent.h"
 #include "FGFactoryConnectionComponent.h"
+#include "Resources/FGItemDescriptor.h"
 #include "Hologram/FGFactoryHologram.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/StaticMesh.h"
@@ -17,16 +18,24 @@ DEFINE_LOG_CATEGORY_STATIC(LogHPMaintenance, Log, All);
 
 AHP_BuildableMaintenanceStation::AHP_BuildableMaintenanceStation()
 {
-	// Conteneur Mk1 : mesh complet en un bloc, VISIBLE sans coquille BP (même choix que la source
-	// de munitions, qui utilise le Mk2 — un coup d'œil suffit à les distinguer).
+	// L'ATELIER D'ÉQUIPEMENT : c'est là que le joueur fabrique son outil de réparation à main, donc
+	// l'établi dit ce que le bâtiment est. Mesh complet en un bloc, VISIBLE sans coquille BP (même
+	// choix que la source de munitions). On prend `SM_WorkShop` nu : le `Build_Workshop` vanilla y
+	// ajoute une déco d'établi et un verre qui appartiennent au craft à la manivelle, pas à nous.
 	Mesh = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("StationMesh"));
 	RootComponent = Mesh;
 
 	static ConstructorHelpers::FObjectFinder<UStaticMesh> StationMesh(
-		TEXT("/Game/FactoryGame/Buildable/Factory/StorageContainerMk1/Mesh/StorageContainerMk1_static.StorageContainerMk1_static"));
+		TEXT("/Game/FactoryGame/Buildable/Factory/Workshop/Mesh/SM_WorkShop.SM_WorkShop"));
+
+	// Empreinte du mesh, mesurée et non devinée. Sert à la clearance ET au placement des tapis :
+	// deux valeurs qui doivent suivre le mesh si un jour il change. Repli sur l'ancienne empreinte
+	// codée en dur si l'asset manque (starter project sans le contenu du jeu).
+	FBox MeshBox(FVector(-270.f, -270.f, 0.f), FVector(270.f, 270.f, 400.f));
 	if (StationMesh.Succeeded())
 	{
 		Mesh->SetStaticMesh(StationMesh.Object);
+		MeshBox = StationMesh.Object->GetBoundingBox();
 	}
 
 	// Hologramme d'usine : pose à plat, orientation de machine (piège n°3 du skill buildable).
@@ -35,23 +44,46 @@ AHP_BuildableMaintenanceStation::AHP_BuildableMaintenanceStation()
 	{
 		FFGClearanceData Clearance;
 		Clearance.Type = EClearanceType::CT_Default;
-		// Empreinte du conteneur Mk1 (~5,4 x 5,4 m au sol, 4 m de haut).
-		Clearance.ClearanceBox = FBox(FVector(-270.f, -270.f, 0.f), FVector(270.f, 270.f, 400.f));
+		Clearance.ClearanceBox = MeshBox;
 		mClearanceData.Add(Clearance);
 	}
 
 	mDisplayName = FText::FromString(TEXT("Poste de maintenance"));
 	mDescription = FText::FromString(
-		TEXT("Repare automatiquement les batiments abimes a portee, tant qu'il est alimente en kits de maintenance."));
+		TEXT("Centre d'entretien de la base : stocke les kits de maintenance et les batteries qui font tourner les agents de reparation."));
 
 	KitInventory = CreateDefaultSubobject<UFGInventoryComponent>(TEXT("KitInventory"));
+	BatteryInventory = CreateDefaultSubobject<UFGInventoryComponent>(TEXT("BatteryInventory"));
+
+	// La batterie du jeu, pas un item à nous : les drones vanilla marchent déjà comme ça, donc zéro
+	// descripteur, zéro icône, zéro mesh de convoyeur à produire.
+	static ConstructorHelpers::FClassFinder<UFGItemDescriptor> BatteryDesc(
+		TEXT("/Game/FactoryGame/Resource/Parts/Battery/Desc_Battery.Desc_Battery_C"));
+	if (BatteryDesc.Succeeded())
+	{
+		BatteryItemClass = BatteryDesc.Class;
+	}
+
+	// Une entrée par stock, sur deux faces opposées. Un UFGFactoryConnectionComponent ne pousse que
+	// dans UN inventaire : un connecteur unique qui trierait kits et batteries serait invisible pour
+	// le joueur, deux prises se lisent.
+	const float FrontX = MeshBox.Min.X - 10.f;
+	const float BackX = MeshBox.Max.X + 10.f;
+	const float BeltZ = FMath::Max(MeshBox.Max.Z * 0.5f, 50.f);
 
 	Input0 = CreateDefaultSubobject<UFGFactoryConnectionComponent>(TEXT("Input0"));
 	Input0->SetupAttachment(Mesh);
-	Input0->SetRelativeLocation(FVector(-280.f, 0.f, 100.f));
+	Input0->SetRelativeLocation(FVector(FrontX, 0.f, BeltZ));
 	Input0->SetRelativeRotation(FRotator(0.f, 180.f, 0.f));
 	Input0->SetDirection(EFactoryConnectionDirection::FCD_INPUT);
 	Input0->SetConnectorClearance(100.f);
+
+	Input1 = CreateDefaultSubobject<UFGFactoryConnectionComponent>(TEXT("Input1"));
+	Input1->SetupAttachment(Mesh);
+	Input1->SetRelativeLocation(FVector(BackX, 0.f, BeltZ));
+	Input1->SetRelativeRotation(FRotator(0.f, 0.f, 0.f));
+	Input1->SetDirection(EFactoryConnectionDirection::FCD_INPUT);
+	Input1->SetConnectorClearance(100.f);
 }
 
 void AHP_BuildableMaintenanceStation::BeginPlay()
@@ -66,10 +98,31 @@ void AHP_BuildableMaintenanceStation::BeginPlay()
 		KitInventory->SetAllowedItemOnIndex(1, UHP_MaintenanceKitDescriptor::StaticClass());
 	}
 
-	// Le tapis pousse directement dans l'inventaire de kits.
+	if (BatteryInventory)
+	{
+		// Même dimension que les kits. La restriction n'est posée que si la batterie a été trouvée :
+		// un slot sans restriction accepte tout, ce qui vaut mieux qu'un slot qui n'accepte rien.
+		BatteryInventory->Resize(2);
+		if (BatteryItemClass)
+		{
+			BatteryInventory->SetAllowedItemOnIndex(0, BatteryItemClass);
+			BatteryInventory->SetAllowedItemOnIndex(1, BatteryItemClass);
+		}
+		else
+		{
+			UE_LOG(LogHPMaintenance, Warning,
+				TEXT("[HP] Poste de maintenance : Desc_Battery introuvable — le stock d'energie accepte n'importe quoi."));
+		}
+	}
+
+	// Chaque tapis pousse dans SON stock.
 	if (Input0 && KitInventory)
 	{
 		Input0->SetInventory(KitInventory);
+	}
+	if (Input1 && BatteryInventory)
+	{
+		Input1->SetInventory(BatteryInventory);
 	}
 
 	if (HasAuthority())
@@ -95,6 +148,11 @@ void AHP_BuildableMaintenanceStation::EndPlay(const EEndPlayReason::Type EndPlay
 int32 AHP_BuildableMaintenanceStation::GetKitCount() const
 {
 	return KitInventory ? KitInventory->GetNumItems(UHP_MaintenanceKitDescriptor::StaticClass()) : 0;
+}
+
+int32 AHP_BuildableMaintenanceStation::GetBatteryCount() const
+{
+	return (BatteryInventory && BatteryItemClass) ? BatteryInventory->GetNumItems(BatteryItemClass) : 0;
 }
 
 void AHP_BuildableMaintenanceStation::RepairTick()

@@ -18,7 +18,7 @@ UHP_MaintenanceStationDescriptor::UHP_MaintenanceStationDescriptor()
 
 	mDisplayName = FText::FromString(TEXT("Poste de maintenance"));
 	mDescription = FText::FromString(
-		TEXT("Repare automatiquement les batiments abimes a portee. A alimenter en kits de maintenance par convoyeur."));
+		TEXT("Centre d'entretien de la base. Deux entrees de convoyeur : les kits de maintenance d'un cote, les batteries de l'autre."));
 
 	// Catégorie/sous-catégorie/icônes EMPRUNTÉES (mêmes chemins relevés que la tourelle) : le
 	// rayon existe, la vignette n'est pas vide, aucun asset à produire.

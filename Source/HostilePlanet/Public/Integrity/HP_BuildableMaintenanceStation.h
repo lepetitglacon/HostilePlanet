@@ -7,6 +7,7 @@
 class UStaticMeshComponent;
 class UFGInventoryComponent;
 class UFGFactoryConnectionComponent;
+class UFGItemDescriptor;
 
 /**
  * LE POSTE DE MAINTENANCE (#60) : alimenté en kits par convoyeur, il répare TOUT SEUL les
@@ -22,8 +23,14 @@ class UFGFactoryConnectionComponent;
  * (`GetRepairCostInKits`, proportionnel au manque) — le MÊME prix que `/repair`, sinon les deux
  * chemins divergeraient.
  *
- * v1 tout C++ : mesh vanilla (conteneur Mk1) posé au constructeur — visible sans aucune coquille
- * BP, comme la source de munitions. La coquille visuelle propre viendra plus tard.
+ * DEUX STOCKS, DEUX TAPIS : les kits (ce qu'on dépense) et les batteries vanilla (ce qui fait
+ * tourner les agents). Le patron vient du jeu — `AFGBuildableDroneStation` tient de la même façon
+ * un inventaire de marchandise et un inventaire de carburant. Un connecteur ne pousse que dans UN
+ * inventaire : d'où deux entrées de tapis sur deux faces, et non un connecteur qui trierait en
+ * silence.
+ *
+ * v1 tout C++ : mesh vanilla (l'atelier d'équipement) posé au constructeur — visible sans aucune
+ * coquille BP, comme la source de munitions. La coquille visuelle propre viendra plus tard.
  */
 UCLASS()
 class HOSTILEPLANET_API AHP_BuildableMaintenanceStation : public AFGBuildableFactory
@@ -44,6 +51,9 @@ public:
 	/** Kits en stock (lisible par les cheats). */
 	int32 GetKitCount() const;
 
+	/** Batteries en stock — l'énergie des agents d'entretien (rumbas, puis drones). */
+	int32 GetBatteryCount() const;
+
 	int32 GetRepairedTotal() const { return RepairedTotal; }
 	int32 GetKitsSpentTotal() const { return KitsSpentTotal; }
 
@@ -62,9 +72,24 @@ private:
 	UPROPERTY(VisibleAnywhere, Category = "HostilePlanet|Maintenance")
 	TObjectPtr<UFGInventoryComponent> KitInventory;
 
-	/** Entrée de tapis, face -X du conteneur. */
+	/** Les batteries, déposées par l'autre tapis. */
+	UPROPERTY(VisibleAnywhere, Category = "HostilePlanet|Maintenance")
+	TObjectPtr<UFGInventoryComponent> BatteryInventory;
+
+	/** Entrée de tapis des kits, face -X de l'établi. */
 	UPROPERTY(VisibleAnywhere, Category = "HostilePlanet|Maintenance")
 	TObjectPtr<UFGFactoryConnectionComponent> Input0;
+
+	/** Entrée de tapis des batteries, face +X — l'opposée, pour qu'on ne les confonde pas. */
+	UPROPERTY(VisibleAnywhere, Category = "HostilePlanet|Maintenance")
+	TObjectPtr<UFGFactoryConnectionComponent> Input1;
+
+	/**
+	 * La batterie vanilla, résolue AU CONSTRUCTEUR — un FClassFinder appelé ailleurs compile puis
+	 * tue le chargement de la partie. On garde la classe pour restreindre les slots en BeginPlay.
+	 */
+	UPROPERTY()
+	TSubclassOf<UFGItemDescriptor> BatteryItemClass;
 
 	int32 RepairedTotal = 0;
 	int32 KitsSpentTotal = 0;

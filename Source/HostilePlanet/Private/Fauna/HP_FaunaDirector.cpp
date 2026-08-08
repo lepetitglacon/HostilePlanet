@@ -15,6 +15,7 @@
 #include "Threat/HP_ThreatSubsystem.h" // cellule visée + bâtiments de la cellule
 
 #include "Buildables/FGBuildable.h"
+#include "Creature/FGAttachedLootComponent.h"
 #include "Creature/FGCreatureSpawner.h"
 #include "Creature/Enemy/FGEnemy.h"
 #include "FGCreatureSubsystem.h"
@@ -33,6 +34,7 @@
 #include "Subsystem/SubsystemActorManager.h"
 #include "TimerManager.h"
 #include "UObject/ConstructorHelpers.h"
+#include "UObject/UObjectIterator.h" // TObjectIterator<UClass> : les espèces chargées, pour loot clean
 
 DEFINE_LOG_CATEGORY_STATIC(LogHPFauna, Log, All);
 
@@ -621,6 +623,119 @@ AHP_FaunaDirector::FKillReport AHP_FaunaDirector::KillHostileCreatures(const FVe
 		bLimited ? *FString::Printf(TEXT("%.0f m"), RadiusCm / 100.f) : TEXT("illimite"));
 
 	RefreshHudCache();
+	return Report;
+}
+
+AHP_FaunaDirector::FLootCleanReport AHP_FaunaDirector::CleanCreatureLoot()
+{
+	FLootCleanReport Report;
+
+	UWorld* World = GetWorld();
+	if (!World)
+	{
+		return Report;
+	}
+
+	// Même mur que `GetPopulationPtr` : propriété PROTECTED sur des Blueprints du jeu, donc
+	// réflexion. Résolue une fois pour tout le passage — c'est la même classe de base partout.
+	FObjectPropertyBase* ItemToDropProperty = FindFProperty<FObjectPropertyBase>(
+		AFGCreature::StaticClass(), TEXT("mItemToDrop"));
+	if (!ItemToDropProperty)
+	{
+		// Le jeu a renommé ou retypé la propriété : on ne touche à rien, et on le DIT.
+		Report.bPropertyFound = false;
+		return Report;
+	}
+
+	// `mAttachedItemPickup` est privé sur le composant de butin attaché : sans lui, détruire le
+	// composant laisserait l'objet flotter, orphelin, à côté du corps. S'il est introuvable, on
+	// détruit quand même le composant — un pickup orphelin est un moindre mal, pas une raison
+	// d'annuler le nettoyage.
+	FObjectPropertyBase* AttachedPickupProperty = FindFProperty<FObjectPropertyBase>(
+		UFGAttachedLootComponent::StaticClass(), TEXT("mAttachedItemPickup"));
+
+	// LES ESPÈCES (CDO) D'ABORD : les spawns FUTURS naissent du CDO, butin compris — vider les
+	// seules instances chargées serait défait par la vague suivante. On parcourt les classes
+	// chargées, pas un registre : ce qui n'est pas en mémoire n'a pas de CDO à vider, et sera
+	// couvert par un prochain passage de la commande.
+	for (TObjectIterator<UClass> It; It; ++It)
+	{
+		UClass* Class = *It;
+		if (!Class->IsChildOf(AFGCreature::StaticClass()) || Class->HasAnyClassFlags(CLASS_Abstract))
+		{
+			continue;
+		}
+
+		AFGCreature* DefaultCreature = Class->GetDefaultObject<AFGCreature>();
+		if (!DefaultCreature)
+		{
+			continue;
+		}
+
+		// Même règle d'hostilité que `/fauna kill` : le drapeau du jeu fait autorité, la classe
+		// n'est qu'un filet. Le doggo (passif) garde son butin — c'est toute sa raison d'être.
+		const bool bHostile = !DefaultCreature->IsPassiveCreature() || DefaultCreature->IsA<AFGEnemy>();
+		if (!bHostile)
+		{
+			continue;
+		}
+
+		// Compté seulement si l'espèce avait un drop : « 3 especes » doit vouloir dire quelque
+		// chose, pas recompter à l'identique au deuxième passage.
+		if (ItemToDropProperty->GetObjectPropertyValue_InContainer(DefaultCreature) != nullptr)
+		{
+			ItemToDropProperty->SetObjectPropertyValue_InContainer(DefaultCreature, nullptr);
+			++Report.Species;
+		}
+	}
+
+	// LES INSTANCES ENSUITE : elles ont copié le CDO à leur naissance, leur `mItemToDrop` à elles
+	// est déjà rempli. TActorIterator et pas le registre du jeu, pour la même raison que le kill.
+	for (TActorIterator<AFGCreature> It(World); It; ++It)
+	{
+		AFGCreature* Creature = *It;
+		if (!IsValid(Creature))
+		{
+			continue;
+		}
+
+		++Report.Seen;
+
+		const bool bHostile = !Creature->IsPassiveCreature() || Creature->IsA<AFGEnemy>();
+		if (!bHostile)
+		{
+			++Report.Passive;
+			continue;
+		}
+
+		if (ItemToDropProperty->GetObjectPropertyValue_InContainer(Creature) != nullptr)
+		{
+			ItemToDropProperty->SetObjectPropertyValue_InContainer(Creature, nullptr);
+			++Report.Stripped;
+		}
+
+		// Le butin attaché au corps (rempli par `mAttachedItemLootTable` des spawners vanilla) :
+		// l'objet d'abord, le composant ensuite. `Destroy()` sur un acteur déjà condamné est
+		// inoffensif, l'ordre inverse ne l'est pas.
+		TInlineComponentArray<UFGAttachedLootComponent*> LootComponents(Creature);
+		for (UFGAttachedLootComponent* Loot : LootComponents)
+		{
+			if (AttachedPickupProperty)
+			{
+				if (AActor* Pickup = Cast<AActor>(AttachedPickupProperty->GetObjectPropertyValue_InContainer(Loot)))
+				{
+					Pickup->Destroy();
+				}
+			}
+			Loot->DestroyComponent();
+			++Report.Attached;
+		}
+	}
+
+	UE_LOG(LogHPFauna, Log,
+		TEXT("[HP] Fauna loot clean: %d especes neutralisees, %d instances videes, %d butins attaches detruits (%d vues, %d passives epargnees)."),
+		Report.Species, Report.Stripped, Report.Attached, Report.Seen, Report.Passive);
+
 	return Report;
 }
 

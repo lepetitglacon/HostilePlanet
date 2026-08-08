@@ -8,7 +8,7 @@
 AHP_FaunaCommand::AHP_FaunaCommand()
 {
 	CommandName = TEXT("fauna");
-	Usage = FText::FromString(TEXT("/fauna bench <n> [r_m] [noai|nomove|noanim|nocollision|notick|static ...] | kill [rayon_m] | vanilla [on|off] | list | groups [on|off|cull <n>] | window [on|off] | steer [off] | on | off | sweep | pop [on|off] | diag"));
+	Usage = FText::FromString(TEXT("/fauna bench <n> [r_m] [noai|nomove|noanim|nocollision|notick|static ...] | kill [rayon_m] | loot clean | vanilla [on|off] | list | groups [on|off|cull <n>] | window [on|off] | steer [off] | on | off | sweep | pop [on|off] | diag"));
 	MinNumberOfArguments = 1;
 	bOnlyUsableByPlayer = true;
 }
@@ -19,6 +19,7 @@ EExecutionStatus AHP_FaunaCommand::ExecuteCommand_Implementation(UCommandSender*
 
 	if (SubCommand == TEXT("bench"))   return HandleBench(Sender, Arguments);
 	if (SubCommand == TEXT("kill"))    return HandleKill(Sender, Arguments);
+	if (SubCommand == TEXT("loot"))    return HandleLoot(Sender, Arguments);
 	if (SubCommand == TEXT("list"))    return HandleList(Sender);
 	if (SubCommand == TEXT("groups"))  return HandleGroups(Sender, Arguments);
 	if (SubCommand == TEXT("window"))  return HandleWindow(Sender, Arguments);
@@ -30,7 +31,7 @@ EExecutionStatus AHP_FaunaCommand::ExecuteCommand_Implementation(UCommandSender*
 	if (SubCommand == TEXT("pop"))     return HandlePop(Sender, Arguments);
 	if (SubCommand == TEXT("diag"))    return HandleDiag(Sender);
 
-	Sender->SendChatMessage(TEXT("Usage : /fauna bench <n> [r_m] [noai|nomove|noanim|nocollision|notick|static ...] | kill [rayon_m] | vanilla [on|off] | list | groups [on|off|cull <n>] | window [on|off] | steer [off] | on | off | sweep | pop [on|off] | diag"), FLinearColor::Yellow);
+	Sender->SendChatMessage(TEXT("Usage : /fauna bench <n> [r_m] [noai|nomove|noanim|nocollision|notick|static ...] | kill [rayon_m] | loot clean | vanilla [on|off] | list | groups [on|off|cull <n>] | window [on|off] | steer [off] | on | off | sweep | pop [on|off] | diag"), FLinearColor::Yellow);
 	return EExecutionStatus::BAD_ARGUMENTS;
 }
 
@@ -431,6 +432,49 @@ EExecutionStatus AHP_FaunaCommand::HandleKill(UCommandSender* Sender, const TArr
 	// telles quelles. Le dire évite de conclure trop vite en explorant.
 	Sender->SendChatMessage(
 		TEXT("  N'agit que sur les creatures chargees : une zone jamais visitee garde les siennes."),
+		FLinearColor(0.6f, 0.6f, 0.6f));
+
+	return EExecutionStatus::COMPLETED;
+}
+
+EExecutionStatus AHP_FaunaCommand::HandleLoot(UCommandSender* Sender, const TArray<FString>& Arguments)
+{
+	// `loot` est un espace de noms : `clean` est le seul verbe aujourd'hui, la place est gardée
+	// pour un futur `loot restore` sans changer la syntaxe.
+	if (Arguments.Num() < 2 || Arguments[1].ToLower() != TEXT("clean"))
+	{
+		Sender->SendChatMessage(TEXT("Usage : /fauna loot clean"), FLinearColor::Yellow);
+		return EExecutionStatus::BAD_ARGUMENTS;
+	}
+
+	AHP_FaunaDirector* Fauna = AHP_FaunaDirector::Get(this);
+	if (!Fauna)
+	{
+		Sender->SendChatMessage(TEXT("Director de faune introuvable."), FLinearColor::Red);
+		return EExecutionStatus::UNCOMPLETED;
+	}
+
+	const AHP_FaunaDirector::FLootCleanReport Report = Fauna->CleanCreatureLoot();
+
+	if (!Report.bPropertyFound)
+	{
+		Sender->SendChatMessage(
+			TEXT("mItemToDrop introuvable sur AFGCreature (le jeu a change ?) : RIEN n'a ete modifie."),
+			FLinearColor::Red);
+		return EExecutionStatus::UNCOMPLETED;
+	}
+
+	const bool bChangedSomething = (Report.Species + Report.Stripped + Report.Attached) > 0;
+	Sender->SendChatMessage(
+		FString::Printf(TEXT("Butin retire : %d espece(s) neutralisee(s), %d creature(s) chargee(s) videe(s), %d butin(s) attache(s) detruit(s)."),
+			Report.Species, Report.Stripped, Report.Attached),
+		bChangedSomething ? FLinearColor::Green : FLinearColor::Yellow);
+
+	// LE DÉTAIL, MÊME QUAND TOUT VA BIEN — « 0 videe » a trois causes (rien de chargé, tout
+	// passif, déjà nettoyé) indiscernables sans les compteurs, exactement comme pour le kill.
+	Sender->SendChatMessage(
+		FString::Printf(TEXT("  vues %d | passives epargnees %d — effet session : un redemarrage du jeu restaure les drops."),
+			Report.Seen, Report.Passive),
 		FLinearColor(0.6f, 0.6f, 0.6f));
 
 	return EExecutionStatus::COMPLETED;

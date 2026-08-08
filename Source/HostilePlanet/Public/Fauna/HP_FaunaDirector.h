@@ -227,6 +227,34 @@ public:
 	 */
 	FKillReport KillHostileCreatures(const FVector& Center, float RadiusCm);
 
+	/** Ce qu'un passage de `/fauna loot clean` a rencontré. Sert à dire POURQUOI il n'a rien vidé. */
+	struct FLootCleanReport
+	{
+		int32 Seen = 0;             // créatures parcourues
+		int32 Passive = 0;          // épargnées : faune non agressive (le doggo garde son butin)
+		int32 Stripped = 0;         // instances qui avaient un drop de mort, désormais vide
+		int32 Attached = 0;         // butins physiquement attachés au corps, détruits
+		int32 Species = 0;          // espèces (CDO) neutralisées : les prochains spawns ne droppent rien
+		bool bPropertyFound = true; // faux : `mItemToDrop` introuvable (version du jeu) — rien n'a été touché
+	};
+
+	/**
+	 * Vide le butin des créatures HOSTILES : plus aucun drop à la mort.
+	 *
+	 * DEUX NIVEAUX, ET LES DEUX SONT NÉCESSAIRES. Vider seulement les instances chargées ne
+	 * tiendrait pas cinq minutes : la vague suivante naît du CDO de l'espèce, butin compris. On
+	 * neutralise donc chaque espèce chargée en mémoire (son CDO) EN PLUS des instances. Effet
+	 * limité à la session : un redémarrage du jeu recharge les classes et restaure les drops.
+	 * Le butin physiquement attaché au corps (`UFGAttachedLootComponent`, rempli par les
+	 * spawners vanilla) est détruit au passage.
+	 *
+	 * ⚠️ `mItemToDrop` EST PROTECTED, ET LES ESPÈCES SONT DES BLUEPRINTS DU JEU : ni accès direct,
+	 * ni sous-classe. Réflexion UPROPERTY, comme `GetPopulationPtr` — et l'échec de résolution est
+	 * REMONTÉ (`bPropertyFound`) plutôt qu'avalé, pour qu'une mise à jour du jeu qui renomme la
+	 * propriété se voie dans le chat au lieu de « marcher » en silence.
+	 */
+	FLootCleanReport CleanCreatureLoot();
+
 	// --- Peuplement numérique (#72) --------------------------------------------
 	// La moitié POSITIVE du travail : la planète se peuple de mobs qui n'existent qu'en RAM,
 	// rangés en groupes ancrés sur les nids. Aucun acteur n'est créé ici — l'instanciation

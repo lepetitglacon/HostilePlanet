@@ -19,6 +19,8 @@ class UCommandSender;
  *                            plus le raccourci `static` (tout). Ex : `noanim` seul garde l'IA et le
  *                            navmesh — mille mobs qui se deplacent vraiment, mais n'animent pas.
  *   /fauna kill [rayon_m]    DÉTRUIT les creatures hostiles chargees (rayon en metres, sinon toutes)
+ *   /fauna loot clean        vide le butin des mobs hostiles — instances chargees ET especes (CDO) :
+ *                            plus aucun drop a la mort, jusqu'au redemarrage du jeu
  *   /fauna vanilla on|off    ON = le jeu spawne normalement (defaut) ; OFF = le mod coupe ses naissances
  *   /fauna list              etat : actif/inerte, spawners connus, naissances annulees
  *   /fauna groups            les groupes du director : effectifs, especes, roles (#72)
@@ -76,6 +78,7 @@ private:
 	EExecutionStatus HandleActive(UCommandSender* Sender, bool bActive);
 	EExecutionStatus HandleSweep(UCommandSender* Sender);
 	EExecutionStatus HandleKill(UCommandSender* Sender, const TArray<FString>& Arguments);
+	EExecutionStatus HandleLoot(UCommandSender* Sender, const TArray<FString>& Arguments);
 	EExecutionStatus HandleBench(UCommandSender* Sender, const TArray<FString>& Arguments);
 	EExecutionStatus HandleVanilla(UCommandSender* Sender, const TArray<FString>& Arguments);
 	EExecutionStatus HandlePop(UCommandSender* Sender, const TArray<FString>& Arguments);

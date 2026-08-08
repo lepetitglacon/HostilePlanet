@@ -135,6 +135,12 @@ mClearanceData.Add(Clearance);
 **Résultat attendu** : en tenant l'hologramme, le volume bleu épouse l'établi. Deux postes posés
 côte à côte se touchent sans se chevaucher ni laisser 2 m d'écart.
 
+> ⚠️ **À vérifier en jeu, et seulement en jeu.** Dans le starter project, les meshes du jeu sont des
+> placeholders vides ([ReuseGameFiles.md](sml-dev-docs/pages/ReuseGameFiles.md)) : `GetBoundingBox()`
+> y rendrait les bornes d'un cube, pas celles de l'établi. C'est le jeu installé qui fournit la vraie
+> géométrie au moment où le constructeur tourne. Si la clearance se révélait absurde en jeu, la
+> repasser en valeurs explicites plutôt que la dériver.
+
 ### Étape 3 — Ajouter l'inventaire de batteries
 
 Deuxième `UFGInventoryComponent` à côté de `KitInventory`, restreint à `Desc_Battery`. Le descripteur

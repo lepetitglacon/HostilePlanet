@@ -12,8 +12,12 @@ personne. Recette clic par clic — aucune connaissance d'UE5 supposée.
 > `Equip_Chainsaw` = un root venu du C++, plus un `Chainsaw_skl` **ajouté dans le BP**. On copie
 > cette structure au lieu de la contourner.
 >
-> Avantage concret : dans l'éditeur tu **vois** le mesh et tu le places à la souris, au lieu de
-> deviner un Transform et de payer un Ship pour le vérifier.
+> ⚠️ **Et non, tu ne verras pas la clé dans le viewport.** Tous les assets du jeu présents dans le
+> starter project sont des **placeholders** : un cube blanc, sans géométrie. La doc officielle le dit
+> — « le contenu de l'asset n'a aucune importance, seuls comptent son nom, son chemin et son type »
+> ([ReuseGameFiles.md](sml-dev-docs/pages/ReuseGameFiles.md)). La vraie clé n'existe que dans le jeu
+> installé et n'est résolue qu'au lancement. Le viewport ne sert donc **pas** à placer l'objet :
+> l'ajustement du Transform se fait en jeu, par essais successifs.
 
 ## Ce que le C++ pose déjà (ne pas y retoucher dans le BP)
 
@@ -79,21 +83,19 @@ Equip_HP_RepairTool (Self)
 
 ---
 
-## Étape 3 — Choisir le mesh et le placer
+## Étape 3 — Choisir le mesh
 
 1. `ToolMesh` sélectionné, panneau **Details** (à droite), section **Static Mesh** : cliquer le menu
    déroulant et chercher **`SM_Trinket_Wrench_01`** (la seule vraie clé à molette du contenu vanilla,
    dans `Equipment/Trinkets/Trinkets/`).
-2. Elle apparaît dans le **Viewport** (onglet du milieu). Elle est prévue pour pendre à une ceinture,
-   donc **minuscule** : section **Transform** → **Scale** à `4.0 / 4.0 / 4.0` pour commencer.
-3. Toujours dans **Transform**, ajuster **Location** et **Rotation** pour que la clé soit orientée
-   comme un objet tenu — manche vers le bas de l'écran, tête vers l'avant. **C'est ici que le
-   Blueprint gagne son pain** : tu vois le résultat en direct, il n'y a pas de valeur juste à
-   deviner.
-4. Section **Collision** : mettre **Collision Presets** sur **NoCollision**. Un objet tenu en main ne
+2. Section **Collision** : mettre **Collision Presets** sur **NoCollision**. Un objet tenu en main ne
    doit rien heurter.
+3. Laisser **Transform** entièrement neutre pour ce premier essai : Location et Rotation à zéro,
+   **Scale à `1 / 1 / 1`**. On calera à l'étape 6, en jeu.
 
-**Résultat attendu** : dans le Viewport, une clé à molette de taille crédible pour une main.
+**Résultat attendu** : le Viewport affiche un **cube blanc**. C'est correct — c'est le placeholder du
+starter project, pas la clé (voir l'encadré en tête de recette). Le seul indicateur qui compte ici,
+c'est que le champ **Static Mesh** affiche bien `SM_Trinket_Wrench_01`.
 
 ---
 
@@ -130,14 +132,34 @@ de 6 m → il repasse à 100 %, les kits descendent.
 
 ---
 
+## Étape 6 — Caler la taille et l'orientation (en jeu, par essais)
+
+Le viewport de l'éditeur montrant un cube blanc, c'est le jeu qui sert de référence visuelle. La
+boucle : régler le **Transform** de `ToolMesh` (étape 3) → **Compile** → **Save** → Ship → regarder.
+
+Repères pour converger vite :
+
+- La clé est une babiole prévue pour pendre à une ceinture : si elle est **invisible ou minuscule**,
+  monter **Scale** par paliers — `4`, puis `10`, puis `20`. Ne pas tâtonner au dixième.
+- Si elle est **énorme et masque l'écran**, redescendre de moitié.
+- Une fois la taille bonne, corriger **Rotation** pour que le manche pointe vers le bas de l'écran,
+  puis **Location** pour la sortir de la paume.
+
+> 💡 Chaque essai coûte un Ship. Autant changer **une seule** des trois valeurs à la fois, en
+> commençant par Scale : tant que la taille est fausse, l'orientation ne se juge pas.
+
+---
+
 ## Si ça ne marche pas
 
 - **Toujours les mains vides** → le C++ n'a pas trouvé la coquille. Vérifier le chemin exact
   `/HostilePlanet/Equipment/Equip_HP_RepairTool`, puis re-shipper : le chemin est résolu au démarrage
   du mod, pas au moment où tu équipes.
-- **Visible dans le Viewport de l'éditeur mais pas en jeu** → relire les lignes `[HP][diag]` du log
-  (voir plus bas). Elles disent si l'acteur est accroché à quelque chose et où il se trouve.
-- **Visible mais mal orienté ou dans le sol** → Transform de l'étape 3. Compile, Save, re-ship.
+- **Cube blanc dans le viewport de l'éditeur** → normal, c'est le placeholder. Ce n'est un problème
+  que si ça se voit **en jeu** : là, ce serait le signe que le chemin du mesh est faux.
+- **Rien en jeu alors que le BP est bien nommé** → relire les lignes `[HP][diag]` du log (voir plus
+  bas). Elles disent si l'acteur est accroché à quelque chose et où il se trouve.
+- **Visible mais mal orienté, minuscule ou dans le sol** → étape 6, en jeu.
 - **Visible mais se décale quand tu changes le FOV** → étape 4 manquante ou mauvais matériau.
 
 Le diagnostic temporaire posé dans `AHP_RepairTool::Equip` écrit deux lignes à chaque équipement :

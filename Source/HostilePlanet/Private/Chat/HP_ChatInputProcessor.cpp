@@ -40,10 +40,6 @@ bool FHP_ChatInputProcessor::HandleKeyDownEvent(FSlateApplication& SlateApp, con
 {
 	const FKey Key = InKeyEvent.GetKey();
 
-	// [DIAG TEMPORAIRE 2] logge TOUTES les touches vues par le capteur, pour vérifier si Tab
-	// atteint le preprocessor. À retirer une fois le comportement de Tab compris.
-	UE_LOG(LogHPChatInput, Warning, TEXT("[HP][DIAG-ALL] key=%s"), *Key.ToString());
-
 	// --- Panneau de dev : bascule au clavier ----------------------------------------------
 	// AVANT le filtre ci-dessous : le panneau doit s'ouvrir quand le chat est fermé, donc sans
 	// qu'un champ de saisie ait le focus — c'est justement le cas que le reste de cette fonction
@@ -82,13 +78,10 @@ bool FHP_ChatInputProcessor::HandleKeyDownEvent(FSlateApplication& SlateApp, con
 
 	const FName Type = Focused->GetType();
 
-	// [DIAG TEMPORAIRE] révèle le vrai type du widget focus quand on presse Haut/Bas/Tab.
-	UE_LOG(LogHPChatInput, Warning, TEXT("[HP][DIAG] key=%s  focusedType=%s"),
-		*Key.ToString(), *Type.ToString());
-
 	// Match EXACT (un cast vers SEditableText depuis p.ex. SEditableTextBox planterait : l'un
-	// CONTIENT l'autre, il n'en hérite pas). Le log DIAG ci-dessus révèle le vrai type ; si ce
-	// n'est ni l'un ni l'autre, on l'ajoutera précisément après lecture du log.
+	// CONTIENT l'autre, il n'en hérite pas). Les deux types ci-dessous sont ceux qu'on a
+	// effectivement observés au log ; si un jour la boîte de chat en expose un troisième, il
+	// faudra le lire avant de l'ajouter — pas le deviner.
 	const bool bSingle = (Type == TEXT("SEditableText"));
 	const bool bMulti = (Type == TEXT("SMultiLineEditableText"));
 	if (!bSingle && !bMulti)

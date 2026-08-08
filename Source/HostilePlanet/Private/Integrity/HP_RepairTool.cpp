@@ -19,7 +19,6 @@
 #include "Engine/SkeletalMesh.h"
 #include "CollisionQueryParams.h"
 #include "Materials/MaterialInterface.h"
-#include "TimerManager.h"
 #include "Engine/World.h"
 #include "UObject/ConstructorHelpers.h"
 
@@ -138,86 +137,6 @@ AHP_RepairTool::AHP_RepairTool()
 	if (CrouchPose3P.Succeeded())    { mCrouchPoseAnimation3p = CrouchPose3P.Object; }
 	if (SlidePose3P.Succeeded())     { mSlidePoseAnimation3p = SlidePose3P.Object; }
 	if (AttachmentIdleAO.Succeeded()){ mAttachmentIdleAO = AttachmentIdleAO.Object; }
-}
-
-void AHP_RepairTool::Equip(AFGCharacterPlayer* Character)
-{
-	Super::Equip(Character);
-
-	// Deux relevés : juste après l'équipement, puis une demi-seconde plus tard — l'attache et les
-	// changements de visibilité peuvent arriver après le retour de Equip().
-	LogAttachDiagnostic(TEXT("juste apres Equip"));
-
-	if (UWorld* World = GetWorld())
-	{
-		World->GetTimerManager().SetTimer(DiagnosticTimerHandle,
-			FTimerDelegate::CreateWeakLambda(this, [this]()
-			{
-				LogAttachDiagnostic(TEXT("+0.5 s"));
-			}),
-			0.5f, /*bLoop=*/false);
-	}
-}
-
-void AHP_RepairTool::LogAttachDiagnostic(const TCHAR* When) const
-{
-	const USceneComponent* Root = GetRootComponent();
-	const USceneComponent* AttachParent = Root ? Root->GetAttachParent() : nullptr;
-
-	// LA CLASSE RÉELLE D'ABORD. « Zéro composant visuel » a deux causes opposées — la coquille BP
-	// n'est pas utilisée (on tourne sur la classe C++ nue), ou elle l'est mais son mesh a disparu —
-	// et sans ce nom on ne peut pas les distinguer. Une coquille donne « Equip_HP_RepairTool_C ».
-	UE_LOG(LogHPRepairTool, Warning, TEXT("[HP][diag] (%s) CLASSE = %s"), When, *GetClass()->GetName());
-
-	// Puis TOUS les composants, pas seulement les visuels : si le mesh du BP existe mais n'est pas
-	// reconnu comme primitive, il apparaîtra quand même ici, avec sa vraie classe.
-	TArray<UActorComponent*> AllComponents;
-	const_cast<AHP_RepairTool*>(this)->GetComponents(AllComponents);
-	for (const UActorComponent* Component : AllComponents)
-	{
-		UE_LOG(LogHPRepairTool, Warning, TEXT("[HP][diag]   composant : %s (%s)"),
-			*Component->GetName(), *Component->GetClass()->GetName());
-	}
-
-	UE_LOG(LogHPRepairTool, Warning,
-		TEXT("[HP][diag] (%s) root=%s | parent d'attache=%s | socket=%s | pos=%s | composants visuels=%d"),
-		When,
-		Root ? *Root->GetName() : TEXT("AUCUN"),
-		AttachParent ? *AttachParent->GetName() : TEXT("AUCUN — l'acteur n'est accroche a rien"),
-		Root ? *Root->GetAttachSocketName().ToString() : TEXT("-"),
-		Root ? *Root->GetComponentLocation().ToCompactString() : TEXT("-"),
-		[this]()
-		{
-			TArray<UPrimitiveComponent*> Primitives;
-			const_cast<AHP_RepairTool*>(this)->GetComponents<UPrimitiveComponent>(Primitives);
-			return Primitives.Num();
-		}());
-
-	// Détail par composant visuel. L'attache et le chemin du BP sont prouvés ; ce qui reste à
-	// départager, c'est « le mesh est trop petit pour se voir » contre « le jeu le cache ». Les deux
-	// se lisent ici : le RAYON englobant en cm donne la taille réelle à l'écran, et les drapeaux de
-	// visibilité disent si quelqu'un l'a masqué.
-	TArray<UPrimitiveComponent*> Primitives;
-	const_cast<AHP_RepairTool*>(this)->GetComponents<UPrimitiveComponent>(Primitives);
-
-	for (const UPrimitiveComponent* Primitive : Primitives)
-	{
-		const UStaticMeshComponent* AsStatic = Cast<UStaticMeshComponent>(Primitive);
-
-		UE_LOG(LogHPRepairTool, Warning,
-			TEXT("[HP][diag]   -> %s (%s) | mesh=%s | visible=%d cachejeu=%d rendu=%d | ownerNoSee=%d onlyOwnerSee=%d | echelle=%s | rayon=%.1f cm | materiaux=%d"),
-			*Primitive->GetName(),
-			*Primitive->GetClass()->GetName(),
-			AsStatic ? (AsStatic->GetStaticMesh() ? *AsStatic->GetStaticMesh()->GetName() : TEXT("AUCUN")) : TEXT("(pas un static mesh)"),
-			Primitive->IsVisible() ? 1 : 0,
-			Primitive->bHiddenInGame ? 1 : 0,
-			Primitive->IsRenderStateCreated() ? 1 : 0,
-			Primitive->bOwnerNoSee ? 1 : 0,
-			Primitive->bOnlyOwnerSee ? 1 : 0,
-			*Primitive->GetComponentScale().ToCompactString(),
-			Primitive->Bounds.SphereRadius,
-			Primitive->GetNumMaterials());
-	}
 }
 
 void AHP_RepairTool::HandleDefaultEquipmentActionEvent(EDefaultEquipmentAction Action, EDefaultEquipmentActionEvent ActionEvent)

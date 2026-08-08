@@ -37,6 +37,23 @@ Plus deux détails de matériaux :
 - **1P** : `mComponentNameToFirstPersonMaterials`, indexée par **nom de composant**, avec **autant
   d'entrées que le mesh a de slots**. Un remap incomplet ne s'applique pas.
 
+## Le huitième point, côté descriptor : `mCanBeDiscarded = false`
+
+Les sept réglages ci-dessus rendent l'outil **visible**. Il reste un piège qui, lui, le fait
+**disparaître pour de bon** — et il vit dans le descriptor, pas dans l'équipement.
+
+`mCanBeDiscarded` autorise le **slot poubelle** de l'inventaire, et c'est précisément là que tombe un
+item qu'on fait glisser hors de la fenêtre. À `true`, sortir l'outil de son sac ne le **pose pas au
+sol** : le jeu le **détruit**, sans confirmation, sans message, sans retour possible. Il faut le
+refabriquer. Ça ressemble à un despawn, ce n'en est pas un — c'est le comportement nominal du jeu.
+
+La doc SML tranche pour les outils
+([item.md](sml-dev-docs/pages/BeginnersGuide/SimpleMod/item.md)) : « *We'll uncheck it so that you
+can't throw the item into the trashcan — Ficsit does not waste!* »
+
+**Règle : un équipement ⇒ `false`. Un consommable qu'on refait par lots (le kit de maintenance)
+⇒ `true`.** Le test : glisser l'objet hors de l'inventaire ; il doit **revenir** dans le sac.
+
 ## Le piège des propriétés privées → AccessTransformers
 
 Les cinq poses de repos sont **`private`** dans `AFGEquipment` :
@@ -133,6 +150,10 @@ grep "\[HP\]\[diag\]" "/home/esteban/Games/Heroic/Prefixes/Satisfactory/pfx/driv
 
 ## Journal
 
+- 2026-08-08 — **huitième point ajouté** : l'outil disparaissait définitivement quand on le glissait
+  hors de l'inventaire. Ce n'était pas un despawn mais le slot poubelle, ouvert par
+  `mCanBeDiscarded = true`. Corrigé dans `UHP_RepairToolDescriptor`. Le diagnostic temporaire de
+  `Equip()` a été retiré au passage, la cause d'invisibilité étant trouvée depuis.
 - 2026-08-08 — création puis réécriture complète. Le premier jet concluait « quatre réglages, tout en
   C++ », puis « il faut une coquille BP » : les deux étaient faux. La version validée en jeu vient de
   la lecture de BulkUpgrade, trouvé par Esteban.

@@ -33,7 +33,16 @@ UHP_RepairToolDescriptor::UHP_RepairToolDescriptor()
 
 	mForm = EResourceForm::RF_SOLID;
 	mStackSize = EStackSize::SS_ONE; // un equipement : on n'en empile pas
-	mCanBeDiscarded = true;
+
+	// ⚠️ FALSE, ET C'EST LA TOUTE LA DIFFERENCE. mCanBeDiscarded autorise le SLOT POUBELLE de
+	// l'inventaire — et c'est precisement la que tombe un item qu'on fait glisser hors de la
+	// fenetre. A true, sortir l'outil de son sac ne le POSE PAS au sol : le jeu le DETRUIT, sans
+	// confirmation, sans message, sans retour possible. Il faut le refabriquer.
+	//
+	// La doc SML tranche pour les outils (sml-dev-docs/pages/BeginnersGuide/SimpleMod/item.md) :
+	// « We'll uncheck it so that you can't throw the item into the trashcan ». Un consommable qu'on
+	// refait par lots (le kit de maintenance) reste jetable ; un equipement unique, non.
+	mCanBeDiscarded = false;
 
 	// MESH CONVOYEUR : indispensable meme pour un equipement. Sans lui, l'item est invisible dans
 	// un coffre, sur un tapis, et quand il tombe au sol.

@@ -4,7 +4,7 @@
 #include "Equipment/FGEquipment.h"
 #include "HP_RepairTool.generated.h"
 
-// (le mesh vit dans la coquille Blueprint, pas ici — voir HP_RepairTool.cpp)
+class USceneComponent; // le MESH, lui, vit dans la coquille Blueprint — voir HP_RepairTool.cpp
 
 /**
  * L'OUTIL DE RÉPARATION (#45) : le premier agent d'entretien du mod, et c'est le joueur.
@@ -53,6 +53,14 @@ private:
 	/** Le geste, côté serveur : viser, vérifier, payer, réparer. */
 	UFUNCTION(Server, Reliable)
 	void Server_Repair();
+
+	/**
+	 * Le point d'accroche de l'outil. C'est LUI qui est attaché à `hand_lSocket` ; le mesh de la
+	 * coquille BP vient dessous. Fourni ici pour que le Blueprint n'ait pas à improviser un
+	 * `DefaultSceneRoot`, qui n'est pas ce que la classe de base manipule.
+	 */
+	UPROPERTY(VisibleAnywhere, Category = "HostilePlanet|Maintenance")
+	TObjectPtr<USceneComponent> ToolRoot;
 
 	/** Écrit l'état réel de l'attache dans le log. Voir `Equip`. À supprimer avec lui. */
 	void LogAttachDiagnostic(const TCHAR* When) const;

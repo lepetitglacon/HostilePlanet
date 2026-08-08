@@ -9,7 +9,7 @@
 
 #include "CharacterAnimationTypes.h"
 
-#include "Components/StaticMeshComponent.h"
+#include "Components/SceneComponent.h"
 #include "CollisionQueryParams.h"
 #include "Engine/StaticMesh.h"
 #include "Materials/MaterialInterface.h"
@@ -44,6 +44,13 @@ AHP_RepairTool::AHP_RepairTool()
 	//    l'équipement : le clic ne fait rien. Coché sur la tronçonneuse, oublié ici au premier jet —
 	//    c'est ce qui empêchait aussi l'outil de réagir.
 	mNeedsDefaultEquipmentMappingContext = true;
+
+	// UN ROOT EXPLICITE, et pas par principe : la coquille BP montrait un `DefaultSceneRoot`, que
+	// l'éditeur fabrique justement quand la classe n'en fournit AUCUN — alors que `Equip_Chainsaw`
+	// affiche un `Root Component` venu du C++. Or c'est le root qui s'accroche à `hand_lSocket` :
+	// un root improvisé par l'éditeur n'est pas celui que la classe de base manipule.
+	ToolRoot = CreateDefaultSubobject<USceneComponent>(TEXT("ToolRoot"));
+	RootComponent = ToolRoot;
 
 	// PAS DE MESH ICI — et c'est délibéré, après deux échecs.
 	//

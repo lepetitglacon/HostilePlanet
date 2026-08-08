@@ -63,21 +63,23 @@ jour → refaire le Build (prérequis 1).
 ## Étape 2 — Ajouter le mesh
 
 1. **Double-cliquer** sur `Equip_HP_RepairTool`.
-2. Panneau **Components** (haut à gauche) : il ne contient que **Root Component (RootComponent)**,
-   suivi de *Edit in C++*. C'est normal — c'est le root de la classe de base, et c'est **lui** qui
-   s'accroche à la main.
-3. Cliquer **Root Component** pour le sélectionner (le nouveau composant deviendra son enfant).
+2. Panneau **Components** (haut à gauche) : il doit contenir **ToolRoot**, suivi de *Edit in C++*.
+   C'est le point d'accroche fourni par le C++, et c'est **lui** qui est attaché à `hand_lSocket`.
+   **Si tu vois `DefaultSceneRoot` à la place**, le build éditeur date d'avant l'ajout de `ToolRoot` :
+   refaire le Build (prérequis 1) et rouvrir. Un `DefaultSceneRoot` est un root improvisé par
+   l'éditeur, pas celui que la classe de base manipule.
+3. Cliquer **ToolRoot** pour le sélectionner (le nouveau composant deviendra son enfant).
 4. Cliquer **+ Add** (en haut du panneau Components), taper `Static Mesh`, choisir **Static Mesh**.
 5. Renommer le composant en **`ToolMesh`** (clic droit dessus → **Rename**, ou F2). Retenir ce nom :
    il sert de clé à l'étape 4.
-6. Vérifier dans **Components** que `ToolMesh` est bien **décalé sous** `Root Component` — donc son
-   enfant. S'il est au même niveau, le glisser-déposer sur `Root Component`.
+6. Vérifier dans **Components** que `ToolMesh` est bien **décalé sous** `ToolRoot` — donc son enfant.
+   S'il est au même niveau, le glisser-déposer sur `ToolRoot`.
 
 **Résultat attendu** :
 
 ```
 Equip_HP_RepairTool (Self)
-└─ Root Component (RootComponent)     ← Edit in C++
+└─ ToolRoot                ← Edit in C++
    └─ ToolMesh
 ```
 

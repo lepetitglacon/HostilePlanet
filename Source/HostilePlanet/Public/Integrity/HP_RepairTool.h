@@ -36,6 +36,16 @@ public:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "HostilePlanet|Maintenance")
 	float Reach = 600.f;
 
+	/**
+	 * DIAGNOSTIC (temporaire). Deux essais d'affichage ont échoué sans qu'aucune erreur ne sorte :
+	 * l'outil s'équipe, l'icône est là, la main est vide. Plutôt qu'un troisième pari, on fait dire
+	 * au jeu ce qu'il a réellement fait de notre mesh — parent d'attache, socket, visibilité,
+	 * position, mode caméra. À lire dans `FactoryGame.log` (préfixe `[HP][diag]`).
+	 *
+	 * À SUPPRIMER une fois la cause trouvée.
+	 */
+	virtual void Equip(class AFGCharacterPlayer* Character) override;
+
 protected:
 	virtual void HandleDefaultEquipmentActionEvent(EDefaultEquipmentAction Action, EDefaultEquipmentActionEvent ActionEvent) override;
 
@@ -47,4 +57,9 @@ private:
 	/** La carcasse de l'outil. La classe de base n'en fournit aucune : on la crée nous-mêmes. */
 	UPROPERTY(VisibleAnywhere, Category = "HostilePlanet|Maintenance")
 	TObjectPtr<UStaticMeshComponent> ToolMesh;
+
+	/** Écrit l'état réel du mesh dans le log. Voir `Equip`. À supprimer avec lui. */
+	void LogAttachDiagnostic(const TCHAR* When) const;
+
+	FTimerHandle DiagnosticTimerHandle;
 };

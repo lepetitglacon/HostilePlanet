@@ -13,6 +13,7 @@
 #include "CollisionQueryParams.h"
 #include "Engine/StaticMesh.h"
 #include "Materials/MaterialInterface.h"
+#include "TimerManager.h"
 #include "Engine/World.h"
 #include "UObject/ConstructorHelpers.h"
 
@@ -65,6 +66,11 @@ AHP_RepairTool::AHP_RepairTool()
 
 	ToolMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 
+	// 5. Sans le contexte d'entrée par defaut, l'action PrimaryFire n'est jamais routee jusqu'a
+	//    l'equipement : le clic ne fait rien. Coche sur la tronconneuse, et oublie ici au premier
+	//    jet — d'ou un outil qui ne reagissait pas non plus.
+	mNeedsDefaultEquipmentMappingContext = true;
+
 	// 4. Le rendu PREMIÈRE PERSONNE passe par une table nom-de-composant -> matériaux « 1p »
 	//    (projection Panini). Sans entrée pour notre composant, le mesh peut ne pas apparaître en
 	//    vue subjective, ou se décaler quand le joueur change son FOV.
@@ -77,6 +83,49 @@ AHP_RepairTool::AHP_RepairTool()
 		Materials.FirstPersonMaterials.Add(FirstPersonMaterial.Object);
 		mComponentNameToFirstPersonMaterials.Add(TEXT("ToolMesh"), Materials);
 	}
+}
+
+void AHP_RepairTool::Equip(AFGCharacterPlayer* Character)
+{
+	Super::Equip(Character);
+
+	// Deux relevés : juste après l'équipement, puis une demi-seconde plus tard — l'attache et les
+	// changements de visibilité peuvent arriver après le retour de Equip().
+	LogAttachDiagnostic(TEXT("juste apres Equip"));
+
+	if (UWorld* World = GetWorld())
+	{
+		World->GetTimerManager().SetTimer(DiagnosticTimerHandle,
+			FTimerDelegate::CreateWeakLambda(this, [this]()
+			{
+				LogAttachDiagnostic(TEXT("+0.5 s"));
+			}),
+			0.5f, /*bLoop=*/false);
+	}
+}
+
+void AHP_RepairTool::LogAttachDiagnostic(const TCHAR* When) const
+{
+	if (!ToolMesh)
+	{
+		UE_LOG(LogHPRepairTool, Warning, TEXT("[HP][diag] (%s) ToolMesh est NUL."), When);
+		return;
+	}
+
+	const USceneComponent* AttachParent = GetRootComponent() ? GetRootComponent()->GetAttachParent() : nullptr;
+
+	UE_LOG(LogHPRepairTool, Warning,
+		TEXT("[HP][diag] (%s) mesh=%s | root=%s | parent d'attache=%s | socket=%s | visible=%d cachejeu=%d | pos=%s | echelle=%s | materiaux=%d"),
+		When,
+		ToolMesh->GetStaticMesh() ? *ToolMesh->GetStaticMesh()->GetName() : TEXT("AUCUN"),
+		GetRootComponent() ? *GetRootComponent()->GetName() : TEXT("AUCUN"),
+		AttachParent ? *AttachParent->GetName() : TEXT("AUCUN — l'acteur n'est accroche a rien"),
+		GetRootComponent() ? *GetRootComponent()->GetAttachSocketName().ToString() : TEXT("-"),
+		ToolMesh->IsVisible() ? 1 : 0,
+		ToolMesh->bHiddenInGame ? 1 : 0,
+		*ToolMesh->GetComponentLocation().ToCompactString(),
+		*ToolMesh->GetComponentScale().ToCompactString(),
+		ToolMesh->GetNumMaterials());
 }
 
 void AHP_RepairTool::HandleDefaultEquipmentActionEvent(EDefaultEquipmentAction Action, EDefaultEquipmentActionEvent ActionEvent)

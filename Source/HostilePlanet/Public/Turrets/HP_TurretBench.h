@@ -145,6 +145,17 @@ private:
 	float InterWaveDelay = 3.f;
 	bool bRampMode = false;
 
+	/**
+	 * Créatures hostiles déjà chargées AVANT la première vague. La fin de vague se juge contre ce
+	 * plancher, pas contre zéro : la faune ambiante de la zone compte dans CountHostileCreatures,
+	 * et attendre zéro rendait la vague infinissable (observé le 2026-08-09 : 7 sessions, aucune
+	 * ligne de vague — toutes arrêtées à la main).
+	 */
+	int32 AmbientBaseline = 0;
+
+	/** Vivants au dernier BenchTick (cache : le HUD ne doit pas payer un CountHostileCreatures/frame). */
+	int32 AliveCache = -1;
+
 	/** Compte de frames rendues depuis BeginPlay (le tick par frame ne fait que ça, et la fenêtre HUD). */
 	uint64 FrameCount = 0;
 
@@ -157,6 +168,14 @@ private:
 
 	float NextWaveAt = 0.f;  // temps monde du prochain SpawnWave (0 = vague en cours)
 	float WaveDeadline = 0.f;
+
+	/**
+	 * Mesure PÉRIODIQUE pendant le combat (10 s), en plus de la ligne de fin de vague : une session
+	 * arrêtée à la main doit quand même avoir livré ses chiffres — c'est exactement ce qui a manqué
+	 * à la première nuit de mesures.
+	 */
+	FSnapshot PeriodicStart;
+	float NextPeriodicLogAt = 0.f;
 
 	UPROPERTY()
 	TArray<TObjectPtr<AHP_TurretStand>> Stands;

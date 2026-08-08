@@ -107,6 +107,19 @@ AHP_TurretBench* AHP_TurretBench::StartBench(UWorld* World, const FVector& InCen
 	// polluer la première vague. Photo initiale prise dans SpawnWave.
 	UHP_TurretComponent::ResetBenchCounters();
 
+	// Plancher ambiant : les hostiles déjà chargés dans la zone. La fin de vague se jugera contre
+	// LUI — attendre zéro avec de la faune ambiante autour rendait la vague infinissable.
+	if (AHP_FaunaDirector* Fauna = AHP_FaunaDirector::Get(World))
+	{
+		Bench->AmbientBaseline = Fauna->CountHostileCreatures();
+	}
+	if (Bench->AmbientBaseline > 0)
+	{
+		UE_LOG(LogHPTurretBench, Warning,
+			TEXT("[HP][bench] %d hostile(s) ambiants deja charges : la fin de vague se juge contre ce plancher. Pour une mesure propre : /fauna vanilla off puis /fauna kill avant le banc."),
+			Bench->AmbientBaseline);
+	}
+
 	// Première vague tout de suite (au prochain BenchTick).
 	Bench->NextWaveAt = World->GetTimeSeconds();
 
@@ -257,6 +270,11 @@ void AHP_TurretBench::SpawnWave()
 	WaveDeadline = World->GetTimeSeconds() + WaveTimeoutS;
 	NextWaveAt = 0.f;
 
+	// La mesure périodique repart avec la vague.
+	PeriodicStart = WaveStart;
+	NextPeriodicLogAt = World->GetTimeSeconds() + 10.f;
+	AliveCache = AmbientBaseline + Spawned;
+
 	if (Spawned < WaveSize)
 	{
 		UE_LOG(LogHPTurretBench, Warning,
@@ -286,11 +304,24 @@ void AHP_TurretBench::BenchTick()
 		return;
 	}
 
-	// Vague en cours : finie quand plus rien ne vit, ou coupée au timeout (mobs coincés).
+	// Vague en cours : finie quand on retombe au plancher ambiant, ou coupée au timeout.
 	if (CurrentWave > 0)
 	{
 		const int32 Alive = Fauna->CountHostileCreatures();
-		if (Alive == 0)
+		AliveCache = Alive;
+
+		// Ligne PÉRIODIQUE : les chiffres sortent PENDANT le combat, toutes les 10 s. Une session
+		// arrêtée à la main a quand même parlé — le manque exact de la première nuit de mesures.
+		if (Now >= NextPeriodicLogAt)
+		{
+			const FSnapshot Snap = TakeSnapshot();
+			UE_LOG(LogHPTurretBench, Log, TEXT("[HP][bench] mesure | vague=%d T=%d vivants=%d | %s"),
+				CurrentWave, Stands.Num(), Alive, *FormatDelta(PeriodicStart, Snap));
+			PeriodicStart = Snap;
+			NextPeriodicLogAt = Now + 10.f;
+		}
+
+		if (Alive <= AmbientBaseline)
 		{
 			FinishWave(/*bTimedOut=*/false);
 		}
@@ -343,6 +374,18 @@ void AHP_TurretBench::FinishWave(bool bTimedOut)
 
 void AHP_TurretBench::StopBench(const FString& Reason)
 {
+	// Une vague en cours livre ses chiffres avant de mourir : ligne PARTIELLE, même format que la
+	// ligne de fin, marquée comme telle.
+	if (CurrentWave > 0 && NextWaveAt <= 0.f)
+	{
+		const FSnapshot End = TakeSnapshot();
+		UE_LOG(LogHPTurretBench, Log,
+			TEXT("[HP][bench] vague=%d PARTIELLE (arret) | T=%d M=%d vivants=%d | duree=%.1fs tirs=%llu | %s"),
+			CurrentWave, Stands.Num(), WaveSize, AliveCache,
+			End.WorldTime - WaveStart.WorldTime, End.Shots - WaveStart.Shots,
+			*FormatDelta(WaveStart, End));
+	}
+
 	if (AHP_FaunaDirector* Fauna = AHP_FaunaDirector::Get(this))
 	{
 		Fauna->StopSteerTest();
@@ -399,8 +442,8 @@ FString AHP_TurretBench::FormatDelta(const FSnapshot& From, const FSnapshot& To)
 
 void AHP_TurretBench::GetStatusLines(TArray<FString>& OutLines) const
 {
-	OutLines.Add(FString::Printf(TEXT("banc: T=%d vague n°%d M=%d%s%s"),
-		Stands.Num(), CurrentWave, WaveSize,
+	OutLines.Add(FString::Printf(TEXT("banc: T=%d vague n°%d M=%d vivants=%d%s%s"),
+		Stands.Num(), CurrentWave, WaveSize, AliveCache,
 		bRampMode ? TEXT(" [ramp]") : TEXT(""),
 		NextWaveAt > 0.f ? TEXT(" (entre deux vagues)") : TEXT("")));
 	OutLines.Add(WindowLine.IsEmpty() ? TEXT("mesure en cours...") : WindowLine);

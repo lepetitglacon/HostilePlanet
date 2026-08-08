@@ -15,6 +15,8 @@
 #include "Buildables/FGBuildableGenerator.h"
 #include "NavigationSystem.h"
 #include "NavigationPath.h"
+#include "FGCharacterPlayer.h"
+#include "EngineUtils.h"
 #include "Buildables/FGBuildableConveyorBase.h"
 #include "Buildables/FGBuildablePipeBase.h"
 #include "Buildables/FGBuildableTradingPost.h"
@@ -215,6 +217,10 @@ void UHP_BuildableAttackComponent::UpdateAttack()
 		// renvoyer vers un bâtiment déjà détruit.
 		if (Target)
 		{
+			// Une cible atteignable : le siège se lève. Le joueur a ouvert un chemin, ou bâti
+			// quelque chose à notre portée.
+			bSiegeHolding = false;
+
 			MarchTarget = Target->GetActorLocation();
 			bHasMarchTarget = true;
 
@@ -260,6 +266,13 @@ void UHP_BuildableAttackComponent::UpdateAttack()
 		return;
 	}
 
+	// --- SIÈGE : il y avait une cible, elle est hors d'atteinte ---
+	if (bSiegeHolding)
+	{
+		UpdateSiegeHold(Creature, Controller, OwnerLoc);
+		return;
+	}
+
 	// --- Aucune construction en travers : on marche vers la destination ---
 	ApplyMoveSpeed(Creature, EMoveSpeed::MS_Run);
 
@@ -285,6 +298,69 @@ void UHP_BuildableAttackComponent::UpdateAttack()
 	{
 		Controller->MoveToLocation(MarchTarget, AcceptanceRadius, /*bStopOnOverlap=*/true, /*bUsePathfinding=*/true, /*bProjectDestinationToNavigation=*/true);
 	}
+}
+
+void UHP_BuildableAttackComponent::UpdateSiegeHold(AFGCreature* Creature, AFGCreatureController* Controller, const FVector& OwnerLoc)
+{
+	// LE JOUEUR REDESCEND : le siège a fini son office. On rend la main au jeu, qui sait chasser un
+	// joueur infiniment mieux que notre pilotage — lequel ne sait taper que des bâtiments.
+	if (FindReachablePlayerNearby())
+	{
+		ReleaseToVanillaAI(Controller);
+		return;
+	}
+
+	// Sinon : rejoindre le pied de la base, et y rester. Au pas, pas en course — une horde qui
+	// campe n'est pas une horde qui charge, et la différence se voit de la plateforme.
+	const float DistToHold = FVector::Dist(OwnerLoc, SiegeHoldPoint);
+	if (DistToHold > ReachedRadius)
+	{
+		ApplyMoveSpeed(Creature, EMoveSpeed::MS_Walk);
+		Controller->MoveToLocation(SiegeHoldPoint, AcceptanceRadius, /*bStopOnOverlap=*/true,
+			/*bUsePathfinding=*/true, /*bProjectDestinationToNavigation=*/true);
+		return;
+	}
+
+	// Arrivée : on stoppe et on attend. On NE relâche PAS vers l'IA vanilla — elle ramènerait la
+	// créature à son territoire, et le joueur perché verrait sa horde repartir toute seule.
+	Controller->StopMovement();
+
+	// Le siège se lève tout seul si le joueur ouvre un chemin (une rampe, un escalier) : le
+	// cooldown d'injoignabilité expire, la cible redevient candidate, et `FindNearestBuildingWithin`
+	// la reprendra au tour suivant. Rien à réinitialiser ici — d'où bSiegeHolding remis à false
+	// dès qu'une cible est acquise.
+}
+
+AFGCharacterPlayer* UHP_BuildableAttackComponent::FindReachablePlayerNearby() const
+{
+	UWorld* World = GetWorld();
+	AActor* Owner = GetOwner();
+	if (!World || !Owner || SiegePlayerTriggerRadius <= 0.f)
+	{
+		return nullptr;
+	}
+
+	const FVector Origin = Owner->GetActorLocation();
+	const float TriggerSq = SiegePlayerTriggerRadius * SiegePlayerTriggerRadius;
+
+	// Quelques joueurs au plus : un itérateur suffit, et il ne tourne que pendant un siège.
+	for (TActorIterator<AFGCharacterPlayer> It(World); It; ++It)
+	{
+		AFGCharacterPlayer* Player = *It;
+		if (!IsValid(Player) || FVector::DistSquared(Origin, Player->GetActorLocation()) > TriggerSq)
+		{
+			continue;
+		}
+
+		// PROCHE NE SUFFIT PAS : un joueur à dix mètres au-dessus de la tête est proche et
+		// parfaitement hors d'atteinte. Sans ce test, la horde se disloquerait chaque fois qu'on
+		// s'approche du bord de sa plateforme.
+		if (IsReachable(Player))
+		{
+			return Player;
+		}
+	}
+	return nullptr;
 }
 
 void UHP_BuildableAttackComponent::ReleaseToVanillaAI(AFGCreatureController* Controller)
@@ -479,10 +555,24 @@ AActor* UHP_BuildableAttackComponent::FindNearestBuildingWithin(float MaxRange) 
 	// La convergence coute quelques tours au lieu de quelques dizaines de secondes.
 	if (Best && !IsReachable(Best))
 	{
+		UHP_BuildableAttackComponent* Mutable = const_cast<UHP_BuildableAttackComponent*>(this);
+
 		FIgnoredTarget Unreachable;
 		Unreachable.Building = Best;
-		Unreachable.Until = GetWorld()->GetTimeSeconds() + FMath::Max(UnreachableCooldown, 1.f);
-		const_cast<UHP_BuildableAttackComponent*>(this)->IgnoredTargets.Add(Unreachable);
+		Unreachable.Until = World->GetTimeSeconds() + FMath::Max(UnreachableCooldown, 1.f);
+		Mutable->IgnoredTargets.Add(Unreachable);
+
+		// LE SIÈGE COMMENCE ICI, et c'est le seul endroit où l'on sait faire la différence : il y
+		// avait bien quelque chose à casser, on n'a simplement pas pu y aller. Ailleurs, « aucune
+		// cible » veut dire « tout est détruit », ce qui appelle le comportement inverse.
+		FNavLocation Projected;
+		UNavigationSystemV1* NavSys = UNavigationSystemV1::GetCurrent(World);
+		if (NavSys && NavSys->ProjectPointToNavigation(
+			Best->GetActorLocation(), Projected, FVector(2000.f, 2000.f, 5000.f)))
+		{
+			Mutable->SiegeHoldPoint = Projected.Location;
+			Mutable->bSiegeHolding = true;
+		}
 		return nullptr;
 	}
 

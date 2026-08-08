@@ -145,6 +145,12 @@ protected:
 	 */
 	bool IsReachable(const AActor* Building) const;
 
+	/** Le joueur le plus proche s'il est à portée de ruée ET atteignable, sinon nullptr. */
+	class AFGCharacterPlayer* FindReachablePlayerNearby() const;
+
+	/** Poste la créature au pied de la base inaccessible et l'y maintient. */
+	void UpdateSiegeHold(class AFGCreature* Creature, class AFGCreatureController* Controller, const FVector& OwnerLoc);
+
 	/**
 	 * Combien de temps (s) une cible jugée injoignable reste écartée.
 	 *
@@ -154,6 +160,35 @@ protected:
 	 */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HostilePlanet|Siege")
 	float UnreachableCooldown = 30.f;
+
+	// --- Siège : quand rien n'est atteignable (#79) --------------------------
+
+	/**
+	 * LE SIÈGE. Il faut distinguer deux « plus de cible », que le code confondait :
+	 *
+	 *   - **tout est détruit** — l'assaut a réussi, la créature rend la main au jeu, qui sait
+	 *     chasser, errer et rentrer. C'est le comportement d'origine, il est bon.
+	 *   - **tout est hors d'atteinte** — base surélevée, plateforme flottante. Rendre la main ici
+	 *     serait un contresens : l'IA vanilla ramènerait la créature chez elle, et le joueur perché
+	 *     verrait sa horde repartir toute seule.
+	 *
+	 * Dans le second cas la créature se poste au pied de la base et **attend**. Construire en
+	 * hauteur ne protège plus : ça assiège. On est intouchable et coincé, et le prix se paie en
+	 * redescendant.
+	 */
+	bool bSiegeHolding = false;
+
+	/** Point navmesh le plus proche de la cible injoignable : le pied de la base. */
+	FVector SiegeHoldPoint = FVector::ZeroVector;
+
+	/**
+	 * Distance (cm) à laquelle un joueur redescendu déclenche la ruée.
+	 *
+	 * À ce moment-là on rend la main au jeu : le siège a fini son office, et l'IA vanilla sait
+	 * chasser un joueur bien mieux que notre pilotage, qui ne sait taper que des bâtiments.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HostilePlanet|Siege")
+	float SiegePlayerTriggerRadius = 2500.f;
 
 	/** Distance à la SURFACE du bâtiment (boîte englobante), repli sur le centre. */
 	static float GetDistanceToTarget(const AActor* Target, const FVector& From);

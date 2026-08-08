@@ -2,6 +2,7 @@
 
 #include "Nests/HP_NestComponent.h"
 #include "Debug/HP_DebugHud.h"
+#include "Fauna/HP_FaunaDirector.h"
 #include "Nests/HP_CreatureSpawner.h"
 #include "Creature/FGCreatureSpawner.h"
 #include "FGCreatureSubsystem.h"
@@ -46,11 +47,6 @@ void AHP_NestDirector::BeginPlay()
 		return;
 	}
 
-	const float Interval = FMath::Max(ArbitrateInterval, 0.5f);
-	GetWorld()->GetTimerManager().SetTimer(
-		ArbitrateTimerHandle, this, &AHP_NestDirector::Arbitrate,
-		Interval, /*bLoop=*/true, /*FirstDelay=*/Interval);
-
 	// Tourniquet d'accumulation : UN timer pour tous les nids, et non un timer par nid. A
 	// plusieurs centaines de nids promus, la seconde solution ferait des centaines de reveils par
 	// seconde pour faire avancer des jauges qui bougent de 0,02 par seconde.
@@ -93,8 +89,30 @@ void AHP_NestDirector::BeginPlay()
 			}
 			else
 			{
-				NestHudCache.Add(FString::Printf(TEXT("assauts en cours %d/%d  |  prochain dans %.0fs"),
-					GetActiveAssaultCount(), MaxConcurrentAssaults, GetCooldownRemaining()));
+				// L'etat des attaques vient de l'ORCHESTRATEUR (director de faune) : ce registre
+				// ne compte plus rien lui-meme.
+				if (const AHP_FaunaDirector* Fauna = AHP_FaunaDirector::Get(this))
+				{
+					// UN COMPTEUR A ZERO VEUT DIRE « ca part maintenant ». Annoncer une fenetre
+					// ouverte pendant que le verrou de phase retient tout, c'est faire passer un
+					// refus pour une panne — la ligne suivante le disait deja, mais on ne lit pas
+					// la ligne 2 quand la ligne 1 promet une attaque imminente.
+					const bool bGateOpen = Fauna->IsAssaultPhaseGateOpen();
+					const FString Window = bGateOpen
+						? FString::Printf(TEXT("prochaine fenetre dans %.0fs"),
+							Fauna->GetAutoAssaultCooldownRemaining())
+						: FString(TEXT("aucune fenetre : verrou de phase"));
+
+					NestHudCache.Add(FString::Printf(TEXT("assauts en cours %d  |  %s"),
+						Fauna->GetAssaultGroupCount(), *Window));
+
+					if (!bGateOpen)
+					{
+						NestHudCache.Add(FString::Printf(
+							TEXT("attaques auto BLOQUEES : phase %d requise (actuelle %d) — /nest gate 0 pour ouvrir"),
+							Fauna->MinGamePhaseForAssaults + 1, GetGamePhaseIndex() + 1));
+					}
+				}
 			}
 
 			NestHudCache.Add(FString::Printf(TEXT("nids %d charges  (dont %d promus, %d renforces)  |  %d en memoire"),
@@ -190,7 +208,6 @@ void AHP_NestDirector::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
 	if (UWorld* World = GetWorld())
 	{
-		World->GetTimerManager().ClearTimer(ArbitrateTimerHandle);
 		World->GetTimerManager().ClearTimer(AccumulateTimerHandle);
 		World->GetTimerManager().ClearTimer(PromoteTimerHandle);
 		World->GetTimerManager().ClearTimer(NestDebugTimerHandle);
@@ -199,58 +216,6 @@ void AHP_NestDirector::EndPlay(const EEndPlayReason::Type EndPlayReason)
 	FHP_DebugHud::UnregisterSection(TEXT("nests"));
 
 	Super::EndPlay(EndPlayReason);
-}
-
-void AHP_NestDirector::PruneAssaults()
-{
-	const UWorld* World = GetWorld();
-	if (!World)
-	{
-		return;
-	}
-
-	const float Now = World->GetTimeSeconds();
-	ActiveAssaults.RemoveAll([this, Now](const FHP_ActiveAssault& Assault)
-	{
-		// Fenêtre de temps, et pas « toutes les créatures sont mortes ». Un assaut dont deux hogs
-		// se sont perdus dans un canyon ne doit pas bloquer la carte pour toujours — et la durée
-		// de vie d'une créature ne dit rien de l'état de l'attaque.
-		return (Now - Assault.StartTime) >= AssaultWindow;
-	});
-}
-
-int32 AHP_NestDirector::GetActiveAssaultCount() const
-{
-	return ActiveAssaults.Num();
-}
-
-float AHP_NestDirector::GetCooldownRemaining() const
-{
-	const UWorld* World = GetWorld();
-	if (!World)
-	{
-		return 0.f;
-	}
-
-	const float Elapsed = World->GetTimeSeconds() - LastAssaultTime;
-	return FMath::Max(0.f, MinDelayBetweenAssaults - Elapsed);
-}
-
-void AHP_NestDirector::NotifyAssaultLaunched(UHP_NestComponent* Nest, int32 CreaturesSent)
-{
-	const UWorld* World = GetWorld();
-	if (!World || CreaturesSent <= 0)
-	{
-		return;
-	}
-
-	FHP_ActiveAssault Assault;
-	Assault.Nest = Nest;
-	Assault.StartTime = World->GetTimeSeconds();
-	Assault.CreaturesSent = CreaturesSent;
-	ActiveAssaults.Add(Assault);
-
-	LastAssaultTime = Assault.StartTime;
 }
 
 FName AHP_NestDirector::MakeNestKey(const AActor* Owner)
@@ -509,6 +474,17 @@ FInt32Interval AHP_NestDirector::GetTargetPopulation() const
 	return PopulationByPhase[Clamped];
 }
 
+float AHP_NestDirector::GetNestBodyHealth() const
+{
+	if (NestBodyHealthByPhase.Num() == 0)
+	{
+		return 50.f;
+	}
+	const int32 PhaseIndex = GetGamePhaseIndex();
+	const int32 Clamped = FMath::Clamp(PhaseIndex, 0, NestBodyHealthByPhase.Num() - 1);
+	return FMath::Max(NestBodyHealthByPhase[Clamped], 1.f);
+}
+
 bool AHP_NestDirector::ReinforceSpawner(AFGCreatureSpawner* Spawner)
 {
 	if (!IsValid(Spawner) || !bReinforceSpawners)
@@ -730,6 +706,20 @@ void AHP_NestDirector::PromoteWorldSpawners()
 	{
 		PromotedCount += Promoted;
 	}
+
+	// Les corps frappables se posent au rythme de la promotion : un nid déjà promu dont la cellule
+	// vient de recharger a perdu son corps (EndPlay), ce passage le lui rend. C'est aussi ici — et
+	// pas dans le BeginPlay du composant — que `bFromWorldSpawner` est déjà posé.
+	if (UHP_NestComponent::bNestBodiesEnabled)
+	{
+		for (const TWeakObjectPtr<UHP_NestComponent>& Weak : UHP_NestComponent::GetAll())
+		{
+			if (UHP_NestComponent* Nest = Weak.Get())
+			{
+				Nest->EnsureBody();
+			}
+		}
+	}
 }
 
 void AHP_NestDirector::AccumulateTick()
@@ -935,77 +925,4 @@ void AHP_NestDirector::DrawNestDebug(const FVector& ViewLocation)
 
 	NestDebugLastLocation = ViewLocation;
 	bNestDebugHasDrawn = true;
-}
-
-void AHP_NestDirector::Arbitrate()
-{
-	if (!HasAuthority() || !bEnabled)
-	{
-		return;
-	}
-
-	PruneAssaults();
-
-	if (ActiveAssaults.Num() >= MaxConcurrentAssaults || GetCooldownRemaining() > 0.f)
-	{
-		return;
-	}
-
-	// Candidats : les nids qui ont de quoi payer ET qui ont quelque chose a attaquer.
-	//
-	// LE TRI EST FAIT SUR L'OPPORTUNITE, pas sur la force. Trier par force seule marchait tant que
-	// les nids etaient rares et inegaux ; avec 86 nids qui plafonnent tous a 100, « le plus fort »
-	// devient une egalite generalisee, donc un ordre arbitraire — et le nid tire au sort n'a le
-	// plus souvent rien a portee. Resultat vecu : des assauts qui ne partent jamais vers la base.
-	//
-	// L'opportunite, c'est le score que le nid calcule deja pour choisir sa cible : empreinte de
-	// la cellule visee divisee par la distance. Trier dessus revient exactement a ce qu'il faut —
-	// « le nid le mieux place par rapport a la zone la plus habitee attaque en premier ».
-	struct FCandidate
-	{
-		UHP_NestComponent* Nest = nullptr;
-		float Score = 0.f;
-	};
-
-	TArray<FCandidate> Candidates;
-	for (const TWeakObjectPtr<UHP_NestComponent>& Weak : UHP_NestComponent::GetAll())
-	{
-		UHP_NestComponent* Nest = Weak.Get();
-		if (!IsValid(Nest) || Nest->GetStrength() < Nest->AttackThreshold)
-		{
-			continue;
-		}
-
-		const float Score = Nest->GetBestTargetScore();
-		if (Score <= 0.f)
-		{
-			continue; // rien a attaquer a portee de CE nid : inutile de lui faire perdre un tour
-		}
-
-		Candidates.Add(FCandidate{ Nest, Score });
-	}
-
-	if (Candidates.Num() == 0)
-	{
-		return;
-	}
-
-	Candidates.Sort([](const FCandidate& A, const FCandidate& B)
-	{
-		// A opportunite egale, le plus charge : il enverra le plus gros groupe.
-		return (A.Score != B.Score) ? (A.Score > B.Score) : (A.Nest->GetStrength() > B.Nest->GetStrength());
-	});
-
-	// UN seul par tour. Les autres gardent leur force et repasseront : ils ne perdent rien a
-	// attendre, et c'est ce qui etale les attaques dans le temps.
-	for (const FCandidate& Candidate : Candidates)
-	{
-		const int32 Sent = Candidate.Nest->TryLaunchAssault(/*bForce=*/false);
-		if (Sent > 0)
-		{
-			NotifyAssaultLaunched(Candidate.Nest, Sent);
-			return;
-		}
-		// Sent == 0 malgre un score positif : plafond de creatures. On essaie le suivant.
-	}
 }

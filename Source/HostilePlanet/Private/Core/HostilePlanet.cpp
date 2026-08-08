@@ -3,6 +3,8 @@
 #include "Core/HostilePlanet.h"
 
 #include "Threat/HP_ThreatGridHooks.h"
+#include "Integrity/HP_IntegrityHooks.h"
+#include "Fauna/HP_FaunaHooks.h"
 
 #define LOCTEXT_NAMESPACE "FHostilePlanetModule"
 
@@ -13,6 +15,12 @@ void FHostilePlanetModule::StartupModule()
 	// Les hooks natifs se posent sur le PROCESSUS, pas sur un monde : leur place est ici et pas
 	// dans le BeginPlay d'un acteur, où ils s'empileraient à chaque chargement de partie.
 	HP_RegisterThreatGridHooks();
+	HP_RegisterIntegrityHooks();
+
+	// Coupe le spawn de faune du jeu (#69). ⚠️ Si le jeu ne demarre plus apres un changement ici,
+	// c'est funchook qui a refuse une fonction trop courte — la parade (un `#define` a passer a 0)
+	// est en haut de HP_FaunaHooks.cpp.
+	HP_RegisterFaunaHooks();
 
 	// La section « nests » du HUD est desormais declaree par AHP_NestDirector, qui existe des le
 	// chargement du monde et affiche « nids 0 » quand il n'y en a aucun. On garde donc la

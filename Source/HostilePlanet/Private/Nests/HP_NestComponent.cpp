@@ -1,8 +1,9 @@
 #include "Nests/HP_NestComponent.h"
 
+#include "Nests/HP_NestBody.h"
 #include "Nests/HP_NestDirector.h"
 #include "Threat/HP_ThreatSubsystem.h"
-#include "Siege/HP_SiegeSubsystem.h"
+#include "Fauna/HP_FaunaDirector.h"
 
 #include "Creature/FGCreature.h"
 #include "Creature/FGCreatureSpawner.h"
@@ -11,6 +12,7 @@
 
 TArray<TWeakObjectPtr<UHP_NestComponent>> UHP_NestComponent::ActiveNests;
 bool UHP_NestComponent::bAccumulationEnabled = true;
+bool UHP_NestComponent::bNestBodiesEnabled = true;
 
 UHP_NestComponent::UHP_NestComponent()
 {
@@ -123,6 +125,16 @@ void UHP_NestComponent::BeginPlay()
 	}
 }
 
+void UHP_NestComponent::SetLinkedSpawner(AFGCreatureSpawner* Spawner)
+{
+	LinkedSpawner = Spawner;
+}
+
+AFGCreatureSpawner* UHP_NestComponent::GetLinkedSpawner() const
+{
+	return LinkedSpawner.Get();
+}
+
 void UHP_NestComponent::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
 	// On rend l'etat AVANT de quitter le registre. C'est le seul moment ou l'on sait encore ce que
@@ -138,7 +150,45 @@ void UHP_NestComponent::EndPlay(const EEndPlayReason::Type EndPlayReason)
 		return !Weak.IsValid() || Weak.Get() == this;
 	});
 
+	// Le corps suit la cellule de son nid : le laisser derriere donnerait des monticules
+	// frappables dont le nid n'existe plus.
+	DestroyBody();
+
 	Super::EndPlay(EndPlayReason);
+}
+
+void UHP_NestComponent::EnsureBody()
+{
+	if (!bNestBodiesEnabled || Body.IsValid() || !bFromWorldSpawner)
+	{
+		return; // les nids POSES par le joueur ont deja un batiment pour corps
+	}
+
+	UWorld* World = GetWorld();
+	if (!World)
+	{
+		return;
+	}
+
+	// Orientation aleatoire : cinquante monticules alignes plein nord se liraient comme un copier-
+	// coller. Spawn NU (PersistentLevel) : c'est l'EndPlay du composant qui gere sa duree de vie.
+	const FTransform BodyTransform(
+		FRotator(0.f, FMath::FRandRange(0.f, 360.f), 0.f), GetNestLocation());
+	AHP_NestBody* NewBody = World->SpawnActor<AHP_NestBody>(AHP_NestBody::StaticClass(), BodyTransform);
+	if (NewBody)
+	{
+		NewBody->SetOwningNest(this);
+		Body = NewBody;
+	}
+}
+
+void UHP_NestComponent::DestroyBody()
+{
+	if (AHP_NestBody* ExistingBody = Body.Get())
+	{
+		ExistingBody->Destroy();
+	}
+	Body = nullptr;
 }
 
 FVector UHP_NestComponent::GetNestLocation() const
@@ -294,26 +344,49 @@ int32 UHP_NestComponent::TryLaunchAssault(bool bForce)
 		return 0;
 	}
 
-	AHP_SiegeSubsystem* Siege = AHP_SiegeSubsystem::Get(this);
-	if (!Siege)
+	// UN NID N'ENVOIE PLUS DES CRÉATURES, IL DEMANDE UN ASSAUT AU DIRECTOR (#74, étape 7). C'est le
+	// même voyage hors champ que les vagues (#50), mais l'assaut est un GROUPE du director : ses
+	// combattants sortent de la population résidente du nid, la fenêtre d'instanciation les
+	// matérialise, et la résolution abstraite frappe s'il arrive sans témoin.
+	AHP_FaunaDirector* Fauna = AHP_FaunaDirector::Get(this);
+	if (!Fauna)
 	{
 		return 0;
 	}
 
-	const int32 Wanted = FMath::Clamp(
-		FMath::FloorToInt(Strength / FMath::Max(StrengthPerCreature, 0.01f)),
-		1, FMath::Max(1, MaxCreaturesPerAssault));
+	// L'EFFECTIF EST LA FRACTION DE JAUGE APPLIQUÉE À LA POPULATION DU NID (décision 2026-08-08) :
+	// un nid à 50 % envoie 50 % de son effectif disponible, à 100 % il envoie tout — et l'assaut
+	// VIDE LA JAUGE quoi qu'il emporte. La force ne fabrique plus des créatures au forfait
+	// (l'ancien Strength/StrengthPerCreature) : elle décide quelle part de la population EXISTANTE
+	// part au front. Seuls les numériques comptent — les mobs sous les yeux du joueur restent.
+	const FName NestKey = AHP_NestDirector::MakeNestKey(GetOwner());
+	const float Fraction = GetStrengthFraction();
+	const int32 Available = Fauna->GetAvailableResidentCount(NestKey);
 
-	const int32 Sent = Siege->LaunchAssault(GetNestLocation(), TargetLocation, Wanted);
+	int32 Wanted;
+	if (Available > 0)
+	{
+		Wanted = FMath::Max(1, FMath::FloorToInt(Fraction * Available));
+	}
+	else
+	{
+		// Pas de population résidente (peuplement éteint, nid tout neuf) : repli sur l'ancien
+		// forfait, sinon un /nest attack de test n'enverrait jamais rien.
+		Wanted = FMath::Clamp(
+			FMath::FloorToInt(Strength / FMath::Max(StrengthPerCreature, 0.01f)),
+			1, FMath::Max(1, MaxCreaturesPerAssault));
+	}
+
+	const int32 Sent = Fauna->LaunchAssault(NestKey, GetNestLocation(), TargetLocation, Wanted);
 	if (Sent <= 0)
 	{
-		// Plafond atteint : on ne dépense RIEN. Sinon un nid se viderait à répétition sans envoyer
-		// personne, et la carte finirait avec des nids à zéro et aucune créature — un système qui
+		// Plafond d'assauts atteint : on ne dépense RIEN. Sinon un nid se viderait à répétition sans
+		// rien envoyer, et la carte finirait avec des nids à zéro et aucune attaque — un système qui
 		// a l'air cassé alors qu'il se protège.
 		return 0;
 	}
 
-	AddStrength(-Sent * StrengthPerCreature);
+	SetStrength(0.f);
 	LastTargetCell = TargetCell;
 	++AssaultCount;
 

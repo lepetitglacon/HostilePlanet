@@ -5,6 +5,7 @@
 #include "Nests/HP_NestComponent.h"
 #include "Nests/HP_NestDirector.h"
 #include "Nests/HP_NestSchematic.h"
+#include "Fauna/HP_FaunaDirector.h"
 #include "FGSchematicManager.h"
 #include "FGCharacterPlayer.h"
 #include "Command/CommandSender.h"
@@ -20,7 +21,7 @@
 AHP_NestCommand::AHP_NestCommand()
 {
 	CommandName = TEXT("nest");
-	Usage = FText::FromString(TEXT("/nest spawn [type] | list | force | clear | unlock | attack | kill | biome | grudge [n] | pop [min] [max] | scan | debug show | director on|off | auto on|off | strength <n> [all] | faction <f> [all]"));
+	Usage = FText::FromString(TEXT("/nest spawn [type] | list | force | clear | unlock | attack | kill | biome | grudge [n] | pop [min] [max] | scan | debug show | director on|off | auto on|off | gate [phase|on|off] | body on|off | strength <n> [all] | faction <f> [all]"));
 	MinNumberOfArguments = 1;
 	bOnlyUsableByPlayer = true;
 
@@ -44,6 +45,7 @@ EExecutionStatus AHP_NestCommand::ExecuteCommand_Implementation(UCommandSender* 
 	if (SubCommand == TEXT("unlock")) return HandleUnlock(Sender);
 	if (SubCommand == TEXT("attack")) return HandleAttack(Sender);
 	if (SubCommand == TEXT("kill"))  return HandleKill(Sender);
+	if (SubCommand == TEXT("gate"))  return HandleGate(Sender, Arguments);
 	if (SubCommand == TEXT("biome")) return HandleBiome(Sender);
 	if (SubCommand == TEXT("grudge")) return HandleGrudge(Sender, Arguments);
 	if (SubCommand == TEXT("pop")) return HandlePopulation(Sender, Arguments);
@@ -82,9 +84,8 @@ EExecutionStatus AHP_NestCommand::ExecuteCommand_Implementation(UCommandSender* 
 		                                           : (Arguments[1].ToLower() == TEXT("on") || Arguments[1] == TEXT("1"));
 		Director->bEnabled = bEnable;
 		Sender->SendChatMessage(bEnable
-			? FString::Printf(TEXT("Arbitrage ON (max %d simultane(s), %.0fs entre deux)."),
-				Director->MaxConcurrentAssaults, Director->MinDelayBetweenAssaults)
-			: FString(TEXT("Arbitrage COUPE : les nids n'attaquent plus qu'a la main (/nest attack).")),
+			? TEXT("Attaques automatiques ON : l'orchestrateur (director de faune) relance des qu'un nid est pret.")
+			: TEXT("Attaques automatiques COUPEES : les nids n'attaquent plus qu'a la main (/nest attack)."),
 			FLinearColor::Green);
 		return EExecutionStatus::COMPLETED;
 	}
@@ -96,6 +97,20 @@ EExecutionStatus AHP_NestCommand::ExecuteCommand_Implementation(UCommandSender* 
 		                                           : (Arguments[1].ToLower() == TEXT("on") || Arguments[1] == TEXT("1"));
 		UHP_NestComponent::bAccumulationEnabled = bEnable;
 		Sender->SendChatMessage(bEnable ? TEXT("Accumulation des nids ON.") : TEXT("Accumulation des nids FIGEE."),
+			FLinearColor::Green);
+		return EExecutionStatus::COMPLETED;
+	}
+	if (SubCommand == TEXT("body"))
+	{
+		// Le corps frappable des nids (chemin legitime de destruction). OFF n'efface pas les corps
+		// deja poses — ils partiront avec leur cellule ; ON les fait reapparaitre au tourniquet de
+		// promotion (~5 s).
+		const bool bEnable = (Arguments.Num() < 2) ? !UHP_NestComponent::bNestBodiesEnabled
+		                                           : (Arguments[1].ToLower() == TEXT("on") || Arguments[1] == TEXT("1"));
+		UHP_NestComponent::bNestBodiesEnabled = bEnable;
+		Sender->SendChatMessage(bEnable
+			? TEXT("Corps de nids ON : chaque nid promu recoit son monticule frappable (~5 s).")
+			: TEXT("Corps de nids OFF : plus de nouveaux corps (les poses partiront avec leur cellule)."),
 			FLinearColor::Green);
 		return EExecutionStatus::COMPLETED;
 	}
@@ -242,16 +257,8 @@ EExecutionStatus AHP_NestCommand::HandleAttack(UCommandSender* Sender)
 
 	const int32 Sent = Nest->TryLaunchAssault(/*bForce=*/true);
 
-	// Le cheat court-circuite l'arbitrage, mais l'assaut doit quand meme etre COMPTE : sinon on
-	// declenche a la main puis le director en lance un deuxieme dans la foulee, croyant la carte
-	// calme.
-	if (Sent > 0)
-	{
-		if (AHP_NestDirector* Director = AHP_NestDirector::Get(this))
-		{
-			Director->NotifyAssaultLaunched(Nest, Sent);
-		}
-	}
+	// Plus rien a notifier : l'orchestrateur (director de faune) compte les GROUPES d'assaut
+	// eux-memes — un assaut lance a la main est vu comme n'importe quel autre.
 	if (Sent <= 0)
 	{
 		// Deux causes possibles, et les distinguer evite de chercher un bug la ou il n'y en a pas.
@@ -478,6 +485,68 @@ EExecutionStatus AHP_NestCommand::HandleKill(UCommandSender* Sender)
 			*UHP_NestComponent::FactionToString(Faction),
 			Director->GetNestsLost(Faction), Director->GetGrievanceMultiplier(Faction)),
 		FLinearColor::Yellow);
+	return EExecutionStatus::COMPLETED;
+}
+
+EExecutionStatus AHP_NestCommand::HandleGate(UCommandSender* Sender, const TArray<FString>& Arguments)
+{
+	AHP_FaunaDirector* Fauna = AHP_FaunaDirector::Get(this);
+	AHP_NestDirector* Nests = AHP_NestDirector::Get(this);
+	if (!Fauna || !Nests)
+	{
+		Sender->SendChatMessage(TEXT("Director introuvable."), FLinearColor::Red);
+		return EExecutionStatus::UNCOMPLETED;
+	}
+
+	// Sans argument : on LIT. C'est le cas le plus frequent — « pourquoi rien ne part ? » se repond
+	// sans avoir a modifier quoi que ce soit, et sans ouvrir le verrou par accident.
+	if (Arguments.Num() >= 2)
+	{
+		const FString Value = Arguments[1].ToLower();
+		if (Value == TEXT("off") || Value == TEXT("0"))
+		{
+			Fauna->MinGamePhaseForAssaults = 0;
+		}
+		else if (Value == TEXT("on"))
+		{
+			Fauna->MinGamePhaseForAssaults = AHP_FaunaDirector::DefaultMinGamePhaseForAssaults;
+		}
+		else if (Value.IsNumeric())
+		{
+			// L'argument est une PHASE telle qu'affichee au joueur (1 = premiere), pas l'indice
+			// 0-based du code : le HUD dit « phase 2 requise (actuelle 1) », taper 2 doit rendre ca.
+			Fauna->MinGamePhaseForAssaults = FMath::Max(FCString::Atoi(*Value) - 1, 0);
+		}
+		else
+		{
+			Sender->SendChatMessage(TEXT("Usage : /nest gate [phase|on|off]  (off = aucune phase requise)."),
+				FLinearColor::Red);
+			return EExecutionStatus::BAD_ARGUMENTS;
+		}
+	}
+
+	const int32 Required = Fauna->MinGamePhaseForAssaults;
+	const int32 Current = Nests->GetGamePhaseIndex();
+
+	if (Required <= 0)
+	{
+		Sender->SendChatMessage(
+			TEXT("Verrou de phase OUVERT : l'orchestrateur lance des assauts des qu'un nid est pret."),
+			FLinearColor::Green);
+	}
+	else
+	{
+		Sender->SendChatMessage(
+			FString::Printf(TEXT("Verrou de phase : %s a partir de la phase %d (actuelle %s)."),
+				Fauna->IsAssaultPhaseGateOpen() ? TEXT("OUVERT") : TEXT("FERME"),
+				Required + 1,
+				Current >= 0 ? *FString::FromInt(Current + 1) : TEXT("illisible")),
+			Fauna->IsAssaultPhaseGateOpen() ? FLinearColor::Green : FLinearColor::Yellow);
+	}
+
+	// Reglage de SESSION : le dire ici evite le rapport de bug « ca remarche plus apres reload ».
+	Sender->SendChatMessage(TEXT("  (reglage de session : un rechargement rend le defaut)"),
+		FLinearColor::Gray);
 	return EExecutionStatus::COMPLETED;
 }
 

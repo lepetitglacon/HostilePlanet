@@ -27,6 +27,7 @@ class UCommandSender;
  *   /nest debug show [on|off]  calque 3D : boite + mat + cercle de territoire sur chaque nid,
  *                              et les spawners vanilla en bleu (ancres candidates de #31)
  *   /nest auto on|off          fige ou relance l'accumulation des jauges
+ *   /nest gate [n|on|off]      phase mini pour les assauts AUTOMATIQUES (0 = tout de suite)
  *   /nest strength <n> [all]   fixe la jauge de force (teste #32 sans attendre l'accumulation)
  *   /nest faction <f> [all]    neutre | foret | desert | grottes | marais
  */
@@ -73,6 +74,15 @@ private:
 
 	/** `/nest kill` : détruit le nid le plus proche et laisse un soulagement régional (#37). */
 	EExecutionStatus HandleKill(UCommandSender* Sender);
+
+	/**
+	 * `/nest gate [n|on|off]` : phase mini exigée pour les assauts AUTOMATIQUES.
+	 *
+	 * Le pendant de `/nest attack` : celui-ci force UN nid à la main et prouve la chaîne d'assaut ;
+	 * celui-là ouvre le verrou et laisse l'ORCHESTRATEUR choisir, c'est-à-dire teste ce que le
+	 * joueur subira vraiment. Sans lui, ce chemin ne s'observait qu'en phase 2 du Space Elevator.
+	 */
+	EExecutionStatus HandleGate(UCommandSender* Sender, const TArray<FString>& Arguments);
 
 	/** `/nest biome` : quel biome le mod lit ici, et quelle faction il en tire (#31). */
 	EExecutionStatus HandleBiome(UCommandSender* Sender);

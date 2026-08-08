@@ -64,18 +64,24 @@ EExecutionStatus AHP_DamageCommand::ExecuteCommand_Implementation(UCommandSender
 		return EExecutionStatus::UNCOMPLETED;
 	}
 
-	const bool bDestroyed = Health->ApplyDamage(Amount);
+	// Amount negatif = reparation. Le meme cheat sert donc a casser et a remettre en etat, ce qui
+	// evite de devoir recharger une sauvegarde entre deux essais de reglage.
+	const bool bBroke = (Amount >= 0.f) ? Health->ApplyDamage(Amount) : Health->Repair(-Amount);
 
-	if (bDestroyed)
-	{
-		Sender->SendChatMessage(TEXT("Batiment detruit !"), FLinearColor::Green);
-	}
-	else
+	if (bBroke)
 	{
 		Sender->SendChatMessage(
-			FString::Printf(TEXT("Batiment : %.0f / %.0f HP"), Health->GetHealth(), Health->GetMaxHealth()),
-			FLinearColor::Yellow);
+			(Amount >= 0.f)
+				? TEXT("Batiment HORS SERVICE (0 %) — casse, pas detruit : il attend une reparation.")
+				: TEXT("Batiment REMIS EN SERVICE."),
+			FLinearColor::Green);
 	}
+
+	Sender->SendChatMessage(
+		FString::Printf(TEXT("Integrite %.0f %%  (%.0f / %.0f)  |  production x%.2f"),
+			Health->GetIntegrity() * 100.f, Health->GetHealth(), Health->GetMaxHealth(),
+			Health->GetProductionScale()),
+		FLinearColor::Yellow);
 
 	return EExecutionStatus::COMPLETED;
 }

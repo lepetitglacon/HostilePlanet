@@ -16,7 +16,7 @@ UHP_CasingDescriptor::UHP_CasingDescriptor()
 	// (place restante, dismantle...). Un écart entre stack size réel et taille de slot forcée faisait
 	// calculer au dismantle un « stackSize - nbItems » NÉGATIF -> crash « resize TArray to -47 ».
 	mForm = EResourceForm::RF_SOLID;
-	mStackSize = EStackSize::SS_BIG;
+	mStackSize = EStackSize::SS_HUGE;
 	mCanBeDiscarded = true;
 
 	// --- Assets réutilisés du jeu (ReuseGameFiles) : la « douille alu » vanilla, thématiquement idéale.
@@ -49,4 +49,18 @@ UHP_CasingDescriptor::UHP_CasingDescriptor()
 
 	// Valeur au collecteur AWESOME : non nulle, sinon l'item est refusé/ignoré par le sink.
 	mResourceSinkPoints = 4;
+}
+
+void UHP_CasingDescriptor::PostInitProperties()
+{
+	Super::PostInitProperties();
+
+	UpdateCachedStackSize();
+
+	// Filet de securite si la config n'est pas encore chargee : SS_HUGE vaut 500
+	// (Config/DefaultGame.ini).
+	if (mCachedStackSize <= 0)
+	{
+		mCachedStackSize = 500;
+	}
 }

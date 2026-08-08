@@ -71,6 +71,19 @@ void FHP_DebugHud::GetSections(TArray<TPair<FName, bool>>& OutSections)
 	}
 }
 
+void FHP_DebugHud::BuildSectionLines(FName Key, TArray<FString>& OutLines)
+{
+	OutLines.Reset();
+
+	if (const FHP_DebugSection* Section = FindSection(Key))
+	{
+		if (Section->Provider.IsBound())
+		{
+			Section->Provider.Execute(OutLines);
+		}
+	}
+}
+
 FText FHP_DebugHud::BuildText()
 {
 	TArray<FString> Lines;

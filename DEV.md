@@ -74,6 +74,46 @@ Enregistrées dans [`HP_GameWorldModule.cpp`](Source/HostilePlanet/Private/HP_Ga
 | `/hp` | ✅ | ping — prouve que le mod est chargé |
 | `/spawn hog [n]` | ✅ | spawn `n` hogs du jeu autour du joueur |
 | `/spawn runner [n]` | ✅ | spawn `n` `Char_HP_Runner` (créature custom) + composant C++ `UHP_CreatureComponent` (plus rapide/gros) |
+| `/panel [on\|off]` | ✅ | panneau de dev à onglets : le HUD, mais cliquable — raccourci **F7** (voir ci-dessous) |
+
+> ⚠️ Cette table est en retard sur le code — elle ne liste pas `/threat`, `/nest`, `/siege`, `/dmg`,
+> `/turret`, `/repair`, `/hud`, `/wave`, `/fauna`, `/hist`. La liste qui fait foi reste le tableau
+> `mChatCommands` dans `HP_GameWorldModule.cpp`.
+
+### `/panel` — le panneau de dev
+
+Une fenêtre à onglets, en **Slate pur** (zéro asset, zéro passage éditeur), qui donne à chaque
+système un onglet avec du texte qui défile, des **interrupteurs** et des **boutons qui lancent ses
+commandes**.
+
+**Interrupteurs vs boutons** — les leviers on/off (`fauna window`, `nest director`, `threat auto`…)
+sont rendus comme des **switches** qui affichent `ON`/`OFF`, pas comme deux boutons. Un switch
+**lit l'état réel du système** à chaque frame (`FHP_PanelSwitch::IsOn`), il ne mémorise rien au
+clic. Trois conséquences : il ne peut pas mentir, il ne bouge pas si la commande a échoué, et
+`/hp off` tapé au chat éteint les six switches de la faune d'un coup. Les boutons restent pour les
+actions ponctuelles (`nest attack`, `fauna sweep`).
+
+- Le texte d'un onglet vient de la **section de HUD debug qui porte la même clé** : un système déjà
+  branché sur `FHP_DebugHud::RegisterSection(TEXT("threat"), ...)` remplit son onglet gratuitement.
+- Un onglet vide veut dire « ce système n'expose pas encore de section HUD » — les boutons marchent
+  quand même, leurs réponses partent dans le chat.
+- Pour ajouter un onglet depuis un système : `FHP_DevPanel::RegisterTab(...)` dans son `BeginPlay`
+  (voir l'en-tête de [`HP_DevPanel.h`](Source/HostilePlanet/Public/UI/HP_DevPanel.h)).
+
+À l'ouverture le curseur est libéré (`FInputModeGameAndUI`) : on peut cliquer les boutons **sans
+cesser de bouger ni de viser**, ce qui permet de viser un bâtiment puis de cliquer « Réparer ».
+
+**Raccourci : F7** (bascule), câblé dans
+[`HP_ChatInputProcessor.cpp`](Source/HostilePlanet/Private/Chat/HP_ChatInputProcessor.cpp) —
+le même capteur clavier Slate que l'historique du chat, seul endroit du mod qui voit les touches
+avant les widgets. La touche est **consommée**, donc le jeu ne la reçoit jamais : aucun conflit
+possible avec un bind de Satisfactory, et pour en changer il n'y a qu'une ligne à modifier
+(`HP_PanelToggleKey()`). F7 ne déclenche rien pendant une saisie de texte. Échap et `/panel`
+ferment aussi.
+
+Le panneau s'ancre **en haut à gauche, sous la barre de ressources** — au même endroit et avec la
+même translucidité (alpha 0.55) que `/hud`. Les deux se **superposent** donc si on les affiche
+ensemble : l'onglet « HUD » permet de couper l'un des deux sans quitter le panneau.
 
 La table type→classe est remplie **en C++** dans le constructeur de
 [`HP_SpawnCommand`](Source/HostilePlanet/Private/HP_SpawnCommand.cpp) (`ConstructorHelpers::FClassFinder`).

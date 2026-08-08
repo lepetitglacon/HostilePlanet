@@ -62,7 +62,8 @@ AHP_TurretBench* AHP_TurretBench::Get()
 }
 
 AHP_TurretBench* AHP_TurretBench::StartBench(UWorld* World, const FVector& InCenter,
-	int32 InTurretCount, int32 InWaveSize, float InInterWaveDelayS, bool bInRamp)
+	int32 InTurretCount, int32 InWaveSize, float InInterWaveDelayS, bool bInRamp,
+	bool bInAssault, float InAssaultDistM)
 {
 	if (!World)
 	{
@@ -93,6 +94,8 @@ AHP_TurretBench* AHP_TurretBench::StartBench(UWorld* World, const FVector& InCen
 	Bench->WaveSize = FMath::Clamp(InWaveSize, 1, 5000);
 	Bench->InterWaveDelay = FMath::Max(InInterWaveDelayS, 0.5f);
 	Bench->bRampMode = bInRamp;
+	Bench->bAssaultMode = bInAssault;
+	Bench->AssaultDistanceCm = FMath::Clamp(InAssaultDistM, 80.f, 2000.f) * 100.f;
 
 	ActiveBench = Bench;
 
@@ -124,9 +127,11 @@ AHP_TurretBench* AHP_TurretBench::StartBench(UWorld* World, const FVector& InCen
 	Bench->NextWaveAt = World->GetTimeSeconds();
 
 	UE_LOG(LogHPTurretBench, Log,
-		TEXT("[HP][bench] DEPART | T=%d (demande %d) vague=%d intervalle=%.1fs ramp=%d | centre=%s anneau=%.0fm spawn=%.0fm budget=%.1fms"),
+		TEXT("[HP][bench] DEPART mode=%s | T=%d (demande %d) vague=%d intervalle=%.1fs ramp=%d | centre=%s anneau=%.0fm spawn=%.0fm budget=%.1fms"),
+		bInAssault ? TEXT("assault") : TEXT("poches"),
 		Placed, InTurretCount, Bench->WaveSize, Bench->InterWaveDelay, bInRamp ? 1 : 0,
-		*InCenter.ToCompactString(), Bench->RingRadius / 100.f, Bench->SpawnDistance / 100.f, Bench->BudgetMs);
+		*InCenter.ToCompactString(), Bench->RingRadius / 100.f,
+		(bInAssault ? Bench->AssaultDistanceCm : Bench->SpawnDistance) / 100.f, Bench->BudgetMs);
 
 	return Bench;
 }
@@ -238,33 +243,55 @@ void AHP_TurretBench::SpawnWave()
 
 	++CurrentWave;
 
-	// Quatre poches aux points cardinaux : la vague ARRIVE de l'extérieur et converge, comme un
-	// assaut — pas une apparition au milieu des tourelles. `noai` : pas de controller, pilotage en
-	// boids par le director (la config exacte des assauts v0.3, et la moins chère à grande échelle).
 	int32 Spawned = 0;
-	const int32 PerPocket = FMath::Max(1, WaveSize / 4);
-	for (int32 Pocket = 0; Pocket < 4 && Spawned < WaveSize; ++Pocket)
+	if (bAssaultMode)
 	{
-		const FVector Dir(Pocket == 0 ? 1.f : Pocket == 1 ? -1.f : 0.f,
-			Pocket == 2 ? 1.f : Pocket == 3 ? -1.f : 0.f, 0.f);
-		const int32 Want = FMath::Min(PerPocket, WaveSize - Spawned);
-		Spawned += Fauna->SpawnBenchmarkCreatures(
-			Center + Dir * SpawnDistance, Want, 1500.f, EHP_BenchStrip::NoAI);
-	}
+		// LE DIRECTOR JOUE, LE BANC REGARDE : un vrai assaut (LaunchAssault, comme /wave et les
+		// nids), parti à AssaultDistanceCm dans une direction qui tourne à chaque vague. C'est le
+		// director qui décide des formes selon la distance — numérique en route, Visual dans la
+		// fenêtre, complète au contact — avec SES budgets et SON hystérésis : la vague mesurée est
+		// exactement celle que le jeu livrera.
+		const float Angle = 2.f * PI * static_cast<float>(CurrentWave % 8) / 8.f;
+		const FVector Origin = Center + FVector(FMath::Cos(Angle), FMath::Sin(Angle), 0.f) * AssaultDistanceCm;
+		Spawned = Fauna->LaunchAssault(NAME_None, Origin, Center, WaveSize);
 
-	if (Spawned == 0)
+		if (Spawned == 0)
+		{
+			StopBench(FString::Printf(
+				TEXT("vague %d : assaut refuse (plafond de %d assauts atteint ?)"),
+				CurrentWave, Fauna->MaxActiveAssaults));
+			return;
+		}
+	}
+	else
 	{
-		// Un banc qui ment est pire qu'un banc qui s'arrête (#70 : « un effectif amputé en silence
-		// est un benchmark qui MENT »). Sol non chargé = poches trop loin pour cet endroit.
-		StopBench(FString::Printf(
-			TEXT("vague %d : 0 creature nee (sans-sol=%d refus=%d) — poches trop loin ?"),
-			CurrentWave, Fauna->GetLastBenchNoGround(), Fauna->GetLastBenchRefused()));
-		return;
-	}
+		// Quatre poches aux points cardinaux : la vague ARRIVE de l'extérieur et converge. `noai` :
+		// pas de controller, pilotage en boids — un COÛT CONTRÔLÉ (on sait ce que chaque mob paie),
+		// contrairement au mode assaut où le director module les formes.
+		const int32 PerPocket = FMath::Max(1, WaveSize / 4);
+		for (int32 Pocket = 0; Pocket < 4 && Spawned < WaveSize; ++Pocket)
+		{
+			const FVector Dir(Pocket == 0 ? 1.f : Pocket == 1 ? -1.f : 0.f,
+				Pocket == 2 ? 1.f : Pocket == 3 ? -1.f : 0.f, 0.f);
+			const int32 Want = FMath::Min(PerPocket, WaveSize - Spawned);
+			Spawned += Fauna->SpawnBenchmarkCreatures(
+				Center + Dir * SpawnDistance, Want, 1500.f, EHP_BenchStrip::NoAI);
+		}
 
-	// (Re)pointe les boids vers le centre : SetSteerTest embarque les créatures de banc existantes,
-	// on le relance après CHAQUE naissance pour que la nouvelle vague soit prise en charge.
-	Fauna->SetSteerTest(Center);
+		if (Spawned == 0)
+		{
+			// Un banc qui ment est pire qu'un banc qui s'arrête (#70 : « un effectif amputé en
+			// silence est un benchmark qui MENT »). Sol non chargé = poches trop loin d'ici.
+			StopBench(FString::Printf(
+				TEXT("vague %d : 0 creature nee (sans-sol=%d refus=%d) — poches trop loin ?"),
+				CurrentWave, Fauna->GetLastBenchNoGround(), Fauna->GetLastBenchRefused()));
+			return;
+		}
+
+		// (Re)pointe les boids vers le centre : SetSteerTest embarque les créatures de banc
+		// existantes, on le relance après CHAQUE naissance pour couvrir la nouvelle vague.
+		Fauna->SetSteerTest(Center);
+	}
 
 	WaveStart = TakeSnapshot();
 	WaveDeadline = World->GetTimeSeconds() + WaveTimeoutS;
@@ -321,12 +348,22 @@ void AHP_TurretBench::BenchTick()
 			NextPeriodicLogAt = Now + 10.f;
 		}
 
-		if (Alive <= AmbientBaseline)
+		// En mode assaut, retomber au plancher ne suffit pas : les mobs encore NUMÉRIQUES n'ont pas
+		// d'acteur — le groupe doit aussi avoir disparu (tous morts ou dissous), sinon on couperait
+		// une vague dont la moitié voyage encore.
+		const bool bWaveCleared = Alive <= AmbientBaseline
+			&& (!bAssaultMode || Fauna->GetAssaultGroupCount() == 0);
+
+		if (bWaveCleared)
 		{
 			FinishWave(/*bTimedOut=*/false);
 		}
 		else if (Now > WaveDeadline)
 		{
+			if (bAssaultMode)
+			{
+				Fauna->DisbandAssaults();
+			}
 			Fauna->KillHostileCreatures(Center, SpawnDistance + 20000.f);
 			FinishWave(/*bTimedOut=*/true);
 		}
@@ -389,6 +426,10 @@ void AHP_TurretBench::StopBench(const FString& Reason)
 	if (AHP_FaunaDirector* Fauna = AHP_FaunaDirector::Get(this))
 	{
 		Fauna->StopSteerTest();
+		if (bAssaultMode)
+		{
+			Fauna->DisbandAssaults(); // les groupes en route disparaissent, pas seulement les acteurs
+		}
 		// Grand rayon : on ramasse aussi les poches à SpawnDistance. Limité quand même — un /turret
 		// bench ne doit pas dépeupler la moitié de la carte.
 		Fauna->KillHostileCreatures(Center, SpawnDistance + 20000.f);
@@ -442,7 +483,8 @@ FString AHP_TurretBench::FormatDelta(const FSnapshot& From, const FSnapshot& To)
 
 void AHP_TurretBench::GetStatusLines(TArray<FString>& OutLines) const
 {
-	OutLines.Add(FString::Printf(TEXT("banc: T=%d vague n°%d M=%d vivants=%d%s%s"),
+	OutLines.Add(FString::Printf(TEXT("banc[%s]: T=%d vague n°%d M=%d vivants=%d%s%s"),
+		bAssaultMode ? TEXT("assault") : TEXT("poches"),
 		Stands.Num(), CurrentWave, WaveSize, AliveCache,
 		bRampMode ? TEXT(" [ramp]") : TEXT(""),
 		NextWaveAt > 0.f ? TEXT(" (entre deux vagues)") : TEXT("")));

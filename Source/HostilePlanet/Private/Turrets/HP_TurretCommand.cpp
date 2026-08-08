@@ -133,9 +133,11 @@ EExecutionStatus AHP_TurretCommand::ExecuteCommand_Implementation(UCommandSender
 			return EExecutionStatus::COMPLETED;
 		}
 
-		// /turret bench ramp <T> [vague_depart]  |  /turret bench <T> [vague] [intervalle_s]
+		// /turret bench ramp <T> [vague]  |  /turret bench assault <T> <M> [dist_m]
+		//                                 |  /turret bench <T> [vague] [intervalle_s]
 		const bool bRamp = Arguments.Num() >= 2 && Arguments[1].Equals(TEXT("ramp"), ESearchCase::IgnoreCase);
-		const int32 ArgBase = bRamp ? 2 : 1;
+		const bool bAssault = Arguments.Num() >= 2 && Arguments[1].Equals(TEXT("assault"), ESearchCase::IgnoreCase);
+		const int32 ArgBase = (bRamp || bAssault) ? 2 : 1;
 
 		// Sans argument chiffre : etat du banc en cours.
 		if (Arguments.Num() <= ArgBase)
@@ -150,13 +152,18 @@ EExecutionStatus AHP_TurretCommand::ExecuteCommand_Implementation(UCommandSender
 				}
 				return EExecutionStatus::COMPLETED;
 			}
-			Sender->SendChatMessage(TEXT("Usage : /turret bench <tourelles> [vague] [intervalle_s] | ramp <T> [vague] | sim <T> <M> | off"), FLinearColor::Red);
+			Sender->SendChatMessage(TEXT("Usage : /turret bench <tourelles> [vague] [intervalle_s] | ramp <T> [vague] | assault <T> <M> [dist_m] | sim <T> <M> | off"), FLinearColor::Red);
 			return EExecutionStatus::BAD_ARGUMENTS;
 		}
 
 		const int32 TurretCount = FCString::Atoi(*Arguments[ArgBase]);
 		const int32 WaveSize = Arguments.Num() > ArgBase + 1 ? FCString::Atoi(*Arguments[ArgBase + 1]) : 50;
-		const float Interval = Arguments.Num() > ArgBase + 2 ? FCString::Atof(*Arguments[ArgBase + 2]) : 3.f;
+
+		// Troisième chiffre : intervalle entre vagues (mode poches), ou distance de départ de
+		// l'assaut en mètres (mode assaut) — l'intervalle y garde son défaut.
+		const float Third = Arguments.Num() > ArgBase + 2 ? FCString::Atof(*Arguments[ArgBase + 2]) : 0.f;
+		const float Interval = (!bAssault && Third > 0.f) ? Third : 3.f;
+		const float AssaultDistM = (bAssault && Third > 0.f) ? Third : 150.f;
 
 		if (TurretCount <= 0 || WaveSize <= 0)
 		{
@@ -172,7 +179,8 @@ EExecutionStatus AHP_TurretCommand::ExecuteCommand_Implementation(UCommandSender
 		}
 
 		AHP_TurretBench* Bench = AHP_TurretBench::StartBench(
-			PlayerController->GetWorld(), Player->GetActorLocation(), TurretCount, WaveSize, Interval, bRamp);
+			PlayerController->GetWorld(), Player->GetActorLocation(), TurretCount, WaveSize, Interval,
+			bRamp, bAssault, AssaultDistM);
 		if (!Bench)
 		{
 			Sender->SendChatMessage(
@@ -182,7 +190,8 @@ EExecutionStatus AHP_TurretCommand::ExecuteCommand_Implementation(UCommandSender
 		}
 
 		Sender->SendChatMessage(FString::Printf(
-			TEXT("Banc demarre : %d tourelle(s), vagues de %d%s. /hud pour l'etat, [HP][bench] dans le log, /turret bench off pour finir."),
+			TEXT("Banc demarre [%s] : %d tourelle(s), vagues de %d%s. /hud pour l'etat, [HP][bench] dans le log, /turret bench off pour finir."),
+			bAssault ? TEXT("assauts du director") : TEXT("poches noai"),
 			TurretCount, WaveSize, bRamp ? TEXT(" (ramp : ca grossit jusqu'a rupture)") : TEXT("")),
 			FLinearColor::Green);
 		return EExecutionStatus::COMPLETED;

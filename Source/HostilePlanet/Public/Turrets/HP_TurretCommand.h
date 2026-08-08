@@ -14,7 +14,11 @@
  * - /turret off all             retire toutes les tourelles
  * - /turret stats               état de toutes les tourelles (portée, dégâts, kills)
  * - /turret set <k> <v>         règle range|dmg|rate|debug sur TOUTES les tourelles, à chaud
- * - /turret bench <T> [vague] [s]   LE BANC (#81) : T tourelles en anneau + vagues sans fin
+ * - /turret bench <T> [vague] [s]   LE BANC (#81) : T tourelles en anneau + vagues sans fin (poches
+ *                                   noai pilotées en boids — un coût CONTRÔLÉ)
+ * - /turret bench assault <T> <M> [dist_m]  les vagues sont de VRAIS ASSAUTS du director : c'est
+ *                                   LUI qui décide des formes selon la distance — la vague mesurée
+ *                                   est celle que le jeu livrera
  * - /turret bench ramp <T> [vague]  vagues croissantes jusqu'à crever le budget de frame
  * - /turret bench sim <T> <M> [s]   la même bataille en PUR CALCUL (axe C, préfigure #57)
  * - /turret bench off               arrêt + bilan (`[HP][bench]` dans FactoryGame.log)

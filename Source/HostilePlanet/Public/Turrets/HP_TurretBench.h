@@ -65,9 +65,16 @@ public:
 	 * Démarre un banc : T tourelles en anneau autour de `Center`, vagues de `WaveSize` créatures.
 	 * `bRamp` : chaque vague grossit jusqu'à crever le budget de frame. Renvoie null si le director
 	 * de faune est introuvable (le banc dépend de sa machinerie de spawn/boids).
+	 *
+	 * `bAssault` : au lieu de poches de créatures nues, chaque vague est un VRAI ASSAUT du director
+	 * (`LaunchAssault`) parti à `AssaultDistM` mètres — c'est LUI qui décide des formes selon la
+	 * distance (numérique → Visual → complète), comme en partie réelle. Deux modes, deux questions :
+	 * les poches mesurent un COÛT contrôlé (on choisit ce que les mobs paient) ; l'assaut mesure CE
+	 * QUE LE JEU LIVRERA (le mélange de formes du director, avec ses budgets et son hystérésis).
 	 */
 	static AHP_TurretBench* StartBench(UWorld* World, const FVector& Center, int32 TurretCount,
-		int32 WaveSize, float InterWaveDelayS, bool bRamp);
+		int32 WaveSize, float InterWaveDelayS, bool bRamp, bool bAssault = false,
+		float AssaultDistM = 150.f);
 
 	/** Arrête tout : vagues, boids, socles, section HUD. Écrit le bilan dans le log. */
 	void StopBench(const FString& Reason);
@@ -165,6 +172,13 @@ private:
 	/** Fenêtre glissante ~1 s pour la section HUD (rafraîchie par le tick par frame). */
 	FSnapshot WindowStart;
 	FString WindowLine;
+
+	/** Mode assaut : les vagues passent par LaunchAssault, le director gère les formes. */
+	bool bAssaultMode = false;
+
+	/** Distance de départ (cm) des assauts en mode assaut. 150 m par défaut : le groupe démarre en
+	 *  Visual (fenêtre 100-250 m) et se complète en approchant — le mélange réel du director. */
+	float AssaultDistanceCm = 15000.f;
 
 	float NextWaveAt = 0.f;  // temps monde du prochain SpawnWave (0 = vague en cours)
 	float WaveDeadline = 0.f;

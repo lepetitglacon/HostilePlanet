@@ -19,8 +19,10 @@ class UCommandSender;
  *                            plus le raccourci `static` (tout). Ex : `noanim` seul garde l'IA et le
  *                            navmesh — mille mobs qui se deplacent vraiment, mais n'animent pas.
  *   /fauna kill [rayon_m]    DÉTRUIT les creatures hostiles chargees (rayon en metres, sinon toutes)
- *   /fauna loot clean        vide le butin des mobs hostiles — instances chargees ET especes (CDO) :
- *                            plus aucun drop a la mort, jusqu'au redemarrage du jeu
+ *   /fauna loot clean [rayon_m]
+ *                            DETRUIT le butin au sol (carcasses, objets laches — pas le contenu
+ *                            place par la carte) ET vide le butin des mobs hostiles, instances
+ *                            chargees + especes (CDO) : plus de drop jusqu'au redemarrage du jeu
  *   /fauna vanilla on|off    ON = le jeu spawne normalement (defaut) ; OFF = le mod coupe ses naissances
  *   /fauna list              etat : actif/inerte, spawners connus, naissances annulees
  *   /fauna groups            les groupes du director : effectifs, especes, roles (#72)

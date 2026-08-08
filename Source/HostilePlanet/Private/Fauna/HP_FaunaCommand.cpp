@@ -8,7 +8,7 @@
 AHP_FaunaCommand::AHP_FaunaCommand()
 {
 	CommandName = TEXT("fauna");
-	Usage = FText::FromString(TEXT("/fauna bench <n> [r_m] [noai|nomove|noanim|nocollision|notick|static ...] | kill [rayon_m] | loot clean | vanilla [on|off] | list | groups [on|off|cull <n>] | window [on|off] | steer [off] | on | off | sweep | pop [on|off] | diag"));
+	Usage = FText::FromString(TEXT("/fauna bench <n> [r_m] [noai|nomove|noanim|nocollision|notick|static ...] | kill [rayon_m] | loot clean [rayon_m] | vanilla [on|off] | list | groups [on|off|cull <n>] | window [on|off] | steer [off] | on | off | sweep | pop [on|off] | diag"));
 	MinNumberOfArguments = 1;
 	bOnlyUsableByPlayer = true;
 }
@@ -31,7 +31,7 @@ EExecutionStatus AHP_FaunaCommand::ExecuteCommand_Implementation(UCommandSender*
 	if (SubCommand == TEXT("pop"))     return HandlePop(Sender, Arguments);
 	if (SubCommand == TEXT("diag"))    return HandleDiag(Sender);
 
-	Sender->SendChatMessage(TEXT("Usage : /fauna bench <n> [r_m] [noai|nomove|noanim|nocollision|notick|static ...] | kill [rayon_m] | loot clean | vanilla [on|off] | list | groups [on|off|cull <n>] | window [on|off] | steer [off] | on | off | sweep | pop [on|off] | diag"), FLinearColor::Yellow);
+	Sender->SendChatMessage(TEXT("Usage : /fauna bench <n> [r_m] [noai|nomove|noanim|nocollision|notick|static ...] | kill [rayon_m] | loot clean [rayon_m] | vanilla [on|off] | list | groups [on|off|cull <n>] | window [on|off] | steer [off] | on | off | sweep | pop [on|off] | diag"), FLinearColor::Yellow);
 	return EExecutionStatus::BAD_ARGUMENTS;
 }
 
@@ -443,7 +443,7 @@ EExecutionStatus AHP_FaunaCommand::HandleLoot(UCommandSender* Sender, const TArr
 	// pour un futur `loot restore` sans changer la syntaxe.
 	if (Arguments.Num() < 2 || Arguments[1].ToLower() != TEXT("clean"))
 	{
-		Sender->SendChatMessage(TEXT("Usage : /fauna loot clean"), FLinearColor::Yellow);
+		Sender->SendChatMessage(TEXT("Usage : /fauna loot clean [rayon_m]"), FLinearColor::Yellow);
 		return EExecutionStatus::BAD_ARGUMENTS;
 	}
 
@@ -454,28 +454,56 @@ EExecutionStatus AHP_FaunaCommand::HandleLoot(UCommandSender* Sender, const TArr
 		return EExecutionStatus::UNCOMPLETED;
 	}
 
-	const AHP_FaunaDirector::FLootCleanReport Report = Fauna->CleanCreatureLoot();
+	// Rayon optionnel, même convention que /fauna kill : en mètres, autour du joueur.
+	FVector Center = FVector::ZeroVector;
+	float RadiusCm = 0.f; // 0 = pas de limite
+	if (Arguments.Num() >= 3)
+	{
+		const float Meters = FCString::Atof(*Arguments[2]);
+		if (Meters > 0.f)
+		{
+			RadiusCm = Meters * 100.f;
+			if (const AFGPlayerController* PlayerController = Sender->GetPlayer())
+			{
+				Center = PlayerController->GetPawnLocation();
+			}
+		}
+	}
+
+	const AHP_FaunaDirector::FLootCleanReport Report = Fauna->CleanCreatureLoot(Center, RadiusCm);
+
+	// LE SOL EN PREMIER : c'est ce qu'on voit à l'écran, donc c'est ce que la commande annonce.
+	Sender->SendChatMessage(
+		FString::Printf(TEXT("%d butin(s) au sol detruit(s)%s."),
+			Report.Pickups,
+			RadiusCm > 0.f ? *FString::Printf(TEXT(" dans %.0f m"), RadiusCm / 100.f) : TEXT(" (toute la zone chargee)")),
+		Report.Pickups > 0 ? FLinearColor::Green : FLinearColor::Yellow);
 
 	if (!Report.bPropertyFound)
 	{
 		Sender->SendChatMessage(
-			TEXT("mItemToDrop introuvable sur AFGCreature (le jeu a change ?) : RIEN n'a ete modifie."),
+			TEXT("  mItemToDrop introuvable sur AFGCreature (le jeu a change ?) : les PROCHAINS drops ne sont pas coupes."),
 			FLinearColor::Red);
-		return EExecutionStatus::UNCOMPLETED;
+		return EExecutionStatus::COMPLETED;
 	}
 
-	const bool bChangedSomething = (Report.Species + Report.Stripped + Report.Attached) > 0;
 	Sender->SendChatMessage(
-		FString::Printf(TEXT("Butin retire : %d espece(s) neutralisee(s), %d creature(s) chargee(s) videe(s), %d butin(s) attache(s) detruit(s)."),
+		FString::Printf(TEXT("  et pour la suite : %d espece(s) neutralisee(s), %d creature(s) chargee(s) videe(s), %d butin(s) attache(s) detruit(s)."),
 			Report.Species, Report.Stripped, Report.Attached),
-		bChangedSomething ? FLinearColor::Green : FLinearColor::Yellow);
-
-	// LE DÉTAIL, MÊME QUAND TOUT VA BIEN — « 0 videe » a trois causes (rien de chargé, tout
-	// passif, déjà nettoyé) indiscernables sans les compteurs, exactement comme pour le kill.
-	Sender->SendChatMessage(
-		FString::Printf(TEXT("  vues %d | passives epargnees %d — effet session : un redemarrage du jeu restaure les drops."),
-			Report.Seen, Report.Passive),
 		FLinearColor(0.6f, 0.6f, 0.6f));
+
+	// LE DÉTAIL, MÊME QUAND TOUT VA BIEN — « 0 » a plusieurs causes (rien de chargé, tout passif,
+	// déjà nettoyé, hors rayon) indiscernables sans les compteurs, exactement comme pour le kill.
+	Sender->SendChatMessage(
+		FString::Printf(TEXT("  creatures vues %d | passives epargnees %d | butins hors rayon %d — un redemarrage du jeu restaure les drops."),
+			Report.Seen, Report.Passive, Report.PickupsOutOfRange),
+		FLinearColor(0.6f, 0.6f, 0.6f));
+
+	// L'avertissement de la seule vraie casse possible : le balayage ne distingue pas une carcasse
+	// d'un objet qu'ON a lâché — les deux sont nés en cours de jeu. Prévenir coûte une ligne.
+	Sender->SendChatMessage(
+		TEXT("  Attention : detruit AUSSI les objets laches au sol par le joueur (pas ceux places par la carte)."),
+		FLinearColor::Yellow);
 
 	return EExecutionStatus::COMPLETED;
 }

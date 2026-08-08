@@ -21,6 +21,7 @@
 #include "FGCreatureSubsystem.h"
 #include "FGChatManager.h"
 #include "FGHealthComponent.h"
+#include "FGItemPickup.h" // le butin au sol, pour loot clean
 
 #include "Components/SkeletalMeshComponent.h"
 #include "FGPlayerController.h" // Server_SpawnAttentionPingActor : le vrai ping du jeu
@@ -626,7 +627,7 @@ AHP_FaunaDirector::FKillReport AHP_FaunaDirector::KillHostileCreatures(const FVe
 	return Report;
 }
 
-AHP_FaunaDirector::FLootCleanReport AHP_FaunaDirector::CleanCreatureLoot()
+AHP_FaunaDirector::FLootCleanReport AHP_FaunaDirector::CleanCreatureLoot(const FVector& Center, float RadiusCm)
 {
 	FLootCleanReport Report;
 
@@ -636,13 +637,49 @@ AHP_FaunaDirector::FLootCleanReport AHP_FaunaDirector::CleanCreatureLoot()
 		return Report;
 	}
 
+	const bool bLimited = (RadiusCm > 0.f);
+	const float RadiusSq = RadiusCm * RadiusCm;
+
+	// LE SOL D'ABORD — c'est le cas qui a motivé la commande : des centaines de carcasses de hogs
+	// après un test de vagues. Cible : tout pickup NÉ EN COURS DE JEU (mort de créature, objet
+	// lâché). Le discriminant est `RF_WasLoaded` : seul un acteur chargé depuis le paquet de la
+	// carte le porte — les limaces et baies PLACÉES dans le monde sont donc épargnées, un butin
+	// restauré par la sauvegarde (re-spawné au chargement) est bien nettoyé.
+	// Collecte d'abord, destruction ensuite : même prudence d'itérateur que le kill.
+	TArray<AFGItemPickup*> PickupsToDestroy;
+	for (TActorIterator<AFGItemPickup> It(World); It; ++It)
+	{
+		AFGItemPickup* Pickup = *It;
+		if (!IsValid(Pickup) || Pickup->HasAnyFlags(RF_WasLoaded))
+		{
+			continue;
+		}
+
+		if (bLimited && FVector::DistSquared(Pickup->GetActorLocation(), Center) > RadiusSq)
+		{
+			++Report.PickupsOutOfRange;
+			continue;
+		}
+
+		PickupsToDestroy.Add(Pickup);
+	}
+
+	for (AFGItemPickup* Pickup : PickupsToDestroy)
+	{
+		if (IsValid(Pickup) && Pickup->Destroy())
+		{
+			++Report.Pickups;
+		}
+	}
+
 	// Même mur que `GetPopulationPtr` : propriété PROTECTED sur des Blueprints du jeu, donc
 	// réflexion. Résolue une fois pour tout le passage — c'est la même classe de base partout.
 	FObjectPropertyBase* ItemToDropProperty = FindFProperty<FObjectPropertyBase>(
 		AFGCreature::StaticClass(), TEXT("mItemToDrop"));
 	if (!ItemToDropProperty)
 	{
-		// Le jeu a renommé ou retypé la propriété : on ne touche à rien, et on le DIT.
+		// Le jeu a renommé ou retypé la propriété : le sol est nettoyé, mais on ne peut pas
+		// empêcher les prochains drops — et on le DIT.
 		Report.bPropertyFound = false;
 		return Report;
 	}
@@ -733,8 +770,8 @@ AHP_FaunaDirector::FLootCleanReport AHP_FaunaDirector::CleanCreatureLoot()
 	}
 
 	UE_LOG(LogHPFauna, Log,
-		TEXT("[HP] Fauna loot clean: %d especes neutralisees, %d instances videes, %d butins attaches detruits (%d vues, %d passives epargnees)."),
-		Report.Species, Report.Stripped, Report.Attached, Report.Seen, Report.Passive);
+		TEXT("[HP] Fauna loot clean: %d butins au sol detruits (%d hors rayon), %d especes neutralisees, %d instances videes, %d butins attaches detruits (%d vues, %d passives epargnees)."),
+		Report.Pickups, Report.PickupsOutOfRange, Report.Species, Report.Stripped, Report.Attached, Report.Seen, Report.Passive);
 
 	return Report;
 }

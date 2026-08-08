@@ -22,6 +22,8 @@
 #include "Fauna/HP_FaunaCommand.h"
 #include "Fauna/HP_FaunaDirector.h"
 #include "UI/HP_PanelCommand.h"
+#include "Narrative/HP_AdoCommand.h"
+#include "Narrative/HP_VoiceSubsystem.h"
 
 UHP_GameWorldModule::UHP_GameWorldModule()
 {
@@ -41,6 +43,7 @@ UHP_GameWorldModule::UHP_GameWorldModule()
 	mChatCommands.Add(AHP_WaveCommand::StaticClass()); // /wave -> vagues qui voyagent hors champ (#50/#51)
 	mChatCommands.Add(AHP_FaunaCommand::StaticClass()); // /fauna -> le mod reprend l'autorite sur la faune (#67/#69)
 	mChatCommands.Add(AHP_PanelCommand::StaticClass()); // /panel -> panneau de dev a onglets : le HUD, mais cliquable
+	mChatCommands.Add(AHP_AdoCommand::StaticClass()); // /ado -> fait parler ADO sans attendre le declencheur (docs/recette_voix_ado.md)
 
 	// Chaîne buildable du nid : SML remonte tout seul recette + descripteur depuis le schematic
 	// (AutoRegisterSchematicReferences) -> une ligne pour Schematic -> Recipe -> Descriptor -> Buildable.
@@ -74,4 +77,7 @@ UHP_GameWorldModule::UHP_GameWorldModule()
 	// APRES le director des nids : c'est lui qu'on desarme quand le filet de population s'allume,
 	// les deux ecrivant dans le meme entier en sens inverse.
 	ModSubsystems.Add(AHP_FaunaDirector::StaticClass());
+	// Voix d'ADO : guette l'UI du joueur puis joue la replique d'intro 5 s apres. Spawn local
+	// (la popup de message est locale au joueur), aucune replication.
+	ModSubsystems.Add(AHP_VoiceSubsystem::StaticClass());
 }

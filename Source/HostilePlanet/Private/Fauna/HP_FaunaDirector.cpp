@@ -1,6 +1,9 @@
 #include "Fauna/HP_FaunaDirector.h"
 
 #include "Debug/HP_DebugHud.h"
+#include "BehaviorTree/BehaviorTreeComponent.h"
+#include "Perception/AIPerceptionComponent.h"
+#include "AIController.h"
 #include "Fauna/HP_FaunaHooks.h"
 #include "Fauna/HP_AssaultBanner.h"
 #include "Fauna/HP_FaunaSteering.h"
@@ -2235,13 +2238,11 @@ void AHP_FaunaDirector::ApplyFormToActor(const FHP_CreatureGroup& Group, AFGCrea
 				Siege->RegisterComponent();
 			}
 		}
-		else if (!Creature->GetController())
+		else
 		{
-			Creature->SpawnDefaultController();
-			// Un controller précédent a pu mourir (rétrogradation) : les actions de la créature
-			// doivent suivre le nouveau, sinon le BT vanilla exécute des actions au controller
-			// nul — voir ReinitializeCreatureActions (crash vécu 2026-08-08).
-			UHP_BuildableAttackComponent::ReinitializeCreatureActions(Creature, Creature->GetController());
+			// Réveil, pas renaissance : le controller de cette créature n'a jamais été détruit.
+			// Plus rien à rattacher, donc plus de fenêtre où une action pointe un mort.
+			WakeController(Creature);
 		}
 	}
 	else
@@ -2253,13 +2254,93 @@ void AHP_FaunaDirector::ApplyFormToActor(const FHP_CreatureGroup& Group, AFGCrea
 		{
 			Siege->DestroyComponent();
 		}
-		if (AController* Controller = Creature->GetController())
-		{
-			Controller->UnPossess();
-			Controller->Destroy();
-		}
-		// Sans controller, les trois verrous du mouvement retombent : on les repose.
+
+		// ⚠️ ON NE DÉTRUIT PLUS LE CONTROLLER. Il reste attaché et endormi — voir la règle en tête
+		// de `AHP_FaunaDirector`. Le détruire ici laissait les `UFGAction` de la créature pointer
+		// un controller mort, et le behavior tree finissait par en exécuter une (crash du
+		// 2026-08-08, ~1 600 avertissements avant la chute).
+		SleepController(Creature);
+
+		// Le pawn reste possédé, donc le mouvement fonctionne normalement. On repose quand même
+		// les trois verrous : ils sont inoffensifs, et ils couvrent le cas d'une créature qui
+		// n'aurait jamais eu de controller.
 		EnableUnpossessedMovement(Creature);
+	}
+}
+
+void AHP_FaunaDirector::SleepController(AFGCreature* Creature)
+{
+	AController* Controller = IsValid(Creature) ? Creature->GetController() : nullptr;
+	AAIController* AIController = Cast<AAIController>(Controller);
+	if (!AIController)
+	{
+		return;
+	}
+
+	// On ARRÊTE la logique, on ne la détruit pas. Un cerveau détruit obligerait à recréer un
+	// controller entier pour rendre la créature au jeu — et c'est cette recréation qui laissait
+	// les actions pointer un controller mort.
+	if (UBrainComponent* Brain = AIController->GetBrainComponent())
+	{
+		Brain->StopLogic(TEXT("HP_Sleep"));
+	}
+
+	// La perception est l'autre moitié du coût d'un controller au repos : sans elle, un controller
+	// endormi ne fait rien du tout.
+	if (UAIPerceptionComponent* Perception = AIController->GetPerceptionComponent())
+	{
+		Perception->SetComponentTickEnabled(false);
+	}
+}
+
+void AHP_FaunaDirector::WakeController(AFGCreature* Creature)
+{
+	if (!IsValid(Creature))
+	{
+		return;
+	}
+
+	AAIController* AIController = Cast<AAIController>(Creature->GetController());
+	if (!AIController)
+	{
+		// Première possession seulement. C'est le SEUL SpawnDefaultController autorisé du mod :
+		// partout ailleurs, un controller existe déjà et il suffit de le réveiller.
+		Creature->SpawnDefaultController();
+		AIController = Cast<AAIController>(Creature->GetController());
+		if (!AIController)
+		{
+			return;
+		}
+
+		// Actions rattachées une fois, à la naissance du controller — jamais après, puisqu'il ne
+		// changera plus.
+		UHP_BuildableAttackComponent::ReinitializeCreatureActions(Creature, AIController);
+		return;
+	}
+
+	if (UAIPerceptionComponent* Perception = AIController->GetPerceptionComponent())
+	{
+		Perception->SetComponentTickEnabled(true);
+	}
+	if (UBrainComponent* Brain = AIController->GetBrainComponent())
+	{
+		Brain->RestartLogic();
+	}
+}
+
+void AHP_FaunaDirector::CancelAllActions(AFGCreature* Creature)
+{
+	if (!IsValid(Creature))
+	{
+		return;
+	}
+
+	for (UFGAction* Action : Creature->GetAllCreatureActions())
+	{
+		if (Action && Action->IsActionExecuting())
+		{
+			Action->CancelAction();
+		}
 	}
 }
 
@@ -2282,8 +2363,11 @@ void AHP_FaunaDirector::ReabsorbMob(FHP_CreatureGroup& Group, FHP_MobRecord& Rec
 		}
 		ForgetInstancedActor(Creature, Record.Id);
 
-		// Un mob Vanilla part avec son controller : détruire le pawn seul laisserait un
-		// AIController orphelin qui paie perception et BT pour personne.
+		// Ici la créature disparaît POUR DE BON : détruire son controller est légitime, il ne
+		// restera personne pour le référencer. On annule quand même ses actions d'abord — une
+		// action en cours d'exécution au moment où son controller meurt est exactement la
+		// séquence du crash du 2026-08-08.
+		CancelAllActions(Creature);
 		if (AController* Controller = Creature->GetController())
 		{
 			Controller->UnPossess();

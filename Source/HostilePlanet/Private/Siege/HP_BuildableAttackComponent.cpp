@@ -15,6 +15,7 @@
 #include "Buildables/FGBuildableGenerator.h"
 #include "NavigationSystem.h"
 #include "NavigationPath.h"
+#include "Fauna/HP_FaunaDirector.h"
 #include "FGCharacterPlayer.h"
 #include "EngineUtils.h"
 #include "Buildables/FGBuildableConveyorBase.h"
@@ -374,13 +375,23 @@ void UHP_BuildableAttackComponent::ReleaseToVanillaAI(AFGCreatureController* Con
 	// brain qui n'existe plus.
 	if (AFGCreature* Creature = Cast<AFGCreature>(GetOwner()))
 	{
+		// ⚠️ SEULE DESTRUCTION DE CONTROLLER QUI SUBSISTE HORS MORT DE LA CREATURE, et elle est
+		// contrainte : la prise en main du siege a DETRUIT le cerveau (anti-redemarrage du BT), et
+		// l'API du jeu n'offre aucun moyen d'en remettre un sur un controller existant. Rendre la
+		// creature au vanilla impose donc un controller neuf.
+		//
+		// Ce qui change apres le crash du 2026-08-08 : on annule d'abord toutes les actions. Une
+		// action en cours d'execution au moment ou son controller meurt est exactement la sequence
+		// qui a tue le jeu. Cela n'arrive qu'UNE fois par creature — le composant se detruit juste
+		// apres — la ou la retrogradation de forme le faisait en boucle.
+		AHP_FaunaDirector::CancelAllActions(Creature);
+
 		if (Controller)
 		{
 			Controller->UnPossess();
 			Controller->Destroy();
 		}
-		Creature->SpawnDefaultController();
-		ReinitializeCreatureActions(Creature, Creature->GetController());
+		AHP_FaunaDirector::WakeController(Creature);
 	}
 	bBrainStopped = false;
 
@@ -686,10 +697,33 @@ void UHP_BuildableAttackComponent::ReinitializeCreatureActions(AFGCreature* Crea
 
 	for (UFGAction* Action : Creature->GetAllCreatureActions())
 	{
-		if (Action && Action->GetController() != Controller)
+		if (!Action || Action->GetController() == Controller)
 		{
-			Action->InitializeAction(Controller, Creature);
+			continue;
 		}
+
+		// ⚠️ UNE ACTION DEJA INITIALISEE NE SE REBRANCHE PAS. `HasBeenInitialized()` est vrai des
+		// que l'etat a quitte EAS_Uninitialized, et `InitializeAction` refuse alors le travail
+		// SANS toucher mController. La garde ci-dessus restait donc vraie pour toujours : on
+		// rappelait la fonction a chaque tour, d'ou les ~1 600 avertissements « Action already
+		// initialized » du 2026-08-08, tous sur deux instances.
+		//
+		// On n'insiste plus. La vraie reponse n'est pas de mieux reinitialiser mais de ne plus
+		// changer de controller : c'est la regle posee dans AHP_FaunaDirector, ou le controller
+		// vit desormais aussi longtemps que sa creature. Cette fonction ne sert plus qu'a la
+		// PREMIERE possession, ou les actions sont encore vierges.
+		if (Action->HasBeenInitialized())
+		{
+			// Annuler, au moins, pour qu'une action en cours ne s'execute pas sur un controller
+			// qui n'est plus le sien.
+			if (Action->IsActionExecuting())
+			{
+				Action->CancelAction();
+			}
+			continue;
+		}
+
+		Action->InitializeAction(Controller, Creature);
 	}
 }
 

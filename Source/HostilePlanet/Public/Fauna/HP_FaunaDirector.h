@@ -95,6 +95,44 @@ class HOSTILEPLANET_API AHP_FaunaDirector : public AModSubsystem, public IFGSave
 	GENERATED_BODY()
 
 public:
+
+	// --- Cycle de vie du controller d'une créature — PROPRIÉTAIRE UNIQUE ------
+	//
+	// RÈGLE : **un controller vit aussi longtemps que sa créature.** Il n'est jamais détruit tant
+	// que le pawn existe ; on l'endort et on le réveille.
+	//
+	// POURQUOI (crash du 2026-08-08, ~1 600 avertissements puis mort dans AIModule). La
+	// rétrogradation de forme détruisait le controller alors que la créature, elle, survivait. Or
+	// les `UFGAction` d'une créature gardent un `mController`, et l'API du jeu ne permet PAS de le
+	// repointer : `InitializeAction` refuse de travailler dès que l'action a quitté
+	// `EAS_Uninitialized` et ne touche jamais ce champ. La garde `Action->GetController() !=
+	// Controller` restait donc vraie pour toujours — d'où la boucle d'avertissements — et surtout
+	// les actions continuaient de pointer un controller **mort**. Le behavior tree finissait par en
+	// exécuter une.
+	//
+	// Endormir au lieu de détruire supprime la classe de bug entière : il n'y a plus jamais de
+	// « nouveau controller » auquel rattacher quoi que ce soit.
+
+	/**
+	 * Endort le controller d'une créature : plus d'IA, mais il reste en vie et attaché.
+	 *
+	 * On arrête la logique du cerveau **sans le détruire** — c'est la différence avec la prise en
+	 * main du siège, qui le supprimait et obligeait ensuite à recréer un controller entier.
+	 */
+	static void SleepController(class AFGCreature* Creature);
+
+	/**
+	 * Réveille le controller d'une créature, ou lui en donne un s'il n'en a jamais eu.
+	 *
+	 * C'est le SEUL endroit du mod qui a le droit d'appeler `SpawnDefaultController`.
+	 */
+	static void WakeController(class AFGCreature* Creature);
+
+	/**
+	 * Dernier recours avant de détruire un controller (créature qui disparaît pour de bon) :
+	 * annule toutes ses actions, pour qu'aucune ne garde une référence morte.
+	 */
+	static void CancelAllActions(class AFGCreature* Creature);
 	AHP_FaunaDirector();
 
 	static AHP_FaunaDirector* Get(const UObject* WorldContext);

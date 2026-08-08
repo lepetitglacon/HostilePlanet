@@ -1,85 +1,138 @@
 # Référence — un équipement tenu en main, entièrement en C++
 
-> **Objectif** : les quatre réglages sans lesquels un `AFGEquipment` s'équipe, fonctionne, et reste
-> **invisible dans la main** — avec les valeurs relevées sur un équipement du jeu.
-> **Statut** : validé (relevé sur `Equip_Chainsaw`, 2026-08-08)
+> **Objectif** : la recette complète d'un `AFGEquipment` custom **visible** dans la main, sans
+> Blueprint. Sept réglages dont **aucun ne produit d'erreur quand il manque**.
+> **Statut** : validé en jeu (2026-08-08, outil de réparation #45)
 > **Dernière mise à jour** : 2026-08-08
 
-## Contexte
+## Le problème, et pourquoi il coûte cher
 
-`AFGEquipment` ne fournit **aucun mesh** : tous les équipements du jeu sont des Blueprints. On a
-d'abord conclu qu'il fallait donc une coquille BP, comme pour la tourelle. C'était faux : rien dans
-ce que fait ce Blueprint n'exige l'éditeur — il ne fait que **remplir des propriétés**, toutes
-accessibles depuis un constructeur C++. Le seul obstacle réel était qu'on ne connaissait pas les
-valeurs. Une fois relevées sur `Equip_Chainsaw`, l'outil de réparation tient entièrement en C++
-([HP_RepairTool.cpp](../Source/HostilePlanet/Private/Integrity/HP_RepairTool.cpp)).
+`AFGEquipment` ne fournit aucun mesh. Si l'un des sept points ci-dessous manque, l'équipement
+**s'équipe, fonctionne, réagit au clic — et reste invisible**. Aucun log, aucun avertissement, aucune
+erreur de compilation. On peut y passer une journée à changer une variable à la fois.
 
-Ce qui rend le symptôme coûteux : **aucun des quatre oublis ne produit d'erreur**. L'équipement
-s'équipe, la commande marche, la réparation s'applique — les mains sont juste vides.
+La doc SML ne couvre pas le sujet (115 pages, aucune sur les équipements). Ce document existe pour
+que ça n'arrive qu'une fois.
 
-## Les quatre réglages
+**La source de vérité : [BulkUpgrade](https://github.com/tazzvinnie/BulkUpgrade)**, un mod dont
+l'outil tenu en main est visible et dont le code est public. Son `Content/` ne contient **aucun
+Blueprint** — un mesh et deux icônes. Tout le reste est dans `ABulkUpgradeEquipment`. C'est la
+preuve qu'un équipement custom se fait entièrement en C++, et le modèle qu'on a copié.
 
-| # | Propriété | Valeur retenue | Ce qui casse sans lui |
+## Les sept points
+
+| # | Réglage | Valeur type | Ce qui casse sans lui |
 |---|---|---|---|
-| 1 | `mEquipmentSlot` | `ES_ARMS` | l'équipement n'est pas tenu en main (`ES_HANDS` n'existe pas) |
-| 2 | `mDefaultEquipmentActions` | `PrimaryFire` | `HandleDefaultEquipmentActionEvent` n'est jamais appelé — le clic n'arrive pas |
-| 3 | `mAttachSocket` | `hand_lSocket` | rien ne s'accroche à la main |
-| 4 | `mComponentNameToFirstPersonMaterials` | `"ToolMesh"` → `MI_Rockpick_01_1p` | pas de rendu correct en vue subjective (projection Panini) |
+| 1 | `mEquipmentSlot` | `ES_ARMS` | pas tenu en main (`ES_HANDS` n'existe pas) |
+| 2 | `mDefaultEquipmentActions` | `PrimaryFire` | `HandleDefaultEquipmentActionEvent` jamais appelé |
+| 3 | `mNeedsDefaultEquipmentMappingContext` | `true` | l'entrée n'est pas routée : **le clic ne fait rien** |
+| 4 | `mAttachSocket` | `hand_rSocket` | rien ne s'accroche à la main |
+| 5 | **Mobilité `Movable`** sur le root **et** le mesh | — | composant `Static` par défaut : il ne suit pas un personnage qui bouge |
+| 6 | `USkeletalMeshComponent` + `SetAnimationMode(AnimationSingleNode)` | — | un `UStaticMeshComponent` ne s'affiche **ni en 1ʳᵉ ni en 3ᵉ** personne |
+| 7 | `mEquipMontage` + les poses de repos | montages 1P/3P | les bras restent dans leur **pose par défaut** — l'outil est tenu par personne |
 
-Plus un cinquième point, qui n'est pas une propriété mais une **erreur de structure** :
+Plus deux détails de matériaux :
 
-> ⚠️ **Le mesh doit être ENFANT du `RootComponent` hérité, jamais le remplacer.** La classe de base
-> crée son propre root, et c'est lui qui est accroché au socket. Écrire `RootComponent = ToolMesh`
-> casse la chaîne d'attache. Chez la tronçonneuse, `Chainsaw_skl` est bien un enfant de
-> `Root Component (RootComponent)`.
+- **3P** : poser chaque slot explicitement (`SetMaterial(0)`, `(1)`, `(2)`…).
+- **1P** : `mComponentNameToFirstPersonMaterials`, indexée par **nom de composant**, avec **autant
+  d'entrées que le mesh a de slots**. Un remap incomplet ne s'applique pas.
 
-`mArmAnimation` complète le tableau sans être obligatoire : `AE_ResourceCollector` (le pic à roche)
-pour un outil métallique à une main. `EArmEquipment` liste tous les gabarits dans
-`Source/FactoryGame/Public/CharacterAnimationTypes.h`.
+## Le piège des propriétés privées → AccessTransformers
 
-## Comment relire ces valeurs sur un autre équipement
+Les cinq poses de repos sont **`private`** dans `AFGEquipment` :
 
-Utile pour un futur équipement du mod (une arme, le bracelet #37), ou si l'un de ces noms change
-avec une mise à jour du jeu. **Lecture seule — ne rien sauvegarder en sortant.**
+```
+mIdlePoseAnimation   mIdlePoseAnimation3p   mCrouchPoseAnimation3p
+mSlidePoseAnimation3p   mAttachmentIdleAO
+```
 
-1. Éditeur ouvert, **Content Browser** → **Settings** (roue dentée) → cocher **Show Plugin Content**
-   et **Show Engine Content**.
-2. Chercher `Equip_Chainsaw` (asset : `Content/FactoryGame/Equipment/Chainsaw/Equip_Chainsaw`),
-   double-cliquer.
-3. Barre d'outils du haut → **Class Defaults**.
-4. Dans la recherche du panneau **Details** (à droite), taper `Attach` → lire **M Attach Socket**.
-5. Taper `First Person` → déplier **M Component Name To First Person Materials** : la **clé** est le
-   nom du composant mesh, la valeur un tableau contenant le matériau `MI_*_1p`.
-6. Taper `Equipment Slot`, puis `Arm Animation`, pour les deux autres.
-7. Le panneau **Components** (en haut à gauche) montre la structure : le mesh est un **enfant** de
-   `Root Component`, lequel affiche « Edit in C++ » — c'est le root de la classe de base.
+SML a le mécanisme officiel pour ça. Dans [`Config/AccessTransformers.ini`](../Config/AccessTransformers.ini) :
 
-> 💡 Sur la tronçonneuse, la table des matériaux 1P compte 15 entrées portant toutes le même nom de
-> composant (`Chainsaw_skl`), une par slot de matériau du mesh. Pour un mesh à un seul matériau comme
-> notre clé, **une entrée suffit**.
+```ini
+[AccessTransformers]
+Friend=(Class="AFGEquipment", FriendClass="AHP_RepairTool")
+```
 
-## Si l'outil reste invisible après ça
+> ⚠️ **Un AccessTransformer force la régénération de tous les headers du jeu.** Le build passe de
+> 20 s à ~70 s, et le premier essai s'est fait **tuer par manque de mémoire** (code 137) sur une
+> machine à 14 Go dont 6 disponibles. Fermer ce qui traîne, ou lancer le build en fond.
 
-- **Toujours les mains vides** → vérifier que le nom du composant C++ (`ToolMesh`) est bien la clé
-  utilisée dans la table 1P : c'est une correspondance par nom, une faute de frappe est silencieuse.
-- **Visible mais mal placé / dans le sol** → `hand_lSocket` est bon, c'est le `SetRelativeScale3D` /
-  la Location du mesh qui ne l'est pas. Se règle en C++, donc par un simple Ship.
-- **Visible mais se décale quand on change le FOV dans les options** → le matériau 1P n'a pas la
-  projection Panini activée. Voir
-  [PaniniProjection.md](sml-dev-docs/pages/Modeling/PaniniProjection.md).
-- **Visible pour les autres joueurs mais pas pour soi** (ou l'inverse) → c'est la distinction
-  première/troisième personne : seul le point 4 concerne la vue subjective.
+## Le squelette du constructeur
 
-## Repli : la coquille Blueprint
+L'implémentation complète et commentée est dans
+[HP_RepairTool.cpp](../Source/HostilePlanet/Private/Integrity/HP_RepairTool.cpp). L'ossature :
 
-Inutile aujourd'hui, mais le C++ la reste ouverte : le descripteur cherche
-`/HostilePlanet/Equipment/Equip_HP_RepairTool` et ne retombe sur la classe C++ nue que si elle
-n'existe pas. Si un réglage se révélait impossible à poser depuis le constructeur, il suffirait de
-créer un Blueprint héritant de `HP_RepairTool` à ce chemin exact et d'y régler ce qui manque — sans
-toucher au code.
+```cpp
+mEquipmentSlot = EEquipmentSlot::ES_ARMS;
+mArmAnimation = EArmEquipment::AE_Generic1Hand;
+mAttachSocket = TEXT("hand_rSocket");
+mNeedsDefaultEquipmentMappingContext = true;
+mDefaultEquipmentActions = static_cast<uint8>(EDefaultEquipmentAction::PrimaryFire);
+
+USceneComponent* SceneRoot = CreateDefaultSubobject<USceneComponent>(TEXT("RootComponent"));
+SceneRoot->SetMobility(EComponentMobility::Movable);   // ⚠️
+SetRootComponent(SceneRoot);
+
+ToolMesh = CreateDefaultSubobject<USkeletalMeshComponent>(TEXT("RepairTool_skl"));
+ToolMesh->SetMobility(EComponentMobility::Movable);    // ⚠️
+ToolMesh->SetupAttachment(SceneRoot);
+ToolMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+ToolMesh->SetAnimationMode(EAnimationMode::AnimationSingleNode);
+// puis : mesh, matériaux 3P, table 1P, mEquipMontage, poses de repos
+```
+
+## Assets : emprunter un ensemble cohérent
+
+On a pris **la carcasse entière du scanner d'objets** — `SK_ObjectScanner_01`, ses trois matériaux
+(3P et 1P), ses montages d'équipement et ses poses. Emprunter un ensemble *complet* évite de
+chercher, mesh par mesh, quelles animations existent pour lui.
+
+> 💡 **Les assets du jeu dans le starter project sont des placeholders vides** (15-36 Ko, cf.
+> [ReuseGameFiles.md](sml-dev-docs/pages/ReuseGameFiles.md)) : seuls comptent leur nom, leur chemin
+> et leur type. Le viewport de l'éditeur ne montre donc rien d'exploitable — inutile d'espérer y
+> placer un mesh à la souris. La vraie géométrie n'arrive qu'au lancement du jeu.
+>
+> BulkUpgrade, lui, **embarque son mesh extrait du jeu** (1,46 Mo) et ne garde le chemin du jeu
+> qu'en repli. Chez nous la simple référence a suffi ; si un jour un mesh reste invisible malgré les
+> sept points, c'est la piste suivante (extraction via FModel, cf.
+> [ExtractGameFiles.md](sml-dev-docs/pages/ExtractGameFiles.md)).
+
+## Diagnostiquer quand ça ne s'affiche pas
+
+Une surcharge de `Equip()` qui écrit dans `FactoryGame.log` fait gagner des heures. Ce qu'il faut
+sortir, dans cet ordre :
+
+1. **La classe réelle** (`GetClass()->GetName()`) — une coquille BP donne `..._C`.
+2. **Tous les composants** avec leur classe — pas seulement les primitives.
+3. **Le parent d'attache et le socket** — `CharacterMesh0` + `hand_rSocket` = l'attache est bonne.
+4. **Le rayon englobant en cm** et les drapeaux (`IsVisible`, `bHiddenInGame`, `bOwnerNoSee`,
+   `bOnlyOwnerSee`) — départage « trop petit » de « masqué ».
+
+```bash
+grep "\[HP\]\[diag\]" "/home/esteban/Games/Heroic/Prefixes/Satisfactory/pfx/drive_c/users/steamuser/AppData/Local/FactoryGame/Saved/Logs/FactoryGame.log"
+```
+
+> ⚠️ **Une variable à la fois.** On a perdu une mesure en changeant le composant en même temps qu'on
+> instrumentait : le diagnostic détaillé n'a jamais eu de composant à décrire.
+
+## Ce qui a été essayé et écarté
+
+| Piste | Pourquoi écartée |
+|---|---|
+| Mesh statique créé en C++ | invisible en 1ʳᵉ **et** 3ᵉ personne, sans message |
+| Coquille Blueprint avec le mesh | même résultat ; et le viewport ne montre qu'un placeholder |
+| `mAttachmentClass` / `AFGEquipmentAttachment` | **supprimé** en Satisfactory 1.x. Toutes les recettes en ligne qui le mentionnent sont périmées |
+| `hand_lSocket` (tronçonneuse) | valide, mais c'est un montage deux mains ; `hand_rSocket` pour un outil à une main |
+
+## Références
+
+- [BulkUpgrade](https://github.com/tazzvinnie/BulkUpgrade) — `Source/BulkUpgrade/Private/BulkUpgradeEquipment.cpp`, **le** modèle
+- [MicroManage](https://github.com/TwoTwoEleven/MicroManage) — autre `AFGEquipment` en C++, mais sans mesh visible
+- [PaniniProjection.md](sml-dev-docs/pages/Modeling/PaniniProjection.md) — pourquoi les matériaux 1P existent
+- `Source/FactoryGame/Public/Equipment/FGEquipment.h` · `Source/FactoryGame/Public/CharacterAnimationTypes.h` (`EArmEquipment`)
 
 ## Journal
 
-- 2026-08-08 — création. Écrit après un aller-retour : l'outil compilait et réparait mais restait
-  invisible, on a d'abord conclu « il faut une coquille BP », puis les captures de `Equip_Chainsaw`
-  ont montré que le BP ne faisait que remplir des propriétés — donc tout en C++.
+- 2026-08-08 — création puis réécriture complète. Le premier jet concluait « quatre réglages, tout en
+  C++ », puis « il faut une coquille BP » : les deux étaient faux. La version validée en jeu vient de
+  la lecture de BulkUpgrade, trouvé par Esteban.

@@ -220,22 +220,17 @@ consomme des kits de l'inventaire du joueur et on remonte l'intégrité.
 descendent dans l'inventaire du joueur. Viser une machine intacte ne consomme rien et n'attache
 aucun composant.
 
-**Le comportement est validé en jeu** : l'outil s'équipe, le clic gauche répare, les kits
-descendent. La cause du clic mort était `mNeedsDefaultEquipmentMappingContext`, non posé — c'est lui
-qui applique le contexte d'entrée.
+**État : fait et validé en jeu.** Comportement et visuel, **entièrement en C++**, sans Blueprint.
 
-**Le visuel passe par un Blueprint, après deux échecs en C++.** Un `UStaticMeshComponent` créé dans
-le constructeur de l'équipement ne s'affiche **ni en première ni en troisième personne**, sans le
-moindre message. Même mur que la tourelle invisible. Chaque équipement du jeu monte son visuel dans
-un BP (`Equip_Chainsaw` = root C++ + `Chainsaw_skl` ajouté dans le BP) : on copie la structure au
-lieu de la contourner. Bénéfice concret — le mesh se place **à la souris dans le viewport**, au lieu
-de deviner un Transform et de payer un Ship pour le vérifier.
+Le comportement a marché vite ; l'affichage a demandé une journée pour une raison qui méritait d'être
+écrite : un `AFGEquipment` reste **invisible** tant que sept réglages ne sont pas posés, et **aucun
+ne produit d'erreur**. La sortie est venue de la lecture de [BulkUpgrade](https://github.com/tazzvinnie/BulkUpgrade),
+seul mod public avec un outil tenu en main visible — dont le `Content/` ne contient aucun Blueprint.
 
-Le mesh est donc retiré du C++. La classe garde tout le reste : slot `ES_ARMS`, socket
-`hand_lSocket`, `AE_ResourceCollector`, entrée, visée, coût, réparation.
-→ **[recette_BP_outil_reparation.md](recette_BP_outil_reparation.md)**, clic par clic.
-
-**État : comportement fait et validé. Visuel en attente de la coquille BP.**
+Les sept réglages, les pièges (mobilité `Movable`, mesh **squelette** obligatoire, montage
+d'équipement pour la pose des bras, matériaux 1P/3P, `AccessTransformers` pour les poses privées) :
+→ **[reference_equipement_en_main.md](reference_equipement_en_main.md)**. À relire avant tout futur
+équipement — le bracelet (#37), une arme.
 
 ### Étape 6 bis — L'invite à l'écran « réparer »
 
@@ -248,10 +243,21 @@ Le C++ a déjà tout ce qu'il faut : la visée (le même trace que la réparatio
 `GetEquipmentLookAtDescOverride` / `OnInteractWidgetAddedOrRemoved` de `AFGEquipment`, qui existent
 précisément pour ça.
 
-> ❓ **À confirmer** : l'invite doit-elle annoncer le **clic gauche** (ce qui marche aujourd'hui) ou
-> faut-il déplacer la réparation sur le **clic droit** ? Hypothèse retenue : garder le clic gauche et
-> écrire la bonne touche dans l'invite — le clic droit est libre pour un futur mode secondaire
-> (réparer tout à portée ?).
+**Comment le jeu fait ça** — deux mécanismes distincts, complémentaires :
+
+- **La surbrillance** : `UFGOutlineComponent::ShowOutline(Actor, EOutlineColor::OC_USABLE)`, obtenu
+  par `Character->GetOutline()`. C'est le halo que le jeu met sur ce que tu peux utiliser, et c'est
+  exactement ce que fait BulkUpgrade sur sa cible. Couleurs disponibles : `OC_USABLE`,
+  `OC_DISMANTLE`, `OC_RED`… — de quoi distinguer « réparable » de « pas assez de kits ».
+- **Le texte** : notre `FHP_DebugHud` (Slate, 100 % C++, zéro asset) sait déjà afficher une ligne
+  live. Il peut écrire « Réparer : Constructeur — 3 kits (tu en as 12) ».
+
+Ça demande d'activer le tick sur l'outil pour tracer en continu, comme le fait BulkUpgrade.
+
+> ❓ **À confirmer** : l'invite annonce le **clic gauche** (ce qui marche aujourd'hui) ou faut-il
+> déplacer la réparation sur le **clic droit** ? Hypothèse retenue : garder le clic gauche et écrire
+> la bonne touche dans l'invite — le clic droit reste libre pour un mode secondaire (réparer tout à
+> portée ?).
 
 ### Étape 7 — Le rumba (corps de l'agent)
 
@@ -382,6 +388,8 @@ s'appuyant sur les leçons déjà tirées dans [UI_Widget_Guide.md](UI_Widget_Gu
 - 2026-08-08 — étapes 1 à 4 faites et committées (`6c2346a`) ; ajout de l'étape 11 (les deux
   inspections éditeur, détaillées clic par clic), l'ancienne étape 11 devient 12 ; précision sur qui
   lance le Ship
+- 2026-08-08 — **outil de réparation visible et fonctionnel en jeu**, entièrement en C++. Recette BP
+  supprimée (inutile) ; `reference_equipement_en_main.md` réécrit sur le modèle BulkUpgrade
 - 2026-08-08 — retour de jeu sur l'outil, en trois temps : (1) invisible ; (2) relevé sur
   `Equip_Chainsaw` → les réglages manquants posés en C++, dont
   `mNeedsDefaultEquipmentMappingContext` qui **fait marcher le clic** ; (3) toujours invisible en 1ʳᵉ

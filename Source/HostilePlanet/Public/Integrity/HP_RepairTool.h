@@ -4,7 +4,8 @@
 #include "Equipment/FGEquipment.h"
 #include "HP_RepairTool.generated.h"
 
-class USceneComponent; // le MESH, lui, vit dans la coquille Blueprint — voir HP_RepairTool.cpp
+class USceneComponent;
+class USkeletalMeshComponent;
 
 /**
  * L'OUTIL DE RÉPARATION (#45) : le premier agent d'entretien du mod, et c'est le joueur.
@@ -61,6 +62,10 @@ private:
 	 */
 	UPROPERTY(VisibleAnywhere, Category = "HostilePlanet|Maintenance")
 	TObjectPtr<USceneComponent> ToolRoot;
+
+	/** La carcasse visible, en mesh SQUELETTE — comme tous les équipements tenus en main. */
+	UPROPERTY(VisibleDefaultsOnly, Category = "HostilePlanet|Maintenance")
+	TObjectPtr<USkeletalMeshComponent> ToolMesh;
 
 	/** Écrit l'état réel de l'attache dans le log. Voir `Equip`. À supprimer avec lui. */
 	void LogAttachDiagnostic(const TCHAR* When) const;

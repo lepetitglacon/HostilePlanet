@@ -10,9 +10,12 @@
 #include "CharacterAnimationTypes.h"
 
 #include "Components/SceneComponent.h"
-#include "Components/StaticMeshComponent.h"
+#include "Components/SkeletalMeshComponent.h"
+#include "Animation/AimOffsetBlendSpace.h"
+#include "Animation/AnimMontage.h"
+#include "Animation/AnimSequence.h"
+#include "Engine/SkeletalMesh.h"
 #include "CollisionQueryParams.h"
-#include "Engine/StaticMesh.h"
 #include "Materials/MaterialInterface.h"
 #include "TimerManager.h"
 #include "Engine/World.h"
@@ -22,50 +25,114 @@ DEFINE_LOG_CATEGORY_STATIC(LogHPRepairTool, Log, All);
 
 AHP_RepairTool::AHP_RepairTool()
 {
-	// TOUS CES RÉGLAGES SONT RELEVÉS SUR `Equip_Chainsaw`, PAS DEVINÉS. Un AFGEquipment ne montre
-	// rien tant que quatre choses ne sont pas en place, et il n'en signale aucune : l'équipement
-	// s'équipe, fonctionne, et les mains restent vides. Voir docs/reference_equipement_en_main.md
-	// pour les valeurs relevées et la façon de les relire.
+	// TOUT CE CONSTRUCTEUR EST CALQUE SUR `ABulkUpgradeEquipment` (mod BulkUpgrade), le seul
+	// equipement moddé tenu en main, VISIBLE, et dont le code est public. Voir
+	// docs/reference_equipement_en_main.md pour le detail de ce qui a echoue avant, et pourquoi.
+	//
+	// Le point a retenir : un AFGEquipment ne montre rien tant que SIX choses ne sont pas en place,
+	// et il n'en signale AUCUNE. On copie donc un exemple qui marche, ligne par ligne.
 
-	// 1. ES_ARMS est le slot « tenu en main » — il n'existe pas de ES_HANDS.
+	PrimaryActorTick.bCanEverTick = false;
+
 	mEquipmentSlot = EEquipmentSlot::ES_ARMS;
-
-	// 2. Sans cette déclaration, `HandleDefaultEquipmentActionEvent` n'est JAMAIS appelé : le clic
-	//    n'arrive pas jusqu'à nous.
+	mArmAnimation = EArmEquipment::AE_Generic1Hand; // gabarit generique a une main
+	mAttachSocket = TEXT("hand_rSocket");           // main DROITE, comme les outils a une main
+	mNeedsDefaultEquipmentMappingContext = true;    // sans ca, le clic n'arrive jamais
 	mDefaultEquipmentActions = static_cast<uint8>(EDefaultEquipmentAction::PrimaryFire);
 
-	// 3. Le socket de la main sur le squelette du joueur. Ce nom ne figure dans aucun header — il
-	//    vit dans l'asset de squelette, et se relit sur n'importe quel équipement du jeu.
-	mAttachSocket = TEXT("hand_lSocket");
+	// ⚠️ MOBILITE MOVABLE, sur le root ET sur le mesh. Un composant reste `Static` par defaut ;
+	// accroche a la main d'un personnage qui bouge, il ne suit pas. C'est la difference la plus
+	// discrete entre notre version invisible et un equipement qui s'affiche.
+	USceneComponent* SceneRoot = CreateDefaultSubobject<USceneComponent>(TEXT("RootComponent"));
+	SceneRoot->SetMobility(EComponentMobility::Movable);
+	SetRootComponent(SceneRoot);
+	ToolRoot = SceneRoot;
 
-	// L'animation de bras du pic à roche : un outil métallique à une main, exactement notre cas.
-	mArmAnimation = EArmEquipment::AE_ResourceCollector;
+	// ⚠️ SKELETAL et non STATIC : tous les equipements tenus en main du jeu, et le seul exemple
+	// moddé qui marche, utilisent un USkeletalMeshComponent.
+	ToolMesh = CreateDefaultSubobject<USkeletalMeshComponent>(TEXT("RepairTool_skl"));
+	ToolMesh->SetMobility(EComponentMobility::Movable);
+	ToolMesh->SetupAttachment(SceneRoot);
+	ToolMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	ToolMesh->SetGenerateOverlapEvents(false);
+	ToolMesh->SetRelativeLocation(FVector::ZeroVector);
+	ToolMesh->SetRelativeRotation(FRotator(0.f, -90.f, 0.f));
+	ToolMesh->SetRelativeScale3D(FVector(1.f));
+	ToolMesh->SetAnimationMode(EAnimationMode::AnimationSingleNode);
 
-	// 4. Sans le contexte d'entrée par défaut, l'action PrimaryFire n'est jamais routée jusqu'à
-	//    l'équipement : le clic ne fait rien. Coché sur la tronçonneuse, oublié ici au premier jet —
-	//    c'est ce qui empêchait aussi l'outil de réagir.
-	mNeedsDefaultEquipmentMappingContext = true;
+	// Le scanner d'objets : un boitier tenu a une main. On emprunte sa carcasse entiere — mesh,
+	// materiaux, montages, poses — parce que c'est un ensemble COHERENT et deja eprouve. La clé a
+	// molette viendra quand on aura un vrai mesh a nous (les assets du starter project sont des
+	// placeholders vides, ils ne peuvent pas servir de reference visuelle).
+	static ConstructorHelpers::FObjectFinder<USkeletalMesh> ToolSkeletalMesh(
+		TEXT("/Game/FactoryGame/Equipment/ObjectScanner/Mesh/SK_ObjectScanner_01.SK_ObjectScanner_01"));
+	if (ToolSkeletalMesh.Succeeded())
+	{
+		ToolMesh->SetSkeletalMesh(ToolSkeletalMesh.Object);
+	}
 
-	// UN ROOT EXPLICITE, et pas par principe : la coquille BP montrait un `DefaultSceneRoot`, que
-	// l'éditeur fabrique justement quand la classe n'en fournit AUCUN — alors que `Equip_Chainsaw`
-	// affiche un `Root Component` venu du C++. Or c'est le root qui s'accroche à `hand_lSocket` :
-	// un root improvisé par l'éditeur n'est pas celui que la classe de base manipule.
-	ToolRoot = CreateDefaultSubobject<USceneComponent>(TEXT("ToolRoot"));
-	RootComponent = ToolRoot;
+	// MATERIAUX TROISIEME PERSONNE, poses explicitement — un slot laisse vide rend le mesh
+	// invisible ou magenta.
+	static ConstructorHelpers::FObjectFinder<UMaterialInterface> BodyMaterial(
+		TEXT("/Game/FactoryGame/Equipment/ObjectScanner/Material/MI_ObjectScanner_01.MI_ObjectScanner_01"));
+	static ConstructorHelpers::FObjectFinder<UMaterialInterface> ScreenMaterial(
+		TEXT("/Game/FactoryGame/Interface/UI/Material/Material_UI_ObjectScanner.Material_UI_ObjectScanner"));
+	static ConstructorHelpers::FObjectFinder<UMaterialInterface> GlassMaterial(
+		TEXT("/Game/FactoryGame/Equipment/ObjectScanner/Material/MI_GlassBuilding_Inst.MI_GlassBuilding_Inst"));
+	if (BodyMaterial.Succeeded())   { ToolMesh->SetMaterial(0, BodyMaterial.Object); }
+	if (ScreenMaterial.Succeeded()) { ToolMesh->SetMaterial(1, ScreenMaterial.Object); }
+	if (GlassMaterial.Succeeded())  { ToolMesh->SetMaterial(2, GlassMaterial.Object); }
 
-	// PAS DE MESH ICI — et c'est délibéré, après deux échecs.
-	//
-	// Un UStaticMeshComponent créé dans ce constructeur ne s'affiche NI en première NI en troisième
-	// personne, sans le moindre message. C'est le même mur que la tourelle : la structure visuelle
-	// d'un équipement se monte dans une coquille Blueprint, comme le fait CHAQUE équipement du jeu
-	// (`Equip_Chainsaw` = root C++ + `Chainsaw_skl` ajouté dans le BP).
-	//
-	// Le BP apporte donc le mesh ET son entrée dans `mComponentNameToFirstPersonMaterials` (la
-	// table est indexée par nom de composant : elle doit désigner le composant du BP, qu'on ne
-	// connaît pas d'ici). Tout le reste — slot, socket, animation, entrée, visée, coût, réparation —
-	// reste dans cette classe et se change par un simple Ship.
-	//
-	// Recette : docs/recette_BP_outil_reparation.md
+	// MATERIAUX PREMIERE PERSONNE : la table est indexee par nom de composant, et doit contenir
+	// AUTANT d'entrees que le mesh a de slots — sinon le remap est incomplet.
+	static ConstructorHelpers::FObjectFinder<UMaterialInterface> BodyMaterial1P(
+		TEXT("/Game/FactoryGame/Equipment/ObjectScanner/Material/MI_ObjectScanner_01_1p.MI_ObjectScanner_01_1p"));
+	static ConstructorHelpers::FObjectFinder<UMaterialInterface> ScreenMaterial1P(
+		TEXT("/Game/FactoryGame/Interface/UI/Material/Material_UI_ObjectScanner_Inst_1p.Material_UI_ObjectScanner_Inst_1p"));
+	static ConstructorHelpers::FObjectFinder<UMaterialInterface> GlassMaterial1P(
+		TEXT("/Game/FactoryGame/Equipment/ObjectScanner/Material/MI_GlassBuilding_Inst_1p.MI_GlassBuilding_Inst_1p"));
+
+	FFirstPersonMaterialArray FirstPersonMaterials;
+	if (BodyMaterial1P.Succeeded())   { FirstPersonMaterials.FirstPersonMaterials.Add(BodyMaterial1P.Object); }
+	if (ScreenMaterial1P.Succeeded()) { FirstPersonMaterials.FirstPersonMaterials.Add(ScreenMaterial1P.Object); }
+	if (GlassMaterial1P.Succeeded())  { FirstPersonMaterials.FirstPersonMaterials.Add(GlassMaterial1P.Object); }
+	if (FirstPersonMaterials.FirstPersonMaterials.Num() == 3)
+	{
+		mComponentNameToFirstPersonMaterials.Add(ToolMesh->GetFName(), FirstPersonMaterials);
+	}
+
+	// MONTAGE D'EQUIPEMENT : c'est LUI qui met les bras en position de « tenir quelque chose ».
+	// Sans montage, les bras restent dans leur pose par defaut — le symptome qu'Esteban a repere
+	// en sautant, et qui a mis sur la piste.
+	static ConstructorHelpers::FObjectFinder<UAnimMontage> EquipMontage1P(
+		TEXT("/Game/FactoryGame/Character/Player/Animation/FirstPerson/ObjectScannerEquip_01_Montage.ObjectScannerEquip_01_Montage"));
+	static ConstructorHelpers::FObjectFinder<UAnimMontage> EquipMontage3P(
+		TEXT("/Game/FactoryGame/Character/Player/Animation/ThirdPerson/ObjectScannerEquip_01_Montage.ObjectScannerEquip_01_Montage"));
+	FFGWeightedEquipmentMontage EquipMontage;
+	EquipMontage.Weight = 1.f;
+	if (EquipMontage1P.Succeeded()) { EquipMontage.Montage_1P = EquipMontage1P.Object; }
+	if (EquipMontage3P.Succeeded()) { EquipMontage.Montage_3P = EquipMontage3P.Object; }
+	if (EquipMontage.Montage_1P || EquipMontage.Montage_3P)
+	{
+		mEquipMontage.Montages.Add(EquipMontage);
+	}
+
+	// POSES DE REPOS : ce qui maintient les bras en place une fois le montage joue.
+	static ConstructorHelpers::FObjectFinder<UAnimSequence> IdlePose1P(
+		TEXT("/Game/FactoryGame/Character/Player/Animation/FirstPerson/ObjectScannerIdle_01.ObjectScannerIdle_01"));
+	static ConstructorHelpers::FObjectFinder<UAnimSequence> IdlePose3P(
+		TEXT("/Game/FactoryGame/Character/Player/Animation/ThirdPerson/ObjectScannerIdle_01.ObjectScannerIdle_01"));
+	static ConstructorHelpers::FObjectFinder<UAnimSequence> CrouchPose3P(
+		TEXT("/Game/FactoryGame/Character/Player/Animation/ThirdPerson/CrouchMedkitPose_01.CrouchMedkitPose_01"));
+	static ConstructorHelpers::FObjectFinder<UAnimSequence> SlidePose3P(
+		TEXT("/Game/FactoryGame/Character/Player/Animation/ThirdPerson/SlideMedkitPose_01.SlideMedkitPose_01"));
+	static ConstructorHelpers::FObjectFinder<UAimOffsetBlendSpace> AttachmentIdleAO(
+		TEXT("/Game/FactoryGame/Character/Player/Animation/ThirdPerson/Idle_AO.Idle_AO"));
+	if (IdlePose1P.Succeeded())      { mIdlePoseAnimation = IdlePose1P.Object; }
+	if (IdlePose3P.Succeeded())      { mIdlePoseAnimation3p = IdlePose3P.Object; }
+	if (CrouchPose3P.Succeeded())    { mCrouchPoseAnimation3p = CrouchPose3P.Object; }
+	if (SlidePose3P.Succeeded())     { mSlidePoseAnimation3p = SlidePose3P.Object; }
+	if (AttachmentIdleAO.Succeeded()){ mAttachmentIdleAO = AttachmentIdleAO.Object; }
 }
 
 void AHP_RepairTool::Equip(AFGCharacterPlayer* Character)

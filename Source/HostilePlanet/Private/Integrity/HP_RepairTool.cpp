@@ -10,6 +10,7 @@
 #include "CharacterAnimationTypes.h"
 
 #include "Components/SceneComponent.h"
+#include "Components/StaticMeshComponent.h"
 #include "CollisionQueryParams.h"
 #include "Engine/StaticMesh.h"
 #include "Materials/MaterialInterface.h"
@@ -104,6 +105,32 @@ void AHP_RepairTool::LogAttachDiagnostic(const TCHAR* When) const
 			const_cast<AHP_RepairTool*>(this)->GetComponents<UPrimitiveComponent>(Primitives);
 			return Primitives.Num();
 		}());
+
+	// Détail par composant visuel. L'attache et le chemin du BP sont prouvés ; ce qui reste à
+	// départager, c'est « le mesh est trop petit pour se voir » contre « le jeu le cache ». Les deux
+	// se lisent ici : le RAYON englobant en cm donne la taille réelle à l'écran, et les drapeaux de
+	// visibilité disent si quelqu'un l'a masqué.
+	TArray<UPrimitiveComponent*> Primitives;
+	const_cast<AHP_RepairTool*>(this)->GetComponents<UPrimitiveComponent>(Primitives);
+
+	for (const UPrimitiveComponent* Primitive : Primitives)
+	{
+		const UStaticMeshComponent* AsStatic = Cast<UStaticMeshComponent>(Primitive);
+
+		UE_LOG(LogHPRepairTool, Warning,
+			TEXT("[HP][diag]   -> %s (%s) | mesh=%s | visible=%d cachejeu=%d rendu=%d | ownerNoSee=%d onlyOwnerSee=%d | echelle=%s | rayon=%.1f cm | materiaux=%d"),
+			*Primitive->GetName(),
+			*Primitive->GetClass()->GetName(),
+			AsStatic ? (AsStatic->GetStaticMesh() ? *AsStatic->GetStaticMesh()->GetName() : TEXT("AUCUN")) : TEXT("(pas un static mesh)"),
+			Primitive->IsVisible() ? 1 : 0,
+			Primitive->bHiddenInGame ? 1 : 0,
+			Primitive->IsRenderStateCreated() ? 1 : 0,
+			Primitive->bOwnerNoSee ? 1 : 0,
+			Primitive->bOnlyOwnerSee ? 1 : 0,
+			*Primitive->GetComponentScale().ToCompactString(),
+			Primitive->Bounds.SphereRadius,
+			Primitive->GetNumMaterials());
+	}
 }
 
 void AHP_RepairTool::HandleDefaultEquipmentActionEvent(EDefaultEquipmentAction Action, EDefaultEquipmentActionEvent ActionEvent)

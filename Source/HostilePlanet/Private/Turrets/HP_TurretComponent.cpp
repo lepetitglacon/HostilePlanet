@@ -1,5 +1,7 @@
 #include "Turrets/HP_TurretComponent.h"
 
+#include "Core/HP_ModConfiguration.h"
+
 #include "Creature/FGCreature.h"
 #include "FGHealthComponent.h"
 #include "FGProjectile.h"
@@ -138,9 +140,30 @@ TArray<UHP_TurretComponent*> UHP_TurretComponent::GetAllTurrets()
 	return Out;
 }
 
+void UHP_TurretComponent::ApplyConfig()
+{
+	FHP_Config Config;
+	if (!UHP_ModConfiguration::Read(this, Config))
+	{
+		// Read() a deja logue la raison. On garde les valeurs par defaut du C++.
+		return;
+	}
+
+	Damage = Config.Turrets.Damage;
+	Range = Config.Turrets.Range;
+
+	// Affectation directe et non SetFireInterval() : on est avant StartFiring(), il n'y a pas
+	// encore de timer à réarmer.
+	FireInterval = Config.Turrets.FireInterval;
+}
+
 void UHP_TurretComponent::BeginPlay()
 {
 	Super::BeginPlay();
+
+	// AVANT StartFiring() : la cadence de tir est lue au moment d'armer le timer.
+	ApplyConfig();
+
 	StartFiring();
 }
 

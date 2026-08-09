@@ -28,16 +28,3 @@ class HOSTILEPLANET_API UHP_RepairPromptHookData : public UWidgetBlueprintHookDa
 public:
 	UHP_RepairPromptHookData();
 };
-
-/**
- * Module d'instance de jeu du mod. Il n'existe que pour porter les hooks de widget : ceux-ci ne
- * peuvent PAS être déclarés depuis le GameWorldModule, qui ne vit qu'avec une partie chargée.
- */
-UCLASS()
-class HOSTILEPLANET_API UHP_GameInstanceModule : public UGameInstanceModule
-{
-	GENERATED_BODY()
-
-public:
-	UHP_GameInstanceModule();
-};

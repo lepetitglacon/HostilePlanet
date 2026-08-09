@@ -72,7 +72,18 @@ public:
 	int32 GetRepairedTotal() const { return RepairedTotal; }
 	int32 GetKitsSpentTotal() const { return KitsSpentTotal; }
 
+	/**
+	 * Écrase les réglages ci-dessus avec ceux de la config du mod (menu Mods /
+	 * FactoryGame/Configs/HostilePlanet.cfg).
+	 *
+	 * Appelée une seule fois, au BeginPlay. La config est la valeur de DÉPART, pas la vérité
+	 * permanente : les commandes de chat continuent d'écrire directement dans les UPROPERTY, et
+	 * ces overrides runtime ne sont pas persistés. Voir docs/plan_config_mod.md.
+	 */
+	void ApplyConfig();
+
 protected:
+	virtual void BeginPlay() override;
 	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 
 private:

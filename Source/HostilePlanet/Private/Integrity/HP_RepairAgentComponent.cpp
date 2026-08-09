@@ -1,5 +1,7 @@
 #include "Integrity/HP_RepairAgentComponent.h"
 
+#include "Core/HP_ModConfiguration.h"
+
 #include "Integrity/HP_BuildableMaintenanceStation.h"
 #include "Integrity/HP_IntegritySubsystem.h"
 #include "Siege/HP_BuildingHealthComponent.h"
@@ -14,6 +16,27 @@ UHP_RepairAgentComponent::UHP_RepairAgentComponent()
 {
 	// Aucun tick : la ronde est un timer, et un timer ne tourne que quand elle est allumée.
 	PrimaryComponentTick.bCanEverTick = false;
+}
+
+void UHP_RepairAgentComponent::ApplyConfig()
+{
+	FHP_Config Config;
+	if (!UHP_ModConfiguration::Read(this, Config))
+	{
+		// Read() a deja logue la raison. On garde les valeurs par defaut du C++.
+		return;
+	}
+
+	RepairRadius = Config.Maintenance.RepairRadius;
+	RepairInterval = Config.Maintenance.RepairInterval;
+}
+
+void UHP_RepairAgentComponent::BeginPlay()
+{
+	Super::BeginPlay();
+
+	// AVANT toute ronde : RepairInterval sert de période au timer, il doit être bon dès le départ.
+	ApplyConfig();
 }
 
 void UHP_RepairAgentComponent::SetHomeStation(AHP_BuildableMaintenanceStation* Station)

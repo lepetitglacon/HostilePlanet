@@ -22,14 +22,3 @@ UHP_RepairPromptHookData::UHP_RepairPromptHookData()
 	// vient avant « quelle touche presser ». Mettre -1 pour l'ajouter en dernier (en dessous).
 	ParentSlotIndex = 0;
 }
-
-UHP_GameInstanceModule::UHP_GameInstanceModule()
-{
-	// ⚠️ SANS CECI, SML IGNORE LE MODULE ET LE HOOK N'EST JAMAIS POSE — en silence. SML ne decouvre
-	// que les modules RACINES ; un module natif sans ce drapeau n'est jamais instancie. C'est la
-	// meme ligne que porte UHP_GameWorldModule, et le seul symptome de son absence est un log SML
-	// qui installe ses propres hooks sans un mot des notres.
-	bRootModule = true;
-
-	WidgetBlueprintHooks.Add(CreateDefaultSubobject<UHP_RepairPromptHookData>(TEXT("RepairPromptHook")));
-}

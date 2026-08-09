@@ -1,5 +1,6 @@
 #include "Threat/HP_ThreatSubsystem.h"
 
+#include "Core/HP_ModConfiguration.h"
 #include "Debug/HP_DebugHud.h"
 
 #include "Engine/Engine.h"
@@ -15,6 +16,8 @@
 #include "Components/LineBatchComponent.h"
 #include "GameFramework/Pawn.h"
 #include "Kismet/GameplayStatics.h"
+
+DEFINE_LOG_CATEGORY_STATIC(LogHPThreat, Log, All);
 
 AHP_ThreatSubsystem* AHP_ThreatSubsystem::Get(const UObject* WorldContext)
 {
@@ -640,9 +643,34 @@ void AHP_ThreatSubsystem::RecomputeThreat()
 	ApplyThreat(Stepped);
 }
 
+void AHP_ThreatSubsystem::ApplyConfig()
+{
+	FHP_Config Config;
+	if (!UHP_ModConfiguration::Read(this, Config))
+	{
+		// Read() a déjà logué la raison. On garde les valeurs par défaut du C++.
+		return;
+	}
+
+	UE_LOG(LogHPThreat, Log, TEXT("Config appliquee : MaxThreat %.1f -> %.1f, Rise %.1f -> %.1f, Fall %.1f -> %.1f"),
+		MaxThreat, Config.Threat.MaxThreat,
+		ThreatRiseRate, Config.Threat.ThreatRiseRate,
+		ThreatFallRate, Config.Threat.ThreatFallRate);
+
+	MaxThreat = Config.Threat.MaxThreat;
+	ThreatRiseRate = Config.Threat.ThreatRiseRate;
+	ThreatFallRate = Config.Threat.ThreatFallRate;
+	WeightBuildings = Config.Threat.WeightBuildings;
+	WeightPowerMW = Config.Threat.WeightPowerMW;
+	WeightPlaytimeHours = Config.Threat.WeightPlaytimeHours;
+}
+
 void AHP_ThreatSubsystem::BeginPlay()
 {
 	Super::BeginPlay();
+
+	// Avant tout le reste : la config du joueur écrase les valeurs par défaut du code.
+	ApplyConfig();
 
 	// Première grille tout de suite : sans ça, `/threat grid` renvoie « aucune cellule » pendant
 	// les deux premières secondes de partie, ce qui ressemble à un bug.

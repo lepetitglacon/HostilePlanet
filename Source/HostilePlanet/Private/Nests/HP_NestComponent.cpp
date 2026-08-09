@@ -1,5 +1,7 @@
 #include "Nests/HP_NestComponent.h"
 
+#include "Core/HP_ModConfiguration.h"
+
 #include "Nests/HP_NestBody.h"
 #include "Nests/HP_NestDirector.h"
 #include "Threat/HP_ThreatSubsystem.h"
@@ -101,9 +103,29 @@ FString UHP_NestComponent::FactionToString(EHP_NestFaction InFaction)
 	}
 }
 
+void UHP_NestComponent::ApplyConfig()
+{
+	FHP_Config Config;
+	if (!UHP_ModConfiguration::Read(this, Config))
+	{
+		// Read() a deja logue la raison. On garde les valeurs par defaut du C++.
+		return;
+	}
+
+	StrengthPerSecond = Config.Nests.StrengthPerSecond;
+	StrengthPerThreatPerSecond = Config.Nests.StrengthPerThreatPerSecond;
+	AttackThreshold = Config.Nests.AttackThreshold;
+	MaxCreaturesPerAssault = Config.Nests.MaxCreaturesPerAssault;
+	TerritoryRadius = Config.Nests.TerritoryRadius;
+}
+
 void UHP_NestComponent::BeginPlay()
 {
 	Super::BeginPlay();
+
+	// Un nid par nid : la lecture est un simple memcpy depuis le cache du ConfigManager, pas un
+	// parcours de l'arbre de config.
+	ApplyConfig();
 
 	ActiveNests.Add(this);
 	ActiveNests.RemoveAll([](const TWeakObjectPtr<UHP_NestComponent>& Weak) { return !Weak.IsValid(); });

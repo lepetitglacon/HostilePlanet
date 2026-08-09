@@ -116,8 +116,9 @@ public:
 	/**
 	 * Endort le controller d'une créature : plus d'IA, mais il reste en vie et attaché.
 	 *
-	 * On arrête la logique du cerveau **sans le détruire** — c'est la différence avec la prise en
-	 * main du siège, qui le supprimait et obligeait ensuite à recréer un controller entier.
+	 * On arrête la logique du cerveau **sans le détruire**. La prise en main du siège suit
+	 * désormais la même recette (elle détruisait le brain, ce qui imposait un controller neuf au
+	 * relâchement — la source du crash AIModule des stingers, 2026-08-09).
 	 */
 	static void SleepController(class AFGCreature* Creature);
 
@@ -714,6 +715,15 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HostilePlanet|Fauna")
 	float SweepInterval = 5.f;
 
+	/**
+	 * Écrase les réglages ci-dessus avec ceux de la config du mod (menu Mods /
+	 * FactoryGame/Configs/HostilePlanet.cfg).
+	 *
+	 * Appelée une seule fois, au BeginPlay. La config est la valeur de DÉPART, pas la vérité
+	 * permanente : les commandes de chat continuent d'écrire directement dans les UPROPERTY, et
+	 * ces overrides runtime ne sont pas persistés. Voir docs/plan_config_mod.md.
+	 */
+	void ApplyConfig();
 protected:
 	virtual void BeginPlay() override;
 	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;

@@ -1,5 +1,7 @@
 #include "Fauna/HP_FaunaDirector.h"
 
+#include "Core/HP_ModConfiguration.h"
+
 #include "Debug/HP_DebugHud.h"
 #include "BehaviorTree/BehaviorTreeComponent.h"
 #include "Perception/AIPerceptionComponent.h"
@@ -267,11 +269,42 @@ AHP_FaunaDirector* AHP_FaunaDirector::Get(const UObject* WorldContext)
 	return nullptr;
 }
 
+void AHP_FaunaDirector::ApplyConfig()
+{
+	FHP_Config Config;
+	if (!UHP_ModConfiguration::Read(this, Config))
+	{
+		// Read() a deja logue la raison. On garde les valeurs par defaut du C++.
+		return;
+	}
+
+	bVanillaSpawnEnabled = Config.Fauna.bVanillaSpawnEnabled;
+	AssaultCooldownSeconds = Config.Fauna.AssaultCooldownSeconds;
+	MaxActiveAssaults = Config.Fauna.MaxActiveAssaults;
+	AbstractDamagePerCreaturePerSecond = Config.Fauna.AbstractDamagePerCreaturePerSecond;
+	MinGamePhaseForAssaults = Config.Fauna.MinGamePhaseForAssaults;
+	AssaultSpeed = Config.Fauna.AssaultSpeed;
+
+	// La section « Performance » de la config atterrit ici : c'est le directeur de faune qui
+	// dépense l'essentiel du budget d'image du mod.
+	FrameBudgetMs = Config.Performance.FrameBudgetMs;
+	SpawnsPerFrame = Config.Performance.SpawnsPerFrame;
+	InstantiateDistance = Config.Performance.InstantiateDistance;
+	VanillaDistance = Config.Performance.VanillaDistance;
+
+	UE_LOG(LogHPFauna, Log,
+		TEXT("[HP] Config appliquee : assauts max %d, cooldown %.0f s, budget %.1f ms, instanciation %.0f cm."),
+		MaxActiveAssaults, AssaultCooldownSeconds, FrameBudgetMs, InstantiateDistance);
+}
+
 void AHP_FaunaDirector::BeginPlay()
 {
 	Super::BeginPlay();
 
-	// ⚠️ ON NE FAIT RIEN ICI, ET C'EST LE POINT. Le premier jet s'abonnait aux délégués et armait un
+	// Avant tout le reste : la config du joueur écrase les valeurs par défaut du code.
+	ApplyConfig();
+
+	// ⚠️ ON NE FAIT RIEN D'AUTRE ICI, ET C'EST LE POINT. Le premier jet s'abonnait aux délégués et armait un
 	// timer dès le BeginPlay : le jeu plantait ~5 s plus tard dans notre code, et il fallait un Ship
 	// complet par hypothèse pour savoir laquelle des trois briques en était la cause. Tant que ce
 	// crash n'est pas situé, tout démarre éteint et s'allume à la main (`/fauna on`).

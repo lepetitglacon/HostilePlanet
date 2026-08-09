@@ -19,7 +19,8 @@ class AFGCreatureController;
  * diverger les deux modes (#50).
  *
  * La séquence « bâtiments d'abord, joueur ensuite » sort du cycle de vie : notre logique tant
- * qu'il reste une cible, puis `ReleaseToVanillaAI` rend un controller neuf au jeu.
+ * qu'il reste une cible, puis `ReleaseToVanillaAI` réveille le BT du controller D'ORIGINE — jamais
+ * de controller neuf, les `UFGAction` de la créature ne survivent pas à un remplacement.
  */
 UCLASS(Abstract)
 class HOSTILEPLANET_API UHP_BuildableAttackComponent : public UActorComponent
@@ -34,11 +35,12 @@ public:
 	FVector GetMarchTarget() const { return MarchTarget; }
 
 	/**
-	 * Re-pointe les `UFGAction` d'une créature sur son controller ACTUEL.
+	 * Initialise les `UFGAction` encore vierges d'une créature sur son controller.
 	 *
-	 * ⚠️ INDISPENSABLE APRÈS TOUT REMPLACEMENT DE CONTROLLER (crash vécu 2026-08-08, pile
-	 * symbolisée) : les actions gardent un weak vers le controller qui les a initialisées, et le
-	 * jeu — comme nous — ne ré-initialise que ce qui ne l'a JAMAIS été (`HasBeenInitialized`).
+	 * Ne sert qu'à la PREMIÈRE possession : les actions gardent un weak vers le controller qui
+	 * les a initialisées, et le jeu — comme nous — ne ré-initialise JAMAIS (`HasBeenInitialized`).
+	 * C'est pour ça qu'un controller ne se remplace pas du vivant de sa créature (crashes AIModule
+	 * du 2026-08-08 et 2026-08-09) : plus personne ne détruit ni brain ni controller hors mort.
 	 */
 	static void ReinitializeCreatureActions(class AFGCreature* Creature, AController* Controller);
 
@@ -230,7 +232,7 @@ protected:
 
 	TArray<FIgnoredTarget> IgnoredTargets;
 
-	/** Le Behavior Tree a-t-il déjà été tué ? (une seule fois). */
+	/** Le Behavior Tree est-il sous notre coupe ? (stoppé + perception éteinte — jamais détruit). */
 	bool bBrainStopped = false;
 
 	/** Temps de jeu (s) du dernier coup, pour le rechargement. */

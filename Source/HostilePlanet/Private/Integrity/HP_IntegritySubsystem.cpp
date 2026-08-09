@@ -1,5 +1,7 @@
 #include "Integrity/HP_IntegritySubsystem.h"
 
+#include "Core/HP_ModConfiguration.h"
+
 #include "Siege/HP_BuildingHealthComponent.h"
 #include "Integrity/HP_IntegrityVfxComponent.h"
 #include "Debug/HP_DebugHud.h"
@@ -42,9 +44,25 @@ FName AHP_IntegritySubsystem::MakeBuildingKey(const AActor* Building)
 	return IsValid(Building) ? FName(*Building->GetPathName()) : NAME_None;
 }
 
+void AHP_IntegritySubsystem::ApplyConfig()
+{
+	FHP_Config Config;
+	if (!UHP_ModConfiguration::Read(this, Config))
+	{
+		// Read() a deja logue la raison. On garde les valeurs par defaut du C++.
+		return;
+	}
+
+	VfxVisibleDistance = Config.Performance.VfxVisibleDistance;
+	VfxMaxSimultaneous = Config.Performance.VfxMaxSimultaneous;
+}
+
 void AHP_IntegritySubsystem::BeginPlay()
 {
 	Super::BeginPlay();
+
+	// Avant tout le reste : la config du joueur ecrase les valeurs par defaut du code.
+	ApplyConfig();
 
 	// Une seule ligne, mais c'est elle qui rend le systeme observable : « 3 batiments abimes »
 	// distingue « rien n'est casse » de « la memoire ne retient rien », deux situations qui se

@@ -8,6 +8,7 @@
 #include "AI/FGCreatureController.h"
 #include "AIController.h"
 #include "BrainComponent.h"
+#include "Perception/AIPerceptionComponent.h"
 #include "FGHealthComponent.h"
 #include "FGBuildableSubsystem.h"
 #include "Buildables/FGBuildable.h"
@@ -128,18 +129,34 @@ void UHP_BuildableAttackComponent::UpdateAttack()
 		return; // pas encore possédé : on réessaiera au prochain tick
 	}
 
-	// Coupe le Behavior Tree FG, DÉFINITIVEMENT. `StopLogic` seul ne survit pas à l'aggro : un
-	// coup du joueur fait redémarrer la logique, et le BT relancé re-cible le joueur — ou pire,
-	// exécute des actions au controller périmé (crash vécu 2026-08-08). Un brain détruit ne
-	// redémarre pas : `RestartLogic` sans brain est un no-op.
-	if (!bBrainStopped)
+	// Coupe le Behavior Tree FG — SANS le détruire. Le détruire (version précédente) forçait
+	// `ReleaseToVanillaAI` à fabriquer un controller neuf, et les `UFGAction` d'une créature ne se
+	// rebranchent jamais sur un second controller : le BT vanilla finissait par exécuter une
+	// action au controller mort (crash AIModule des assauts de stingers, 2026-08-09). La règle du
+	// FaunaDirector s'applique donc jusqu'ici : le controller — brain compris — vit aussi
+	// longtemps que sa créature.
+	//
+	// `StopLogic` seul ne survit pas à l'aggro (un coup du joueur relance la logique), c'est ce
+	// qui justifiait la destruction. À la place on RÉ-ASSERTE à chaque tour : un BT relancé vit au
+	// pire un tick de notre boucle, et ses actions restent valides puisque le controller ne change
+	// plus jamais.
+	if (UBrainComponent* Brain = Controller->GetBrainComponent())
 	{
-		if (UBrainComponent* Brain = Controller->GetBrainComponent())
+		if (!bBrainStopped || Brain->IsRunning())
 		{
 			Brain->StopLogic(TEXT("HP_Siege"));
-			Brain->DestroyComponent();
 		}
+	}
+	if (!bBrainStopped)
+	{
 		bBrainStopped = true;
+
+		// Moitié perception du sommeil (même recette que SleepController) : moins de stimuli,
+		// c'est moins d'occasions pour le jeu de relancer la logique dans notre dos.
+		if (UAIPerceptionComponent* Perception = Controller->GetPerceptionComponent())
+		{
+			Perception->SetComponentTickEnabled(false);
+		}
 	}
 
 	// Prise en main de l'orientation, une seule fois : sans ça le modèle garde le regard hérité
@@ -370,27 +387,21 @@ void UHP_BuildableAttackComponent::ReleaseToVanillaAI(AFGCreatureController* Con
 	// alternerait entre les deux IA.
 	StopAttackLoop();
 
-	// Le brain du controller de siège a été DÉTRUIT (anti-redémarrage) : rendre la créature au
-	// vanilla, c'est un controller TOUT NEUF avec son BT d'usine — pas un RestartLogic sur un
-	// brain qui n'existe plus.
+	// RENDRE LA MAIN = RÉVEILLER, PAS REMPLACER. L'ancienne version détruisait ici le controller
+	// (son brain avait été détruit à la prise en main) et en spawnait un neuf via WakeController.
+	// Or `UFGAction::mController` est un TWeakObjectPtr posé UNE fois : `InitializeAction` refuse
+	// toute réinitialisation (« Action already initialized ») sans jamais le retoucher. Le BT du
+	// controller neuf exécutait donc des actions au controller null — crash AIModule du
+	// 2026-08-09, sur les stingers d'abord : leur `BPCA_MoveToFlank` passe par la VM Blueprint,
+	// qui ne tolère pas le null là où le kit 100 % natif des hogs s'en sortait.
+	//
+	// Le brain n'est désormais que STOPPÉ à la prise en main : réveiller = `RestartLogic` sur le
+	// controller D'ORIGINE, et les actions lui appartiennent pour toujours.
 	if (AFGCreature* Creature = Cast<AFGCreature>(GetOwner()))
 	{
-		// ⚠️ SEULE DESTRUCTION DE CONTROLLER QUI SUBSISTE HORS MORT DE LA CREATURE, et elle est
-		// contrainte : la prise en main du siege a DETRUIT le cerveau (anti-redemarrage du BT), et
-		// l'API du jeu n'offre aucun moyen d'en remettre un sur un controller existant. Rendre la
-		// creature au vanilla impose donc un controller neuf.
-		//
-		// Ce qui change apres le crash du 2026-08-08 : on annule d'abord toutes les actions. Une
-		// action en cours d'execution au moment ou son controller meurt est exactement la sequence
-		// qui a tue le jeu. Cela n'arrive qu'UNE fois par creature — le composant se detruit juste
-		// apres — la ou la retrogradation de forme le faisait en boucle.
+		// Une action encore en cours (la charge, pilotée à la main par le composant hog-like) ne
+		// doit pas continuer sous une IA qui ignore l'avoir lancée.
 		AHP_FaunaDirector::CancelAllActions(Creature);
-
-		if (Controller)
-		{
-			Controller->UnPossess();
-			Controller->Destroy();
-		}
 		AHP_FaunaDirector::WakeController(Creature);
 	}
 	bBrainStopped = false;

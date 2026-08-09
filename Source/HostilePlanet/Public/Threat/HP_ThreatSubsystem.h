@@ -278,6 +278,15 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HostilePlanet|Threat|Coeffs")
 	float WeightPlaytimeHours = 0.5f;
 
+	/**
+	 * Écrase les réglages ci-dessus avec ceux de la config du mod (menu Mods /
+	 * FactoryGame/Configs/HostilePlanet.cfg).
+	 *
+	 * Appelée une seule fois, au BeginPlay. La config est la valeur de DÉPART, pas la vérité
+	 * permanente : les commandes de chat continuent d'écrire directement dans les UPROPERTY,
+	 * et ces overrides runtime ne sont pas persistés.
+	 */
+	void ApplyConfig();
 
 protected:
 	// AModSubsystem exige d'appeler Super sur BeginPlay/EndPlay.

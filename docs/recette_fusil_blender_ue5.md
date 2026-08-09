@@ -202,10 +202,31 @@ toucher `/hp rifle scope rot`**, puisque le mesh est modélisé à la bonne conv
 - Pour le 1P, `AFGEquipment` a une table `mComponentNameToFirstPersonMaterials` indexée par nom
   de composant : elle doit avoir **autant d'entrées que le mesh a de slots**, sinon le remap ne
   s'applique pas du tout.
-- Retoucher le modèle : ouvrir [fbx/fusil_hp_precision.blend](fbx/fusil_hp_precision.blend),
-  modifier, ré-exporter **avec les mêmes réglages** (Forward **X**, Up **Z**,
-  *Add Leaf Bones* décoché, `apply_unit_scale` coché), puis réimporter par-dessus l'asset
-  existant (Unreal propose de le remplacer).
+- **L'export FBX par défaut de Blender ne convient PAS.** Son défaut est *Forward : −Y*, ce qui
+  ferait pivoter le fusil de 90° par rapport à notre convention canon = +X — et notre code de
+  visée s'appuie dessus. Réglages obligatoires : **Forward `X`**, **Up `Z`**, *Add Leaf Bones*
+  **décoché** (sinon des os `_end` parasites), *Apply Unit Scale* **coché**,
+  *Apply Scalings* `FBX_SCALE_NONE`, *Bake Animation* décoché.
+- **Un sommet sans aucun poids reste à la pose de repos dans UE** : la pièce part à l'origine et
+  le mesh paraît cassé. Les sommets ajoutés en mode Édition n'héritent pas toujours d'un groupe
+  — vérifier après chaque retouche (contrôlé à la révision du 2026-08-09 : 0 sommet orphelin).
+- Le tube est à **paroi simple** : les faces n'ont pas d'épaisseur, donc son intérieur est
+  constitué de *backfaces* et reste **invisible** quand l'œil est dans l'axe. Ça n'empêche pas
+  de viser (le réticule est un volume, lui est bien visible), mais il n'y a pas de vignettage
+  sombre dans le tube. Pour un intérieur opaque : ajouter un **Solidify** de 1-2 mm sur les
+  faces du tube.
+
+## Boucle de retouche du modèle
+
+1. Ouvrir [fbx/fusil_hp_precision.blend](fbx/fusil_hp_precision.blend), modifier.
+2. Ré-exporter avec les réglages ci-dessus (ou demander à Claude de le faire).
+3. **Remesurer les repères** : l'oculaire (centre de l'ouverture arrière du tube) et la bouche
+   du canon sont des valeurs de **géométrie**, pas des choix — elles bougent avec le modèle et
+   doivent être reportées dans `ScopeMountOffset` et sur les os `scope_aim` / `MuzzleSocket`.
+4. Dans l'éditeur : clic droit sur `SK_HP_PrecisionRifle` → **Reimport**. Ça rejoue l'import
+   avec les réglages enregistrés au premier coup — rien à recocher.
+5. **File → Save All**, fermer l'éditeur.
+6. `./alpakit.sh` et tester en jeu.
 
 ## Journal
 

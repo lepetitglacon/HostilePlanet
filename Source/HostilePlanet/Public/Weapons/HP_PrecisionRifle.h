@@ -206,11 +206,16 @@ protected:
 	/** Position du montage sur le mesh de l'arme (cm). Les axes de SK_Rifle_01
 	 *  sont inconnus : valeur de départ « au-dessus du récepteur », à caler en
 	 *  jeu via /hp rifle scope offset puis à figer ici. */
-	// Centre de l'OCULAIRE du mesh custom, mesuré sous Blender (l'os `scope_aim`
-	// est au même endroit). Le mesh étant modélisé canon vers +X, la rotation
-	// reste nulle : c'est tout l'intérêt d'avoir modélisé aux bonnes conventions.
+	// Centre de l'OCULAIRE du mesh custom, mesuré sous Blender sur l'ouverture
+	// ARRIÈRE du tube (l'os `scope_aim` est au même endroit). Le mesh étant
+	// modélisé canon vers +X, la rotation reste nulle : c'est tout l'intérêt
+	// d'avoir modélisé aux bonnes conventions.
+	//
+	// ⚠️ À REMESURER à chaque retouche du modèle : ces valeurs viennent de la
+	// géométrie, pas d'un choix. (Révision du 2026-08-09 : le tube retravaillé a
+	// déplacé l'oculaire de (6, 0, 11.5) à (-6.71, 0, 8.93).)
 	UPROPERTY(EditDefaultsOnly, Category = "Scope")
-	FVector ScopeMountOffset = FVector(6.0f, 0.0f, 11.5f);
+	FVector ScopeMountOffset = FVector(-6.71f, 0.0f, 8.93f);
 
 	/** Orientation du montage (degrés), même logique de calage en jeu. */
 	UPROPERTY(EditDefaultsOnly, Category = "Scope")

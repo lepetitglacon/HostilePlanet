@@ -937,6 +937,15 @@ void AHP_FaunaDirector::ApplyMovementComponentForForm(AFGCreature* Creature, EHP
 		Move->StopMovementImmediately();
 		Move->SetMovementMode(MOVE_None);
 		Move->SetComponentTickEnabled(false); // c'est CE tick qui coûte les ~150 µs par mob
+
+		// MICRO-OPTIMISATION : déplacer une capsule qui génère des overlaps oblige le moteur à
+		// recalculer, à chaque pas, qui entre et qui sort de qui. Un mob Visual n'a aucun
+		// comportement d'overlap — il est dessiné et il se fait tirer dessus, c'est tout. Les
+		// TRACES (visée, projectiles) ne passent pas par là : elles restent intactes.
+		if (UCapsuleComponent* Capsule = Creature->GetCapsuleComponent())
+		{
+			Capsule->SetGenerateOverlapEvents(false);
+		}
 	}
 	else
 	{
@@ -944,6 +953,10 @@ void AHP_FaunaDirector::ApplyMovementComponentForForm(AFGCreature* Creature, EHP
 		if (Move->MovementMode == MOVE_None)
 		{
 			Move->SetMovementMode(MOVE_Walking);
+		}
+		if (UCapsuleComponent* Capsule = Creature->GetCapsuleComponent())
+		{
+			Capsule->SetGenerateOverlapEvents(true);
 		}
 	}
 }
@@ -956,6 +969,11 @@ FVector AHP_FaunaDirector::StepDirectMotion(AFGCreature* Creature, uint64 MobId,
 	{
 		return FVector::ZeroVector;
 	}
+
+	// Compteur dédié : son rapport au nombre de pas EST le coût réel d'un mob Visual par frame,
+	// celui que `VisualCostMs` doit refléter (`/fauna budget auto`).
+	FHP_ScopedPerfTimer MotionTimer(PerfCounters.MotionSec);
+	++PerfCounters.MotionSteps;
 
 	FHP_VisualMotion& Motion = VisualMotion.FindOrAdd(MobId);
 
@@ -997,18 +1015,22 @@ FVector AHP_FaunaDirector::StepDirectMotion(AFGCreature* Creature, uint64 MobId,
 		Position.Z = FMath::FInterpTo(Position.Z, Motion.GroundZ + HalfHeight, DeltaSeconds, 8.f);
 	}
 
-	// Sans sweep : aucune requête de collision. C'est TOUT l'intérêt — la séparation est déjà
-	// assurée par les boids, et le mob reste touchable (sa capsule bouge avec lui).
-	Creature->SetActorLocation(Position, /*bSweep=*/false, nullptr, ETeleportType::TeleportPhysics);
-
 	// Le mob regarde où il va (yaw seul : un quadrupède ne se penche pas).
 	const FVector Flat(Motion.Velocity.X, Motion.Velocity.Y, 0.f);
-	if (!Flat.IsNearlyZero())
-	{
-		const FRotator Current = Creature->GetActorRotation();
-		const FRotator Wanted(0.f, Flat.Rotation().Yaw, 0.f);
-		Creature->SetActorRotation(FMath::RInterpTo(Current, Wanted, DeltaSeconds, 6.f));
-	}
+	const FRotator Current = Creature->GetActorRotation();
+	const FRotator Rotation = Flat.IsNearlyZero()
+		? Current
+		: FMath::RInterpTo(Current, FRotator(0.f, Flat.Rotation().Yaw, 0.f), DeltaSeconds, 6.f);
+
+	// ⚠️ UN SEUL APPEL pour la position ET la rotation. Deux appels séparés, c'est deux mises à
+	// jour de transform par mob et par frame — donc deux propagations vers le mesh squelettique
+	// enfant, deux invalidations de bounds. À 500 mobs à 60 fps, ça fait 60 000 transforms de trop
+	// par seconde pour un résultat identique.
+	//
+	// Sans sweep : aucune requête de collision. C'est TOUT l'intérêt — la séparation est déjà
+	// assurée par les boids, et le mob reste touchable (sa capsule bouge avec lui).
+	Creature->SetActorLocationAndRotation(Position, Rotation,
+		/*bSweep=*/false, nullptr, ETeleportType::TeleportPhysics);
 
 	return Motion.Velocity;
 }

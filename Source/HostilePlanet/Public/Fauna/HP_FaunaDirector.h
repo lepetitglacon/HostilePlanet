@@ -363,7 +363,23 @@ public:
 		double SteerSec = 0.0;   // SteerTick entier (collecte + boids + application)
 		double BoidsSec = 0.0;   // les passes HP_FaunaSteering::Steer seules
 		uint64 BoidsAgents = 0;  // agents pilotés, cumulés — coût/agent = BoidsSec/BoidsAgents
+
+		/**
+		 * `StepDirectMotion` seul, et le nombre de mobs déplacés. Leur rapport EST le coût réel
+		 * d'un mob Visual par frame — celui que `VisualCostMs` est censé refléter. C'est ce qui
+		 * permet à `/fauna budget auto` de recaler le budget sur la mesure au lieu d'un pari.
+		 */
+		double MotionSec = 0.0;
+		uint64 MotionSteps = 0;
 	};
+
+	/** Coût réel (ms) d'un mob Visual par frame, mesuré. 0 si rien n'a encore bougé en direct. */
+	static float GetMeasuredVisualCostMs()
+	{
+		return PerfCounters.MotionSteps > 0
+			? static_cast<float>(PerfCounters.MotionSec * 1000.0 / PerfCounters.MotionSteps)
+			: 0.f;
+	}
 
 	/** Totaux cumulés depuis le dernier reset. Le banc échantillonne des DELTAS. */
 	static const FPerfCounters& GetPerfCounters() { return PerfCounters; }

@@ -47,6 +47,12 @@ class UCommandSender;
  *                            par le director (SetActorLocation sans sweep, sol trace a 1 Hz) au
  *                            lieu de passer par le CharacterMovementComponent. `off` rend le
  *                            comportement d'origine — c'est l'A/B qui chiffre le gain
+ *   /fauna budget [<ms> | visual <ms> | vanilla <ms> | auto | reset]
+ *                            l'enveloppe qui decide COMBIEN de mobs se materialisent. Sans
+ *                            argument : ce que le budget croit payer, ce qu'il paie VRAIMENT, et
+ *                            le plafond qui en decoule. `auto` recale le cout Visual sur la mesure
+ *                            — la reponse au piege de #83 (un budget devine ment tot ou tard).
+ *                            ⚠️ Ce reglage FIXE LA TAILLE DES HORDES : plafond = budget / cout.
  *   /fauna on | off          allume l'inventaire des spawners (delegues + balayage 5 s)
  *   /fauna sweep             UN balayage d'inventaire, tout de suite
  *   /fauna pop [on|off]      filet : met la population des spawners a 0 (secondaire, voir #69)
@@ -94,6 +100,7 @@ private:
 	EExecutionStatus HandleNoCollide(UCommandSender* Sender, const TArray<FString>& Arguments);
 	EExecutionStatus HandleCorpses(UCommandSender* Sender, const TArray<FString>& Arguments);
 	EExecutionStatus HandleDirectMove(UCommandSender* Sender, const TArray<FString>& Arguments);
+	EExecutionStatus HandleBudget(UCommandSender* Sender, const TArray<FString>& Arguments);
 	EExecutionStatus HandleKill(UCommandSender* Sender, const TArray<FString>& Arguments);
 	EExecutionStatus HandleLoot(UCommandSender* Sender, const TArray<FString>& Arguments);
 	EExecutionStatus HandleBench(UCommandSender* Sender, const TArray<FString>& Arguments);

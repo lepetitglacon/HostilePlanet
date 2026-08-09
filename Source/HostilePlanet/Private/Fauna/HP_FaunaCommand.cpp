@@ -33,6 +33,7 @@ EExecutionStatus AHP_FaunaCommand::ExecuteCommand_Implementation(UCommandSender*
 	if (SubCommand == TEXT("nocollide")) return HandleNoCollide(Sender, Arguments);
 	if (SubCommand == TEXT("corpses")) return HandleCorpses(Sender, Arguments);
 	if (SubCommand == TEXT("directmove")) return HandleDirectMove(Sender, Arguments);
+	if (SubCommand == TEXT("budget")) return HandleBudget(Sender, Arguments);
 
 	Sender->SendChatMessage(TEXT("Usage : /fauna bench <n> [r_m] [noai|nomove|noanim|nocollision|notick|static ...] | kill [rayon_m] | loot clean [rayon_m] | vanilla [on|off] | list | groups [on|off|cull <n>] | window [on|off] | steer [off] | nocollide [on|off] | corpses [<s>|off|clean] | on | off | sweep | pop [on|off] | diag"), FLinearColor::Yellow);
 	return EExecutionStatus::BAD_ARGUMENTS;
@@ -66,6 +67,124 @@ EExecutionStatus AHP_FaunaCommand::HandleNoCollide(UCommandSender* Sender, const
 	Sender->SendChatMessage(bOff
 		? TEXT("Collision mob<->mob COUPEE : ils se traversent, les tirs les touchent toujours. Regarde les fps.")
 		: TEXT("Collision mob<->mob retablie."), FLinearColor::Green);
+	return EExecutionStatus::COMPLETED;
+}
+
+EExecutionStatus AHP_FaunaCommand::HandleBudget(UCommandSender* Sender, const TArray<FString>& Arguments)
+{
+	AHP_FaunaDirector* Fauna = AHP_FaunaDirector::Get(this);
+	if (!Fauna)
+	{
+		Sender->SendChatMessage(TEXT("Director de faune introuvable."), FLinearColor::Red);
+		return EExecutionStatus::UNCOMPLETED;
+	}
+
+	// L'ETAT : ce que le budget CROIT payer, ce qu'il paie VRAIMENT, et le plafond qui en decoule.
+	// C'est cette confrontation qui a revele le facteur 38 (#83) — elle merite d'etre a une
+	// commande de distance, pas d'un depouillement de CSV.
+	const auto Report = [&]()
+	{
+		const float Measured = AHP_FaunaDirector::GetMeasuredVisualCostMs();
+		const float Cap = Fauna->VisualCostMs > 0.f ? Fauna->FrameBudgetMs / Fauna->VisualCostMs : 0.f;
+
+		Sender->SendChatMessage(FString::Printf(
+			TEXT("budget %.1f ms | visual %.4f ms -> plafond %.0f mobs | vanilla %.3f ms -> %.0f mobs"),
+			Fauna->FrameBudgetMs, Fauna->VisualCostMs, Cap,
+			Fauna->VanillaCostMs,
+			Fauna->VanillaCostMs > 0.f ? Fauna->FrameBudgetMs / Fauna->VanillaCostMs : 0.f),
+			FLinearColor::White);
+
+		if (Measured > 0.f)
+		{
+			const float Ratio = Fauna->VisualCostMs / Measured;
+			Sender->SendChatMessage(FString::Printf(
+				TEXT("visual MESURE : %.4f ms/mob/frame (le budget est %.1fx %s) -> /fauna budget auto"),
+				Measured, Ratio >= 1.f ? Ratio : 1.f / Ratio,
+				Ratio >= 1.f ? TEXT("trop prudent") : TEXT("TROP OPTIMISTE")),
+				Ratio >= 1.f ? FLinearColor::Yellow : FLinearColor::Red);
+		}
+		else
+		{
+			Sender->SendChatMessage(
+				TEXT("visual MESURE : rien encore — il faut des mobs Visual en mouvement direct."),
+				FLinearColor::Gray);
+		}
+	};
+
+	if (Arguments.Num() < 2)
+	{
+		Report();
+		return EExecutionStatus::COMPLETED;
+	}
+
+	// `auto` : le budget se recale sur SA PROPRE MESURE. C'est la reponse au piege de #83 — une
+	// valeur devinee ment tot ou tard, une valeur mesuree se corrige toute seule.
+	if (Arguments[1].Equals(TEXT("auto"), ESearchCase::IgnoreCase))
+	{
+		const float Measured = AHP_FaunaDirector::GetMeasuredVisualCostMs();
+		if (Measured <= 0.f)
+		{
+			Sender->SendChatMessage(
+				TEXT("Rien a mesurer : lance une vague avec /fauna directmove on, puis reessaie."),
+				FLinearColor::Red);
+			return EExecutionStatus::UNCOMPLETED;
+		}
+
+		const float Old = Fauna->VisualCostMs;
+		Fauna->VisualCostMs = Measured;
+		Sender->SendChatMessage(FString::Printf(
+			TEXT("visual %.4f -> %.4f ms (mesure). Plafond : %.0f -> %.0f mobs."),
+			Old, Measured,
+			Old > 0.f ? Fauna->FrameBudgetMs / Old : 0.f, Fauna->FrameBudgetMs / Measured),
+			FLinearColor::Green);
+		return EExecutionStatus::COMPLETED;
+	}
+
+	// `reset` : les compteurs repartent de zero, pour mesurer une configuration precise.
+	if (Arguments[1].Equals(TEXT("reset"), ESearchCase::IgnoreCase))
+	{
+		AHP_FaunaDirector::ResetPerfCounters();
+		Sender->SendChatMessage(TEXT("Compteurs de perf remis a zero."), FLinearColor::Green);
+		return EExecutionStatus::COMPLETED;
+	}
+
+	// /fauna budget visual <ms> | vanilla <ms>
+	if (Arguments.Num() >= 3)
+	{
+		const float Value = FCString::Atof(*Arguments[2]);
+		if (Value <= 0.f)
+		{
+			Sender->SendChatMessage(TEXT("Valeur attendue > 0."), FLinearColor::Red);
+			return EExecutionStatus::BAD_ARGUMENTS;
+		}
+
+		if (Arguments[1].Equals(TEXT("visual"), ESearchCase::IgnoreCase))
+		{
+			Fauna->VisualCostMs = Value;
+		}
+		else if (Arguments[1].Equals(TEXT("vanilla"), ESearchCase::IgnoreCase))
+		{
+			Fauna->VanillaCostMs = Value;
+		}
+		else
+		{
+			Sender->SendChatMessage(TEXT("Usage : /fauna budget [<ms> | visual <ms> | vanilla <ms> | auto | reset]"), FLinearColor::Red);
+			return EExecutionStatus::BAD_ARGUMENTS;
+		}
+		Report();
+		return EExecutionStatus::COMPLETED;
+	}
+
+	// /fauna budget <ms> -> l'enveloppe elle-meme.
+	const float Budget = FCString::Atof(*Arguments[1]);
+	if (Budget <= 0.f)
+	{
+		Sender->SendChatMessage(TEXT("Usage : /fauna budget [<ms> | visual <ms> | vanilla <ms> | auto | reset]"), FLinearColor::Red);
+		return EExecutionStatus::BAD_ARGUMENTS;
+	}
+
+	Fauna->FrameBudgetMs = Budget;
+	Report();
 	return EExecutionStatus::COMPLETED;
 }
 

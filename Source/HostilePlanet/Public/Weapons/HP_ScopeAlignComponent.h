@@ -40,6 +40,11 @@ public:
 	 *  restaure la pose d'origine et se coupe, sinon l'arme reviendrait d'un coup. */
 	void StopAlign();
 
+	/** Allume/éteint le tick du composant avec l'équipement de l'arme. Le tick
+	 *  porte la transition de visée ET le recul — ce dernier devant fonctionner
+	 *  en tir de hanche, il ne peut pas être lié à la seule visée. */
+	void SetEquipped(bool bEquipped);
+
 	float GetEyeDistance() const { return EyeDistance; }
 
 	/** Distance œil-oculaire, bornée : sous ~12 cm le near clip d'UE (~10 cm)

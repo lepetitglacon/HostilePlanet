@@ -241,6 +241,50 @@ EExecutionStatus AHP_PingCommand::HandleRifle(UCommandSender* Sender, const TArr
 		return HandleRifleScope(Sender, Arguments, Player);
 	}
 
+	// /hp rifle recoil [pitch|yaw|time|shake N] : reglage du recul et de la
+	// secousse. Reglage de RESSENTI, donc a tatonner en jeu.
+	if (Arguments.Num() >= 2 && Arguments[1].Equals(TEXT("recoil"), ESearchCase::IgnoreCase))
+	{
+		AHP_PrecisionRifle* Rifle = FindEquippedRifle(Player);
+		if (!Rifle)
+		{
+			Sender->SendChatMessage(
+				TEXT("Aucun fusil de precision equipe (glisse-le dans un slot de main)."),
+				FLinearColor::Yellow);
+			return EExecutionStatus::UNCOMPLETED;
+		}
+
+		if (Arguments.Num() >= 4)
+		{
+			const FString What = Arguments[2].ToLower();
+			float V = 0.0f;
+			if (!ParseFloatArg(Arguments[3], V))
+			{
+				Sender->SendChatMessage(TEXT("Valeur invalide : un nombre attendu."), FLinearColor::Red);
+				return EExecutionStatus::BAD_ARGUMENTS;
+			}
+
+			if      (What == TEXT("pitch")) { Rifle->SetRecoilPitch(V); }
+			else if (What == TEXT("yaw"))   { Rifle->SetRecoilYaw(V); }
+			else if (What == TEXT("time"))  { Rifle->SetRecoilDuration(V); }
+			else if (What == TEXT("shake")) { Rifle->SetRecoilShake(V); }
+			else
+			{
+				Sender->SendChatMessage(
+					TEXT("Usage : /hp rifle recoil [pitch|yaw|time|shake] N"), FLinearColor::Yellow);
+				return EExecutionStatus::BAD_ARGUMENTS;
+			}
+		}
+
+		Sender->SendChatMessage(FString::Printf(
+			TEXT("recoil: pitch %.2f deg | yaw %.2f deg | time %.2f s | shake %.2f deg"),
+			Rifle->GetRecoilPitch(), Rifle->GetRecoilYaw(),
+			Rifle->GetRecoilDuration(), Rifle->GetRecoilShake()), FLinearColor::Green);
+		Sender->SendChatMessage(
+			TEXT("Reglage : /hp rifle recoil [pitch|yaw|time|shake] N"), FLinearColor::White);
+		return EExecutionStatus::COMPLETED;
+	}
+
 	// /hp rifle grip [offset X Y Z | rot P Y R] : place l'arme DANS la main.
 	// La pose de main vient de AE_Rifle, calibree pour le fusil vanilla ; notre
 	// mesh a sa propre poignee, donc on cale a l'oeil en jeu.

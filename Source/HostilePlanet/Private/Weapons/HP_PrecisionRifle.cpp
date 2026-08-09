@@ -4,6 +4,7 @@
 #include "Weapons/HP_ScopeAlignComponent.h"
 
 #include "CharacterAnimationTypes.h"
+#include "Equipment/FGAmmoType.h"
 #include "FGCameraModifierLimitFOV.h"
 #include "FGCharacterPlayer.h"
 #include "FGPlayerControllerBase.h"
@@ -551,6 +552,81 @@ void AHP_PrecisionRifle::Equip(AFGCharacterPlayer* character)
 	}
 
 	ApplyGripTransform();
+
+	// Allume le tick du composant : il porte le recul, qui doit fonctionner dès le
+	// tir de hanche et pas seulement en visée.
+	if (ScopeAlignComponent)
+	{
+		ScopeAlignComponent->SetEquipped(true);
+	}
+}
+
+void AHP_PrecisionRifle::PlayFireEffect_Implementation(UFGAmmoType* AmmoTypeObject)
+{
+	Super::PlayFireEffect_Implementation(AmmoTypeObject);
+
+	// Recul et secousse sont de la CAMÉRA : joueur local uniquement.
+	if (!IsLocalInstigator())
+	{
+		return;
+	}
+
+	// Relance le cycle depuis zéro (un tir pendant un recul en cours l'écrase
+	// plutôt que de s'y ajouter — sinon deux tirs rapprochés enverraient la visée
+	// au plafond).
+	mRecoilElapsed = 0.0f;
+	mRecoilRandomYaw = FMath::FRandRange(-RecoilYaw, RecoilYaw);
+}
+
+void AHP_PrecisionRifle::TickRecoil(float DeltaSeconds)
+{
+	if (mRecoilElapsed < 0.0f)
+	{
+		return;
+	}
+
+	AFGCharacterPlayer* Character = GetInstigatorCharacter();
+	APlayerController* PC = Character ? Cast<APlayerController>(Character->GetController()) : nullptr;
+	if (!PC)
+	{
+		mRecoilElapsed = -1.0f;
+		return;
+	}
+
+	mRecoilElapsed += DeltaSeconds;
+	const float T = (RecoilDuration > KINDA_SMALL_NUMBER)
+		? FMath::Clamp(mRecoilElapsed / RecoilDuration, 0.0f, 1.0f) : 1.0f;
+
+	// Courbe du recul : sin(pi*T) monte vite et redescend a zero — le canon se
+	// cabre puis revient. L'arme n'emporte donc PAS la visee du joueur.
+	const float Envelope = FMath::Sin(PI * T);
+	// Secousse : oscillation rapide qui s'eteint avec (1-T).
+	const float Shake = FMath::Sin(T * 55.0f) * (1.0f - T);
+
+	const float TargetPitch = RecoilPitch * Envelope + RecoilShake * Shake;
+	const float TargetYaw = mRecoilRandomYaw * Envelope + RecoilShake * 0.5f * Shake;
+
+	// On applique le DELTA par rapport a ce qui est deja en place : la rotation de
+	// controle appartient au joueur, on ne fait que la decaler temporairement.
+	const float DeltaPitch = TargetPitch - mRecoilAppliedPitch;
+	const float DeltaYaw = TargetYaw - mRecoilAppliedYaw;
+
+	FRotator Rot = PC->GetControlRotation();
+	Rot.Pitch += DeltaPitch;   // + = vers le haut
+	Rot.Yaw += DeltaYaw;
+	PC->SetControlRotation(Rot);
+
+	mRecoilAppliedPitch = TargetPitch;
+	mRecoilAppliedYaw = TargetYaw;
+
+	if (T >= 1.0f)
+	{
+		// Fin de cycle : l'enveloppe vaut 0, donc l'offset applique est nul et la
+		// visee est exactement revenue d'ou elle venait.
+		mRecoilElapsed = -1.0f;
+		mRecoilAppliedPitch = 0.0f;
+		mRecoilAppliedYaw = 0.0f;
+	}
 }
 
 void AHP_PrecisionRifle::ApplyGripTransform()
@@ -584,6 +660,15 @@ void AHP_PrecisionRifle::UnEquip()
 	if (mIsScoped)
 	{
 		ExitScope();
+	}
+
+	// Arme rangée : plus de recul à faire avancer, on coupe le tick.
+	mRecoilElapsed = -1.0f;
+	mRecoilAppliedPitch = 0.0f;
+	mRecoilAppliedYaw = 0.0f;
+	if (ScopeAlignComponent)
+	{
+		ScopeAlignComponent->SetEquipped(false);
 	}
 
 	Super::UnEquip();
@@ -745,14 +830,18 @@ void AHP_PrecisionRifle::ApplyScopeBlend(float Alpha)
 
 	if (APlayerCameraManager* CamManager = mScopeCameraManager.Get())
 	{
+		// LES DEUX MECANISMES, vers la MEME valeur. Le modificateur du jeu est le
+		// chemin « propre », mais rien ne garantit qu'il l'emporte sur le FOV
+		// scaling des options FG ; le verrou direct, lui, est deterministe. Viser
+		// la meme valeur avec les deux ne peut pas se contredire, et evite un
+		// aller-retour de diagnostic pour savoir lequel gagne. La sortie relache
+		// les deux (ResetTargetFOV + UnlockFOV).
 		if (UFGCameraModifierLimitFOV* Modifier = mScopeFOVModifier.Get())
 		{
 			Modifier->SetTargetFOV(BlendedFOV);
 		}
-		else if (mUsedDirectFOVLock)
-		{
-			CamManager->SetFOV(BlendedFOV);
-		}
+		CamManager->SetFOV(BlendedFOV);
+		mUsedDirectFOVLock = true;
 	}
 }
 

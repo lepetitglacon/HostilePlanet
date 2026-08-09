@@ -50,7 +50,32 @@ public:
 	virtual void Equip(AFGCharacterPlayer* character) override;
 	virtual void UnEquip() override;
 	virtual void UpdateDispersion(float DeltaSeconds) override;
+	/** Le hook de RETOUR de tir du jeu — appelé serveur ET clients, c'est donc
+	 *  le bon endroit pour le recul et la secousse (contrairement au tir
+	 *  lui-même, qui ne part que côté autorité). */
+	virtual void PlayFireEffect_Implementation(class UFGAmmoType* AmmoTypeObject) override;
 	// End AFGWeapon interface
+
+	/**
+	 * Fait avancer le recul d'une frame. Appelé par UHP_ScopeAlignComponent, qui
+	 * tick désormais tant que l'arme est équipée (et plus seulement en visée).
+	 *
+	 * Le recul est appliqué en DELTA sur la rotation de contrôle : la courbe part
+	 * de zéro et y revient, donc le net est nul et la visée du joueur n'est pas
+	 * volée. C'est aussi ce qui garde « réticule = impact » vrai, puisque le tir
+	 * part de la caméra.
+	 */
+	void TickRecoil(float DeltaSeconds);
+
+	// --- Réglage live du recul (/hp rifle recoil ...) ---------------------
+	float GetRecoilPitch() const { return RecoilPitch; }
+	float GetRecoilYaw() const { return RecoilYaw; }
+	float GetRecoilDuration() const { return RecoilDuration; }
+	float GetRecoilShake() const { return RecoilShake; }
+	void SetRecoilPitch(float V) { RecoilPitch = FMath::Clamp(V, 0.0f, 20.0f); }
+	void SetRecoilYaw(float V) { RecoilYaw = FMath::Clamp(V, 0.0f, 10.0f); }
+	void SetRecoilDuration(float V) { RecoilDuration = FMath::Clamp(V, 0.02f, 1.0f); }
+	void SetRecoilShake(float V) { RecoilShake = FMath::Clamp(V, 0.0f, 5.0f); }
 
 	// Begin AFGEquipment interface
 	virtual void HandleDefaultEquipmentActionEvent(
@@ -253,6 +278,24 @@ protected:
 	UPROPERTY(EditDefaultsOnly, Category = "Scope")
 	bool bScopeIsPartOfWeaponMesh = true;
 
+	// --- Recul ------------------------------------------------------------
+	/** Cabrage vers le haut, en degrés, au sommet du recul. */
+	UPROPERTY(EditDefaultsOnly, Category = "Recoil")
+	float RecoilPitch = 2.2f;
+
+	/** Écart latéral maximal (degrés), tiré au hasard à chaque coup — un recul
+	 *  strictement vertical fait « mécanique ». */
+	UPROPERTY(EditDefaultsOnly, Category = "Recoil")
+	float RecoilYaw = 0.5f;
+
+	/** Durée totale du cycle monter-redescendre (s). Bolt-action : lent. */
+	UPROPERTY(EditDefaultsOnly, Category = "Recoil")
+	float RecoilDuration = 0.22f;
+
+	/** Amplitude de la secousse haute fréquence surimposée (degrés). */
+	UPROPERTY(EditDefaultsOnly, Category = "Recoil")
+	float RecoilShake = 0.35f;
+
 	/** Décalage du mesh de l'arme DANS la main (cm et degrés), relatif au socket
 	 *  hand_rSocket. Valeurs calées en jeu le 2026-08-09 via /hp rifle grip. */
 	UPROPERTY(EditDefaultsOnly, Category = "Mesh")
@@ -325,6 +368,14 @@ private:
 	void ReleaseScopeCamera();
 
 	bool mIsScoped = false;
+
+	/** Temps écoulé dans le cycle de recul, et l'offset DÉJÀ appliqué à la
+	 *  rotation de contrôle — c'est en retirant cet offset qu'on garantit un net
+	 *  nul en fin de cycle. */
+	float mRecoilElapsed = -1.0f;
+	float mRecoilRandomYaw = 0.0f;
+	float mRecoilAppliedPitch = 0.0f;
+	float mRecoilAppliedYaw = 0.0f;
 
 	/** FOV du joueur juste avant la visée (pour le ratio de sensibilité). */
 	float mPreScopeFOV = 90.0f;

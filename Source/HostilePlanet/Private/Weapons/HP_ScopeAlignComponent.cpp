@@ -53,6 +53,20 @@ void UHP_ScopeAlignComponent::StartAlign()
 	SetComponentTickEnabled(true);
 }
 
+void UHP_ScopeAlignComponent::SetEquipped(bool bEquipped)
+{
+	// Le tick porte DEUX choses : la transition de visée et le recul. Le recul
+	// devant marcher en tir de hanche, le tick tourne tant que l'arme est en main.
+	SetComponentTickEnabled(bEquipped);
+
+	if (!bEquipped)
+	{
+		bAligning = false;
+		mAlpha = 0.0f;
+		mTargetAlpha = 0.0f;
+	}
+}
+
 void UHP_ScopeAlignComponent::StopAlign()
 {
 	if (!bAligning)
@@ -96,6 +110,16 @@ void UHP_ScopeAlignComponent::TickComponent(float DeltaTime, ELevelTick TickType
 		return;
 	}
 
+	// Le recul vit sa vie qu'on soit en visée ou non : il doit donc passer AVANT
+	// toutes les sorties anticipées ci-dessous.
+	Rifle->TickRecoil(DeltaTime);
+
+	// Hors transition et hors visée, il n'y a plus rien à faire.
+	if (!bAligning)
+	{
+		return;
+	}
+
 	USkeletalMeshComponent* RifleMesh = Rifle->GetRifleMesh();
 	USceneComponent* AimPoint = Rifle->GetAimPoint();
 	if (!RifleMesh || !AimPoint)
@@ -125,7 +149,8 @@ void UHP_ScopeAlignComponent::TickComponent(float DeltaTime, ELevelTick TickType
 	{
 		RifleMesh->SetRelativeTransform(mSavedRelativeTransform);
 		bAligning = false;
-		SetComponentTickEnabled(false);
+		// On NE coupe PAS le tick : il porte aussi le recul, qui doit fonctionner
+		// en tir de hanche. C'est UnEquip qui l'arrête.
 		Rifle->OnScopeBlendFinished();
 		return;
 	}

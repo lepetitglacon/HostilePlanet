@@ -8,7 +8,8 @@ UHP_AmmoDescriptor::UHP_AmmoDescriptor()
 {
 	mDisplayName = FText::FromString(TEXT("Munition de tourelle"));
 	mDescription = FText::FromString(
-		TEXT("Consommee par les tourelles a chaque tir. Se produit depuis la Poudre, ou en recyclant les douilles ejectees."));
+		TEXT("Une douille rechargee de poudre noire. Chaque tir la consomme et rend la douille : ")
+		TEXT("seule la poudre part en fumee."));
 	mAbbreviatedDisplayName = FText::FromString(TEXT("Munition"));
 
 	// Consommable de masse qui transite sur convoyeur : gros stack, comme la douille qu'elle redevient.

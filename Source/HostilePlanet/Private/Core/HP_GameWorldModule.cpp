@@ -8,6 +8,7 @@
 #include "Integrity/HP_RepairCommand.h"
 #include "Turrets/HP_TurretCommand.h"
 #include "Turrets/HP_TurretSchematic.h"
+#include "Turrets/HP_ComponentsSchematic.h"
 #include "Chat/HP_HistoryCommand.h"
 #include "Nests/HP_NestCommand.h"
 #include "Nests/HP_NestSchematic.h"
@@ -53,6 +54,10 @@ UHP_GameWorldModule::UHP_GameWorldModule()
 	// qu'elle produit (AutoRegisterSchematicReferences). D'où une seule ligne pour toute la chaîne
 	// Schematic -> Recipe -> Descriptor -> Buildable de la tourelle.
 	mSchematics.Add(UHP_TurretSchematic::StaticClass());
+
+	// Les COMPOSANTS de défense (canon, douilles, munitions, #58) ont leur propre milestone, à part
+	// de celui du bâtiment : la tourelle va être retravaillée, l'économie des munitions non.
+	mSchematics.Add(UHP_ComponentsSchematic::StaticClass());
 
 	// Kit de maintenance (#46) : meme chaine automatique, Schematic -> Recipe -> Descriptor.
 	mSchematics.Add(UHP_MaintenanceKitSchematic::StaticClass());

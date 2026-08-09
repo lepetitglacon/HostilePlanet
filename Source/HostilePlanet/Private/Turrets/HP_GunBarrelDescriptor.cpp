@@ -8,7 +8,7 @@ UHP_GunBarrelDescriptor::UHP_GunBarrelDescriptor()
 {
 	mDisplayName = FText::FromString(TEXT("Canon de tourelle"));
 	mDescription = FText::FromString(
-		TEXT("Tube d'acier usine pour le tir soutenu. Deux par tourelle."));
+		TEXT("Tube d'acier usine pour encaisser le tir soutenu. Piece maitresse de toute arme automatique."));
 	mAbbreviatedDisplayName = FText::FromString(TEXT("Canon"));
 
 	// Pièce mécanique : stack standard des parts.

@@ -8,7 +8,8 @@ UHP_CasingDescriptor::UHP_CasingDescriptor()
 {
 	mDisplayName = FText::FromString(TEXT("Douille vide"));
 	mDescription = FText::FromString(
-		TEXT("Ejectee par les tourelles a chaque tir. Se recycle en munition (Douille + Poudre)."));
+		TEXT("Etui en cuivre, ejecte a chaque tir et rechargeable indefiniment. En fabriquer du neuf ")
+		TEXT("ne sert qu'a remplacer les pertes."));
 	mAbbreviatedDisplayName = FText::FromString(TEXT("Douille"));
 
 	// Solide, gros stack (500) : consommable de masse qui transite sur convoyeur.

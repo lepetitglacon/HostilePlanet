@@ -228,6 +228,9 @@ namespace
 			{ TEXT("Test boids"), TEXT("fauna steer"), TEXT("fauna steer off"),
 				TEXT("Pilote les creatures bench 'noai' vers toi"),
 				SubsystemSwitch(&AHP_FaunaDirector::IsSteerTestActive) },
+			{ TEXT("Spawners x-ray"), TEXT("fauna xray on"), TEXT("fauna xray off"),
+				TEXT("Mat magenta par groupe resident, visible A TRAVERS les murs (grottes comprises)"),
+				SubsystemSwitch(&AHP_FaunaDirector::IsSpawnerXRayEnabled) },
 		},
 		{
 			{ TEXT("Lister"),      TEXT("fauna list") },

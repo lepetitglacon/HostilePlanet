@@ -26,6 +26,8 @@
 #include "FGItemPickup.h" // le butin au sol, pour loot clean
 
 #include "Components/SkeletalMeshComponent.h"
+#include "Components/LineBatchComponent.h" // calque du corridor (/wave debug) — DrawDebug* est mort en Shipping
+#include "NavigationSystem.h" // corridor d'approche des assauts : l'appel navmesh unique
 #include "FGPlayerController.h" // Server_SpawnAttentionPingActor : le vrai ping du jeu
 #include "GameFramework/Controller.h" // possession/dépossession des mobs Vanilla
 #include "GameFramework/PlayerController.h" // positions des joueurs pour les fenêtres
@@ -103,9 +105,14 @@ namespace
 	 * Les deux disparaîtront ensemble en #74, quand le director absorbera les vagues ; factoriser
 	 * maintenant créerait une dépendance du director vers un système qu'on est en train de démonter.
 	 *
-	 * On part de très haut et on descend très bas : le point demandé peut être sous le terrain.
+	 * `UpMarginCm` dit d'où la trace PART au-dessus du point demandé — et ce n'est pas un détail :
+	 * partir de très haut (défaut, 200 m) trouve « le premier sol depuis le ciel », c'est-à-dire la
+	 * SURFACE. Pour un point dont le Z fait autorité (l'ancre d'un spawner de GROTTE), il faut une
+	 * marge courte : partie 200 m au-dessus, la trace touchait la surface et matérialisait les
+	 * araignées de la grotte sur le toit de la base (vécu 2026-08-09).
 	 */
-	FVector ProjectToGround(const UWorld* World, const FVector& Location, bool& bOutFoundGround)
+	FVector ProjectToGround(const UWorld* World, const FVector& Location, bool& bOutFoundGround,
+		float UpMarginCm = 20000.f)
 	{
 		bOutFoundGround = false;
 		if (!World)
@@ -114,7 +121,7 @@ namespace
 		}
 
 		FHitResult GroundHit;
-		const FVector TraceStart = Location + FVector(0.f, 0.f, 20000.f);
+		const FVector TraceStart = Location + FVector(0.f, 0.f, UpMarginCm);
 		const FVector TraceEnd = Location - FVector(0.f, 0.f, 20000.f);
 		if (World->LineTraceSingleByChannel(GroundHit, TraceStart, TraceEnd, ECC_WorldStatic))
 		{
@@ -653,6 +660,20 @@ AHP_FaunaDirector::FKillReport AHP_FaunaDirector::KillHostileCreatures(const FVe
 		if (!IsValid(Creature))
 		{
 			continue;
+		}
+
+		// UN MOB DU DIRECTOR PERD SON RECORD, comme à la mort. Sinon Destroy() passe par
+		// OnInstancedMobDestroyed (« destruction qu'on n'a pas décidée ») : le record redevient
+		// numérique et la fenêtre le REMATÉRIALISE 0,5 s plus tard au même endroit, en boucle —
+		// vécu 2026-08-09 avec les stingers. Le vide du cheat doit être une vraie perte ; le
+		// groupe se repeuplera au rythme lent des naissances (45 s), c'est le contrat.
+		FHP_CreatureGroup* Group = nullptr;
+		FHP_MobRecord* Record = nullptr;
+		if (FindMobByActor(Creature, Group, Record))
+		{
+			const uint64 MobId = Record->Id;
+			ForgetInstancedActor(Creature, MobId);
+			Group->Mobs.RemoveAll([MobId](const FHP_MobRecord& R) { return R.Id == MobId; });
 		}
 
 		// `Destroy()` et non des dégâts : on veut faire le vide, pas déclencher des morts avec leur
@@ -1526,6 +1547,28 @@ void AHP_FaunaDirector::GrowthTick()
 
 	const AHP_NestDirector* Nests = AHP_NestDirector::Get(this);
 
+	// LE FILET DES NIDS DÉTRUITS. La destruction retire le groupe au moment même (DestroyNest ->
+	// RemoveResidentGroup), mais les sauvegardes d'avant ce correctif portent encore des groupes
+	// orphelins — restaurés tels quels, ils rematérialisaient des mobs sur des nids rasés. À 1 Hz,
+	// un Find par groupe résident : gratuit.
+	if (Nests)
+	{
+		TArray<FName> OrphanKeys;
+		for (const TPair<FName, FHP_CreatureGroup>& Pair : Groups)
+		{
+			if (Pair.Value.Role == EHP_GroupRole::Resident && Nests->IsNestDestroyed(Pair.Key))
+			{
+				OrphanKeys.Add(Pair.Key);
+			}
+		}
+		for (const FName& Key : OrphanKeys)
+		{
+			RemoveResidentGroup(Key);
+			UE_LOG(LogHPFauna, Log, TEXT("[HP] Fauna: groupe %s retire — son nid est detruit."),
+				*ShortGroupKey(Key));
+		}
+	}
+
 	// Les cibles suivent la PHASE. Re-tirées au changement — et au premier tick d'une session
 	// (LastPhaseSeen = -2) : c'est ce qui fait qu'un retuning de `PopulationByPhase` s'applique
 	// aussi aux groupes d'une sauvegarde existante, au lieu d'y rester figé pour toujours.
@@ -1607,6 +1650,11 @@ void AHP_FaunaDirector::GrowthTick()
 	// Les assauts vivent au même rythme que la vie numérique : un tour de timer = une seconde de
 	// trajet ou un échange de coups (repris du tourniquet des vagues).
 	AssaultTick(TickPeriod);
+
+	if (bSpawnerXRay)
+	{
+		DrawSpawnerXRay();
+	}
 }
 
 // --- Assauts (#74, étape 7) --------------------------------------------------
@@ -1659,6 +1707,12 @@ int32 AHP_FaunaDirector::LaunchAssault(FName SourceNestKey, const FVector& Origi
 		Assault.Mobs.Add(MakeMobRecord(Species));
 	}
 
+	// Le corridor d'approche se tente dès le DÉPART : le nid est un invoker navmesh, le chemin
+	// rendu couvre donc au moins la sortie du nid — l'assaut part par un chemin praticable au lieu
+	// de traverser la géométrie. Échec (nid dans une cellule déchargée) = pas grave : la fenêtre
+	// d'instanciation recalculera à l'approche, là où ça se voit.
+	ComputeApproachPath(Assault);
+
 	// L'alerte part au DÉPART : le temps de trajet EST le temps de réaction du joueur.
 	const float TravelSeconds = FVector::Dist(Origin, TargetLocation) / FMath::Max(AssaultSpeed, 1.f);
 	UE_LOG(LogHPFauna, Log, TEXT("[HP] ASSAUT : %d creatures parties de %s — arrivee estimee dans %.0f s."),
@@ -1703,6 +1757,9 @@ int32 AHP_FaunaDirector::GetAssaultGroupCount() const
 
 void AHP_FaunaDirector::AssaultTick(float DeltaSeconds)
 {
+	UWorld* World = GetWorld();
+	const float Now = World ? World->GetTimeSeconds() : 0.f;
+
 	// Les fins d'assaut retirent des groupes : on décide sur une liste de clés, jamais en itérant
 	// la map qu'on modifie.
 	TArray<FName> AssaultKeys;
@@ -1761,16 +1818,43 @@ void AHP_FaunaDirector::AssaultTick(float DeltaSeconds)
 		if (LiveActors > 0)
 		{
 			Group.Position = Centroid / LiveActors;
+			// « Se réorienter » : le corridor repart du troupeau RÉEL toutes les 2 s — un troupeau
+			// dévié par le relief ou un combat ne suit plus un chemin calculé d'où il n'est plus.
+			if (Now >= Group.NextApproachAttempt)
+			{
+				ComputeApproachPath(Group);
+			}
+			// Le troupeau vivant consomme les waypoints du corridor à mesure qu'il les passe :
+			// c'est ce qui donne aux boids (SteerTick) leur prochaine cible au sol.
+			AdvanceApproachWaypoint(Group);
+			if (bAssaultDebugDraw)
+			{
+				DrawApproachDebug(Group);
+			}
 			continue; // les acteurs combattent : ni trajet numérique, ni résolution abstraite
 		}
 
-		// TRAJET hors champ, en ligne droite de données.
-		const FVector ToDest = Group.Destination - Group.Position;
-		const float Remaining = ToDest.Size();
+		// TRAJET hors champ : le corridor d'approche s'il existe (données posées au sol), la ligne
+		// droite de données sinon — dans les cellules déchargées il n'y a ni sol ni navmesh, et
+		// personne ne regarde. Le recalcul à 0,5 Hz réoriente le corridor dès qu'un sol chargé
+		// passe sous le groupe (ProjectToGround rate à bon compte sinon).
+		if (Now >= Group.NextApproachAttempt)
+		{
+			ComputeApproachPath(Group);
+		}
+		AdvanceApproachWaypoint(Group);
+		if (bAssaultDebugDraw)
+		{
+			DrawApproachDebug(Group);
+		}
+		const float Remaining = FVector::Dist(Group.Position, Group.Destination);
 		if (Remaining > FMath::Max(AssaultArrivalRadius, 100.f))
 		{
-			const float Step = FMath::Min(FMath::Max(Group.Speed, 1.f) * DeltaSeconds, Remaining);
-			Group.Position += (ToDest / Remaining) * Step;
+			const FVector Target = GetApproachTarget(Group);
+			const FVector ToTarget = Target - Group.Position;
+			const float TargetDist = FMath::Max(ToTarget.Size(), 1.f);
+			const float Step = FMath::Min(FMath::Max(Group.Speed, 1.f) * DeltaSeconds, TargetDist);
+			Group.Position += (ToTarget / TargetDist) * Step;
 			continue;
 		}
 
@@ -1807,7 +1891,6 @@ void AHP_FaunaDirector::AssaultTick(float DeltaSeconds)
 		{
 			// L'alerte « base attaquee » ne SPAMME pas : une par cellule et par 30 s — le patron
 			// d'Age of Empires (une notification par zone tant que la precedente est chaude).
-			const float Now = GetWorld() ? GetWorld()->GetTimeSeconds() : 0.f;
 			float& LastAlert = LastCellAlertTime.FindOrAdd(Group.TargetCell, -1000.f);
 			if (Now - LastAlert > 30.f)
 			{
@@ -2113,6 +2196,283 @@ int32 AHP_FaunaDirector::DisbandAssaults()
 	return AssaultKeys.Num();
 }
 
+void AHP_FaunaDirector::DrawSpawnerXRay() const
+{
+	UWorld* World = GetWorld();
+	if (!World)
+	{
+		return;
+	}
+
+	// Le canal FOREGROUND du line batcher dessine PAR-DESSUS la géométrie : c'est le « à travers
+	// les murs » demandé — le spawner d'une grotte SOUS la base se voit depuis la surface, et un
+	// spawner flottant se repère d'un coup d'œil. Variante persistante, comme le corridor : la
+	// non-persistante est flushée à chaque frame et clignoterait.
+	ULineBatchComponent* Batcher = World->GetLineBatcher(UWorld::ELineBatcherType::ForegroundPersistent);
+	if (!Batcher)
+	{
+		return;
+	}
+
+	// Redessiné à 1 Hz (GrowthTick) : la durée couvre juste le trou entre deux tours.
+	const float Duration = 1.1f;
+	const FLinearColor Magenta(1.f, 0.f, 1.f);
+	for (const TPair<FName, FHP_CreatureGroup>& Pair : Groups)
+	{
+		if (Pair.Value.Role != EHP_GroupRole::Resident)
+		{
+			continue;
+		}
+		const FVector& Anchor = Pair.Value.Position;
+
+		// Un mât de 40 m, et une croix au pied : le mât se voit de loin, la croix dit le Z exact
+		// de l'ancre — c'est elle qui trahit un spawner en l'air ou enterré.
+		Batcher->DrawLine(Anchor, Anchor + FVector(0.f, 0.f, 4000.f), Magenta, SDPG_Foreground, 25.f, Duration);
+		Batcher->DrawLine(Anchor - FVector(500.f, 0.f, 0.f), Anchor + FVector(500.f, 0.f, 0.f),
+			Magenta, SDPG_Foreground, 25.f, Duration);
+		Batcher->DrawLine(Anchor - FVector(0.f, 500.f, 0.f), Anchor + FVector(0.f, 500.f, 0.f),
+			Magenta, SDPG_Foreground, 25.f, Duration);
+	}
+}
+
+bool AHP_FaunaDirector::IsAnchorNearBase(const FVector& Anchor) const
+{
+	const AHP_ThreatSubsystem* Threat = AHP_ThreatSubsystem::Get(this);
+	if (!Threat)
+	{
+		return false;
+	}
+
+	// La cellule de l'ancre et ses huit voisines : « près » = des bâtiments du joueur à moins de
+	// ~100-200 m (cellules de 100 m). `NumBuildables` est un compteur entretenu par la grille de
+	// menace — aucun parcours d'acteurs ici. Le test est en 2D, comme la grille : une grotte SOUS
+	// la base compte comme « près », et c'est voulu — vanilla étouffe pareil ses spawners sous les
+	// usines.
+	const FIntPoint Center = FHP_ThreatGrid::LocationToCell(Anchor);
+	for (int32 DX = -1; DX <= 1; ++DX)
+	{
+		for (int32 DY = -1; DY <= 1; ++DY)
+		{
+			const FHP_ThreatCell* Cell = Threat->GetGrid().Find(Center + FIntPoint(DX, DY));
+			if (Cell && !Cell->IsEmpty())
+			{
+				return true;
+			}
+		}
+	}
+	return false;
+}
+
+bool AHP_FaunaDirector::RemoveResidentGroup(FName NestKey)
+{
+	FHP_CreatureGroup* Group = Groups.Find(NestKey);
+	if (!Group || Group->Role != EHP_GroupRole::Resident)
+	{
+		return false;
+	}
+
+	// Même démontage que DisbandAssaults : les acteurs vivants sont ré-absorbés (détruits, délégués
+	// détachés — le chemin déjà éprouvé), puis le groupe et ses records disparaissent d'un bloc.
+	// L'effet immédiat est cohérent avec DestroyNest, qui fait pareil aux créatures vanilla du nid
+	// (« ce que le joueur vient de tuer, c'est l'organisation d'un lieu »).
+	for (FHP_MobRecord& Record : Group->Mobs)
+	{
+		if (Record.Form != EHP_MobForm::Numeric)
+		{
+			TWeakObjectPtr<AFGCreature>* Weak = InstancedMobs.Find(Record.Id);
+			ReabsorbMob(*Group, Record, Weak ? Weak->Get() : nullptr);
+		}
+	}
+	Groups.Remove(NestKey);
+	RefreshHudCache();
+	return true;
+}
+
+// --- Corridor d'approche --------------------------------------------------
+//
+// LE REFACTOR DES TRAJETS (2026-08-09). Avant : interpolation 3D nid -> cible — au-dessus d'une
+// falaise, la position du groupe est EN L'AIR, la matérialisation éparpille les mobs entre plateau
+// et contrebas, et les boids visent la cible à vol d'oiseau : des bêtes qui flottent. Après : le
+// groupe porte un CORRIDOR, une polyline posée au sol, et tout le monde — trajet abstrait,
+// matérialisation, boids — suit ses waypoints. Effet gameplay recherché : l'axe d'approche devient
+// stable et lisible (« ils passent par le défilé nord ») — c'est là qu'on pose ses tourelles.
+
+bool AHP_FaunaDirector::ComputeApproachPath(FHP_CreatureGroup& Group)
+{
+	UWorld* World = GetWorld();
+	if (!World || Group.Role != EHP_GroupRole::Assault)
+	{
+		return false;
+	}
+
+	// « Se réorienter » : le corridor se recalcule toutes les 2 s depuis la position réelle du
+	// groupe (demande du 2026-08-09). C'est ce délai que tous les points d'appel respectent.
+	const float Now = World->GetTimeSeconds();
+	Group.NextApproachAttempt = Now + 2.f;
+
+	// L'état d'avant, pour ne logguer que les CHANGEMENTS : à 0,5 Hz, logguer chaque recalcul
+	// noierait le log sous des lignes identiques.
+	const bool bHadPath = Group.ApproachPath.Num() > 0;
+	const bool bWasNavmesh = Group.bApproachFromNavmesh;
+
+	// Départ posé au sol. Sans sol chargé (cellule world partition absente), rien n'est calculable.
+	bool bGround = false;
+	const FVector Start = ProjectToGround(World, Group.Position, bGround);
+	if (!bGround)
+	{
+		return false;
+	}
+
+	// L'APPEL NAVMESH — un seul, du point d'entrée vers la cible.
+	//
+	// ⚠️ LA NAVMESH DU JEU N'EXISTE QUE PAR ÎLOTS (`bGenerateNavigationOnlyAroundNavigationInvokers`
+	// dans DefaultEngine.ini) : autour des spawners/nids et des créatures actives. Un chemin de
+	// 500 m est donc presque toujours PARTIEL — il s'arrête au bord des tuiles générées. On le
+	// garde : même partiel il pose l'approche au SOL et contourne le relief local, et le calcul
+	// est RETENTÉ tant que la fenêtre est ouverte — les mobs matérialisés font grandir la navmesh,
+	// chaque upgrade allonge le corridor.
+	if (UNavigationSystemV1* NavSys = UNavigationSystemV1::GetCurrent(World))
+	{
+		FNavLocation StartNav;
+		if (NavSys->ProjectPointToNavigation(Start, StartNav, FVector(3000.f, 3000.f, 20000.f)))
+		{
+			const UNavigationPath* Path = NavSys->FindPathToLocationSynchronously(
+				World, StartNav.Location, Group.Destination);
+			if (Path && Path->IsValid() && Path->PathPoints.Num() >= 2)
+			{
+				Group.ApproachPath = Path->PathPoints;
+				Group.ApproachIndex = 0;
+				Group.bApproachFromNavmesh = true;
+				Group.Position = Group.ApproachPath[0];
+				if (!bHadPath || !bWasNavmesh)
+				{
+					UE_LOG(LogHPFauna, Log,
+						TEXT("[HP] Assaut %s : corridor navmesh %s — %d points, %.0f m."),
+						*ShortGroupKey(Group.Key),
+						Path->IsPartial() ? TEXT("PARTIEL") : TEXT("complet"),
+						Group.ApproachPath.Num(), Path->GetPathLength() / 100.f);
+				}
+				return true;
+			}
+		}
+	}
+
+	// Échec navmesh. Un chemin navmesh ENCORE EN COURS ne se remplace jamais par le filet : on
+	// troquerait un contournement réel contre une ligne bête au premier trou de tuiles croisé.
+	if (Group.bApproachFromNavmesh && Group.ApproachPath.IsValidIndex(Group.ApproachIndex))
+	{
+		return true;
+	}
+
+	// Pas de navmesh ici : corridor de SECOURS collé au terrain — la ligne échantillonnée tous les
+	// 20 m et posée au sol. Il ne contourne rien, mais il suit le relief : plus de trajet dans les
+	// airs. Les points sans sol (cellules pas chargées) sont sautés, le segment enjambe.
+	TArray<FVector> GroundPath;
+	const float TotalDist = FVector::Dist(Start, Group.Destination);
+	const int32 Steps = FMath::Clamp(FMath::CeilToInt(TotalDist / 2000.f), 1, 64);
+	GroundPath.Add(Start);
+	for (int32 Index = 1; Index <= Steps; ++Index)
+	{
+		const FVector Sample = FMath::Lerp(Start, Group.Destination, static_cast<float>(Index) / Steps);
+		bool bSampleGround = false;
+		const FVector Grounded = ProjectToGround(World, Sample, bSampleGround);
+		if (bSampleGround)
+		{
+			GroundPath.Add(Grounded);
+		}
+	}
+	if (GroundPath.Num() >= 2)
+	{
+		Group.ApproachPath = MoveTemp(GroundPath);
+		Group.ApproachIndex = 0;
+		Group.bApproachFromNavmesh = false;
+		Group.Position = Group.ApproachPath[0];
+		if (!bHadPath || bWasNavmesh)
+		{
+			UE_LOG(LogHPFauna, Log,
+				TEXT("[HP] Assaut %s : pas de navmesh ici — corridor terrain de %d points (filet, retente a 0,5 Hz)."),
+				*ShortGroupKey(Group.Key), Group.ApproachPath.Num());
+		}
+		return true;
+	}
+
+	return false;
+}
+
+void AHP_FaunaDirector::AdvanceApproachWaypoint(FHP_CreatureGroup& Group) const
+{
+	// 25 m en 2D : un troupeau « a passé » un waypoint bien avant que son centroïde ne le touche,
+	// et le Z d'un centroïde à flanc de pente ne coïncide jamais avec celui du chemin.
+	while (Group.ApproachPath.IsValidIndex(Group.ApproachIndex)
+		&& FVector::Dist2D(Group.Position, Group.ApproachPath[Group.ApproachIndex]) < 2500.f)
+	{
+		++Group.ApproachIndex;
+	}
+}
+
+FVector AHP_FaunaDirector::GetApproachTarget(const FHP_CreatureGroup& Group) const
+{
+	return Group.ApproachPath.IsValidIndex(Group.ApproachIndex)
+		? Group.ApproachPath[Group.ApproachIndex]
+		: Group.Destination;
+}
+
+void AHP_FaunaDirector::DrawApproachDebug(const FHP_CreatureGroup& Group) const
+{
+	UWorld* World = GetWorld();
+	if (!World)
+	{
+		return;
+	}
+
+	// PAS DrawDebugLine : tout DrawDebugHelpers.h est un no-op en Shipping, et alpakit package en
+	// Shipping — piège déjà payé par les tourelles et la grille de menace. Le line batcher est le
+	// canal interne de DrawDebug, lui n'est pas conditionné.
+	//
+	// ⚠️ ET PAS LE BATCHER `World` : celui-là est FLUSHÉ À CHAQUE FRAME par UWorld::Tick, la durée
+	// demandée est ignorée — le calque clignotait un dixième de seconde par tour (vécu 2026-08-09).
+	// Seule la variante persistante honore une durée de vie ; elle expire ici en 1,1 s, juste de
+	// quoi couvrir le trou entre deux tours du timer à 1 Hz.
+	ULineBatchComponent* Batcher = World->GetLineBatcher(UWorld::ELineBatcherType::WorldPersistent);
+	if (!Batcher)
+	{
+		return;
+	}
+
+	const float Duration = 1.1f;
+
+	// LA WAVE ET SA CIBLE D'ABORD, corridor ou pas : deux mâts de 200 m plantés dans le ciel,
+	// visibles par-dessus le relief — le « où est-elle / où va-t-elle » du calque.
+	const FVector SkyMast(0.f, 0.f, 20000.f);
+	Batcher->DrawLine(Group.Position, Group.Position + SkyMast,
+		FLinearColor(0.f, 1.f, 1.f), SDPG_World, 50.f, Duration); // cyan : la wave
+	Batcher->DrawLine(Group.Destination, Group.Destination + SkyMast,
+		FLinearColor::Red, SDPG_World, 50.f, Duration); // rouge : sa cible
+
+	if (Group.ApproachPath.Num() == 0)
+	{
+		return; // pas de corridor (ligne droite hors champ) : les mâts suffisent
+	}
+
+	// Le corridor au sol, et un piquet jaune par waypoint — le courant plus haut et plus épais.
+	const FLinearColor PathColor = Group.bApproachFromNavmesh
+		? FLinearColor::Green
+		: FLinearColor(1.f, 0.5f, 0.f); // orange : filet terrain, upgrade navmesh en attente
+	const FVector Lift(0.f, 0.f, 100.f);
+	for (int32 Index = 0; Index < Group.ApproachPath.Num(); ++Index)
+	{
+		const FVector& Waypoint = Group.ApproachPath[Index];
+		if (Index > 0)
+		{
+			Batcher->DrawLine(Group.ApproachPath[Index - 1] + Lift, Waypoint + Lift,
+				PathColor, SDPG_World, 20.f, Duration);
+		}
+		const bool bCurrent = (Index == Group.ApproachIndex);
+		Batcher->DrawLine(Waypoint, Waypoint + FVector(0.f, 0.f, bCurrent ? 3000.f : 1000.f),
+			FLinearColor::Yellow, SDPG_World, bCurrent ? 40.f : 15.f, Duration);
+	}
+}
+
 TArray<FString> AHP_FaunaDirector::GetAssaultReport() const
 {
 	TArray<FString> Lines;
@@ -2141,8 +2501,18 @@ TArray<FString> AHP_FaunaDirector::GetAssaultReport() const
 			? TEXT("AU CONTACT")
 			: (Remaining <= AssaultArrivalRadius * 1.5f ? TEXT("SUR CIBLE (abstrait)") : TEXT("en route"));
 
-		Lines.Add(FString::Printf(TEXT("  %s : %d mobs, a %.0f m de la cible — %s"),
-			*Pair.Key.ToString(), Group.Mobs.Num(), Remaining / 100.f, State));
+		// Le verdict du corridor dit ce que l'appel navmesh a donné : nav = vrai chemin, sol =
+		// filet terrain (upgrade en attente), ligne droite = rien de calculable (hors champ).
+		FString Corridor = TEXT("ligne droite");
+		if (Group.ApproachPath.Num() > 0)
+		{
+			Corridor = FString::Printf(TEXT("%s %d/%d pts"),
+				Group.bApproachFromNavmesh ? TEXT("nav") : TEXT("sol"),
+				FMath::Min(Group.ApproachIndex + 1, Group.ApproachPath.Num()), Group.ApproachPath.Num());
+		}
+
+		Lines.Add(FString::Printf(TEXT("  %s : %d mobs, a %.0f m de la cible — %s — corridor %s"),
+			*Pair.Key.ToString(), Group.Mobs.Num(), Remaining / 100.f, State, *Corridor));
 	}
 
 	return Lines;
@@ -2602,6 +2972,37 @@ void AHP_FaunaDirector::EvaluateWindows()
 			Record.Form = Wanted;
 		}
 
+		// 2a'. Corridor d'un assaut : le recalcul vit à 0,5 Hz dans AssaultTick, ce point d'appel
+		// (même throttle, via NextApproachAttempt) couvre juste l'ouverture de fenêtre entre deux
+		// tours. Et PAS DE CORRIDOR = PAS DE PROMOTIONS : matérialiser sans lui, c'est l'ancien
+		// spawn éparpillé en l'air au-dessus d'une falaise. Exception près de la cible : là où il
+		// y a des bâtiments le sol est chargé, et le combat n'attend pas un chemin. Les acteurs
+		// déjà vivants (2a), eux, restent gérés quoi qu'il arrive.
+		if (Group.Role == EHP_GroupRole::Assault)
+		{
+			if (Now >= Group.NextApproachAttempt)
+			{
+				ComputeApproachPath(Group);
+			}
+			const bool bNearDest =
+				FVector::Dist(Group.Position, Group.Destination) <= AssaultArrivalRadius * 1.5f;
+			if (Group.ApproachPath.Num() == 0 && !bNearDest)
+			{
+				continue;
+			}
+		}
+
+		// 2a''. LA RÈGLE VANILLA « PRÈS D'UNE BASE » (2026-08-09) : un groupe résident ancré dans
+		// un secteur bâti ne matérialise plus — le jeu étouffe pareil ses spawners près des usines,
+		// c'est pour ça qu'on ne voit jamais de faune y réapparaître. La pression sur les bases
+		// revient par les ASSAUTS, pas par des stingers qui popent sur le toit. Le groupe reste
+		// vivant en NUMÉRIQUE : démonter la base rend la région à sa faune. Les acteurs déjà
+		// vivants (2a), eux, restent gérés — /fauna kill les efface désormais pour de bon.
+		if (Group.Role == EHP_GroupRole::Resident && IsAnchorNearBase(Group.Position))
+		{
+			continue;
+		}
+
 		// 2b. Promotions de mobs numériques : les plus proches du joueur d'abord.
 		struct FNumericCandidate
 		{
@@ -2704,8 +3105,15 @@ AFGCreature* AHP_FaunaDirector::SpawnMobActor(FHP_CreatureGroup& Group, FHP_MobR
 		return nullptr;
 	}
 
+	// ⚠️ MARGE COURTE (30 m) ET PAS LES 200 m PAR DÉFAUT : le Z de l'ancre fait autorité. Le tirage
+	// de formation est un disque 2D au Z du groupe ; avec la grande marge, la trace partait
+	// au-dessus de la SURFACE et un groupe de grotte faisait naître ses araignées sur le toit de la
+	// base, 100 m au-dessus de son spawner (vécu 2026-08-09). Avec 30 m, un groupe de grotte naît
+	// au plancher de sa grotte, un groupe de surface sur son terrain — et un point dont le sol
+	// local est plus haut que la marge échoue proprement (NoGround, retenté).
 	bool bFoundGround = false;
-	const FVector GroundLocation = ProjectToGround(World, Group.Position + Record.FormationOffset, bFoundGround);
+	const FVector GroundLocation = ProjectToGround(World, Group.Position + Record.FormationOffset,
+		bFoundGround, 3000.f);
 	if (!bFoundGround)
 	{
 		// Le plus souvent une cellule non chargée : on n'insiste pas, l'évaluation suivante
@@ -3324,8 +3732,11 @@ void AHP_FaunaDirector::SteerTick(float DeltaSeconds)
 				continue;
 			}
 
+			// Un assaut marche vers le WAYPOINT COURANT de son corridor, pas vers la cible à vol
+			// d'oiseau : c'est ce qui l'empêche de couper par le vide au bord d'une falaise.
+			// L'avance des waypoints se fait dans AssaultTick (1 Hz, sur le centroïde).
 			const FVector Destination = (Group.Role == EHP_GroupRole::Assault)
-				? Group.Destination
+				? GetApproachTarget(Group)
 				: Group.Position;
 			{
 				FHP_ScopedPerfTimer BoidsTimer(PerfCounters.BoidsSec);

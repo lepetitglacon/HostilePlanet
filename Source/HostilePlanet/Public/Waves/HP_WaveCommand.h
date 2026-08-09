@@ -16,7 +16,9 @@ class UCommandSender;
  *                             par la fenetre d'instanciation
  *   /wave list                les assauts en cours (effectif, distance, etat)
  *   /wave kill                dissout tous les assauts (re-absorption, records supprimes)
- *   /wave debug [on|off]      drapeau du calque (calque pas encore reporte sur le director)
+ *   /wave debug [on|off]      calque des assauts : mat cyan = la wave, mat rouge = sa cible,
+ *                             chemin vert (navmesh) / orange (filet terrain), piquets jaunes =
+ *                             waypoints (le courant plus haut)
  */
 UCLASS()
 class HOSTILEPLANET_API AHP_WaveCommand : public AChatCommandInstance

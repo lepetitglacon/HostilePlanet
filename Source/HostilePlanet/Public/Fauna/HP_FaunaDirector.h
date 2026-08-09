@@ -551,12 +551,26 @@ public:
 	/** Dissout tous les assauts (`/wave kill`) : les acteurs sont ré-absorbés, les groupes supprimés. */
 	int32 DisbandAssaults();
 
+	/**
+	 * Un nid vient d'être détruit : son groupe résident meurt avec lui — acteurs détruits, records
+	 * perdus. Sans ça, le groupe (SAUVEGARDÉ) survivait au nid et continuait de matérialiser puis
+	 * repeupler des mobs sur l'emplacement rasé — le bug « des mobs spawnent sans nid » du
+	 * 2026-08-09. Appelé par `AHP_NestDirector::DestroyNest`, doublé d'un filet au GrowthTick pour
+	 * les sauvegardes d'avant le correctif. Renvoie vrai si un groupe a été retiré.
+	 */
+	bool RemoveResidentGroup(FName NestKey);
+
 	/** Lignes de `/wave list`. */
 	TArray<FString> GetAssaultReport() const;
 
 	void SetAssaultDebugDraw(bool bShow) { bAssaultDebugDraw = bShow; }
 
 	bool IsAssaultDebugDrawEnabled() const { return bAssaultDebugDraw; }
+
+	/** Calque x-ray (`/fauna xray`) : un mât magenta par groupe résident, dessiné À TRAVERS les murs. */
+	void SetSpawnerXRay(bool bShow) { bSpawnerXRay = bShow; }
+
+	bool IsSpawnerXRayEnabled() const { return bSpawnerXRay; }
 
 	/** Vitesse de trajet hors champ (cm/s). LE curseur de difficulté : le temps de rentrer défendre. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HostilePlanet|Fauna|Assault")
@@ -829,6 +843,19 @@ private:
 	uint8 ResolveSpeciesIndex(const UClass* CreatureClass);
 
 	/**
+	 * L'ancre est-elle dans un secteur bâti (sa cellule de menace ou une voisine contient des
+	 * bâtiments du joueur) ? C'est la règle vanilla « pas de respawn près d'une base », que les
+	 * groupes résidents doivent respecter — voir EvaluateWindows (2026-08-09).
+	 */
+	bool IsAnchorNearBase(const FVector& Anchor) const;
+
+	/** Voir SetSpawnerXRay. Runtime pur, éteint par défaut : c'est un outil d'inspection. */
+	bool bSpawnerXRay = false;
+
+	/** Dessine le calque x-ray (1 Hz, depuis GrowthTick). */
+	void DrawSpawnerXRay() const;
+
+	/**
 	 * Les groupes, indexés par clé stable (celle du nid). TMap en jeu pour la recherche, TArray
 	 * aplati dans la sauvegarde — même patron que `AHP_NestDirector::NestStates`.
 	 */
@@ -854,6 +881,26 @@ private:
 
 	/** Bâtiment que la résolution abstraite doit taper dans cette cellule (priorité du siège, #47). */
 	AActor* FindAbstractTarget(const FIntPoint& Cell, int32& OutCandidates) const;
+
+	/**
+	 * Calcule le corridor d'approche d'un assaut : UN appel navmesh du point d'entrée (posé au
+	 * sol) vers la cible, corridor terrain en secours quand la navmesh n'existe pas encore là.
+	 * Voir l'implémentation pour la contrainte des invokers. Renvoie faux si rien n'est calculable
+	 * (sol pas chargé) — l'appelant retentera.
+	 */
+	bool ComputeApproachPath(FHP_CreatureGroup& Group);
+
+	/** Consomme les waypoints passés (2D, rayon large) — `Group.Position` doit être à jour. */
+	void AdvanceApproachWaypoint(FHP_CreatureGroup& Group) const;
+
+	/** Cible instantanée du trajet et des boids : waypoint courant du corridor, sinon la destination. */
+	FVector GetApproachTarget(const FHP_CreatureGroup& Group) const;
+
+	/**
+	 * Calque debug des assauts (`/wave debug on`) : mât cyan = la wave, mât rouge = sa cible,
+	 * chemin vert (navmesh) / orange (filet terrain), piquets jaunes = waypoints.
+	 */
+	void DrawApproachDebug(const FHP_CreatureGroup& Group) const;
 
 	/** Recompose le texte du bandeau d'assaut (états, effectifs, distances) + l'issue en flash. */
 	void UpdateAssaultBanner();

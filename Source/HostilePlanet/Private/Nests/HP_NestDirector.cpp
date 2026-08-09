@@ -316,6 +316,15 @@ void AHP_NestDirector::DestroyNest(UHP_NestComponent* Nest)
 		Spawner->DestroyCreatures();
 	}
 
+	// 4bis. Le groupe resident du director de faune meurt AVEC le nid. Il est sauvegarde : sans ce
+	//       retrait, il survivait a la destruction et continuait de materialiser puis repeupler des
+	//       mobs sur l'emplacement rase (vecu 2026-08-09 — « des mobs spawnent sans nid »).
+	//       EnsureGroupForSpawner refuse deja d'en recreer un (IsNestDestroyed), la boucle est close.
+	if (AHP_FaunaDirector* Fauna = AHP_FaunaDirector::Get(this))
+	{
+		Fauna->RemoveResidentGroup(Key);
+	}
+
 	// 5. L'acteur cesse d'etre un nid.
 	Nest->DestroyComponent();
 

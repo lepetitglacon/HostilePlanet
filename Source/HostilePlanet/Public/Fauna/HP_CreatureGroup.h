@@ -166,4 +166,20 @@ struct FHP_CreatureGroup
 	 * dedans. La ré-absorption n'agit qu'après `DeinstantiateDelay` secondes hors fenêtre.
 	 */
 	float OutOfWindowSince = -1.f;
+
+	// --- Corridor d'approche (assauts), runtime pur — JAMAIS sauvegardé : la navmesh du jeu ne vit
+	// qu'autour des invokers, des points sauvés décriraient un monde qui n'existe plus au
+	// rechargement. Recalculé par `AHP_FaunaDirector::ComputeApproachPath`.
+
+	/** Waypoints au sol vers `Destination`. Vide = trajet en ligne droite de données (hors champ). */
+	TArray<FVector> ApproachPath;
+
+	/** Waypoint courant. `>= ApproachPath.Num()` = corridor consommé. */
+	int32 ApproachIndex = 0;
+
+	/** Vrai chemin navmesh, ou corridor terrain de secours (ligne posée au sol) à améliorer ? */
+	bool bApproachFromNavmesh = false;
+
+	/** Temps monde avant lequel on ne retente pas un calcul de corridor (anti-spam : 5 s). */
+	float NextApproachAttempt = 0.f;
 };

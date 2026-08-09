@@ -47,7 +47,7 @@ EExecutionStatus AHP_WaveCommand::ExecuteCommand_Implementation(UCommandSender* 
 		                                       : (Arguments[1].ToLower() == TEXT("on"));
 		Fauna->SetAssaultDebugDraw(bOn);
 		Sender->SendChatMessage(FString::Printf(
-			TEXT("Drapeau du calque d'assauts : %s (le dessin n'est pas encore reporte — /wave list donne les positions)."),
+			TEXT("Calque des assauts : %s (mat cyan = wave, mat rouge = cible, chemin vert=navmesh/orange=terrain, piquets jaunes = waypoints)."),
 			bOn ? TEXT("ON") : TEXT("OFF")), FLinearColor::Yellow);
 		return EExecutionStatus::COMPLETED;
 	}

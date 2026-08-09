@@ -8,7 +8,7 @@
 AHP_FaunaCommand::AHP_FaunaCommand()
 {
 	CommandName = TEXT("fauna");
-	Usage = FText::FromString(TEXT("/fauna bench <n> [r_m] [noai|nomove|noanim|nocollision|notick|static ...] | kill [rayon_m] | loot clean [rayon_m] | vanilla [on|off] | list | groups [on|off|cull <n>] | window [on|off] | steer [off] | on | off | sweep | pop [on|off] | diag"));
+	Usage = FText::FromString(TEXT("/fauna bench <n> [r_m] [noai|nomove|noanim|nocollision|notick|static ...] | kill [rayon_m] | loot clean [rayon_m] | vanilla [on|off] | list | groups [on|off|cull <n>] | window [on|off] | steer [off] | xray [on|off] | on | off | sweep | pop [on|off] | diag"));
 	MinNumberOfArguments = 1;
 	bOnlyUsableByPlayer = true;
 }
@@ -35,9 +35,31 @@ EExecutionStatus AHP_FaunaCommand::ExecuteCommand_Implementation(UCommandSender*
 	if (SubCommand == TEXT("directmove")) return HandleDirectMove(Sender, Arguments);
 	if (SubCommand == TEXT("budget")) return HandleBudget(Sender, Arguments);
 	if (SubCommand == TEXT("anim")) return HandleAnim(Sender, Arguments);
+	if (SubCommand == TEXT("xray")) return HandleXRay(Sender, Arguments);
 
-	Sender->SendChatMessage(TEXT("Usage : /fauna bench <n> [r_m] [noai|nomove|noanim|nocollision|notick|static ...] | kill [rayon_m] | loot clean [rayon_m] | vanilla [on|off] | list | groups [on|off|cull <n>] | window [on|off] | steer [off] | nocollide [on|off] | corpses [<s>|off|clean] | on | off | sweep | pop [on|off] | diag"), FLinearColor::Yellow);
+	Sender->SendChatMessage(TEXT("Usage : /fauna bench <n> [r_m] [noai|nomove|noanim|nocollision|notick|static ...] | kill [rayon_m] | loot clean [rayon_m] | vanilla [on|off] | list | groups [on|off|cull <n>] | window [on|off] | steer [off] | nocollide [on|off] | corpses [<s>|off|clean] | xray [on|off] | on | off | sweep | pop [on|off] | diag"), FLinearColor::Yellow);
 	return EExecutionStatus::BAD_ARGUMENTS;
+}
+
+EExecutionStatus AHP_FaunaCommand::HandleXRay(UCommandSender* Sender, const TArray<FString>& Arguments)
+{
+	AHP_FaunaDirector* Fauna = AHP_FaunaDirector::Get(this);
+	if (!Fauna)
+	{
+		Sender->SendChatMessage(TEXT("Director de faune introuvable."), FLinearColor::Red);
+		return EExecutionStatus::UNCOMPLETED;
+	}
+
+	// Sans argument : bascule — le contrat qu'attendent les switches du panneau F7.
+	const bool bOn = (Arguments.Num() < 2)
+		? !Fauna->IsSpawnerXRayEnabled()
+		: Arguments[1].Equals(TEXT("on"), ESearchCase::IgnoreCase);
+	Fauna->SetSpawnerXRay(bOn);
+
+	Sender->SendChatMessage(bOn
+		? TEXT("X-ray des spawners : ON — mat magenta par groupe resident, visible a travers les murs (grottes comprises).")
+		: TEXT("X-ray des spawners : OFF."), FLinearColor::Green);
+	return EExecutionStatus::COMPLETED;
 }
 
 EExecutionStatus AHP_FaunaCommand::HandleNoCollide(UCommandSender* Sender, const TArray<FString>& Arguments)

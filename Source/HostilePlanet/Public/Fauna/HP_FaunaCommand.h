@@ -106,6 +106,7 @@ private:
 	EExecutionStatus HandleDirectMove(UCommandSender* Sender, const TArray<FString>& Arguments);
 	EExecutionStatus HandleBudget(UCommandSender* Sender, const TArray<FString>& Arguments);
 	EExecutionStatus HandleAnim(UCommandSender* Sender, const TArray<FString>& Arguments);
+	EExecutionStatus HandleXRay(UCommandSender* Sender, const TArray<FString>& Arguments);
 	EExecutionStatus HandleKill(UCommandSender* Sender, const TArray<FString>& Arguments);
 	EExecutionStatus HandleLoot(UCommandSender* Sender, const TArray<FString>& Arguments);
 	EExecutionStatus HandleBench(UCommandSender* Sender, const TArray<FString>& Arguments);

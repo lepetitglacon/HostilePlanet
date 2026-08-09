@@ -60,9 +60,15 @@ public:
 	float GetBlendAlpha() const { return mAlpha; }
 
 protected:
-	/** Distance (cm) entre la caméra et l'oculaire (ouverture arrière du tube). */
+	/**
+	 * Distance (cm) entre la caméra et l'oculaire (ouverture arrière du tube).
+	 *
+	 * C'est CE réglage qui décide si la lunette paraît « loin » : plus l'œil est
+	 * reculé, plus le tube est petit à l'écran. Le plancher est le near clip d'UE
+	 * (~10 cm) : sous ~12 cm le tube se fait trancher. 20 cm était trop reculé.
+	 */
 	UPROPERTY(EditDefaultsOnly, Category = "Scope")
-	float EyeDistance = 20.0f;
+	float EyeDistance = 14.0f;
 
 	UPROPERTY(EditDefaultsOnly, Category = "Scope")
 	float BlendInTime = 0.30f;

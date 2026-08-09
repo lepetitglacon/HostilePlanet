@@ -371,6 +371,12 @@ EExecutionStatus AHP_PingCommand::HandleRifleScope(UCommandSender* Sender, const
 			TEXT("       tube %d/%d | epaule %.2f s | retour %.2f s"),
 			Rifle->GetScopeTubeVariant(), Rifle->GetScopeTubeVariantCount() - 1,
 			Rifle->GetScopeBlendInTime(), Rifle->GetScopeBlendOutTime()), FLinearColor::White);
+		// Diagnostic : le FOV REELLEMENT rendu. S'il reste a ~90 alors qu'on est en
+		// visee (alpha 1.00), le zoom ne s'applique pas — ce n'est alors pas la
+		// distance a l'oeil qu'il faut corriger.
+		Sender->SendChatMessage(FString::Printf(
+			TEXT("       fov rendu %.1f | avancement visee %.2f  (viser + relancer la commande)"),
+			Rifle->GetCurrentCameraFOV(), Rifle->GetScopeBlendAlpha()), FLinearColor::White);
 		Sender->SendChatMessage(
 			TEXT("Reglage : scope offset X Y Z | rot P Y R | fov N | eye N | tube N | in N | out N"),
 			FLinearColor::White);

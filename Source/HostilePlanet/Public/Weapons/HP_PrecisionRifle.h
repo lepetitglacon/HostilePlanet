@@ -98,6 +98,17 @@ public:
 	FRotator GetGripRotation() const { return GripRotation; }
 	void SetGripRotation(const FRotator& NewRotation);
 
+	/**
+	 * FOV RÉELLEMENT rendu par la caméra, et avancement de la transition.
+	 *
+	 * Diagnostic : « la lunette paraît loin » a deux causes possibles et
+	 * opposées — l'œil trop reculé (EyeDistance), ou le zoom qui ne s'applique
+	 * pas du tout. Lire le FOV effectif les sépare en une ligne, au lieu de
+	 * tâtonner à l'aveugle.
+	 */
+	float GetCurrentCameraFOV() const;
+	float GetScopeBlendAlpha() const;
+
 	/** Réglage live des durées de transition (/hp rifle scope in|out N). */
 	float GetScopeBlendInTime() const;
 	float GetScopeBlendOutTime() const;
@@ -243,12 +254,12 @@ protected:
 	bool bScopeIsPartOfWeaponMesh = true;
 
 	/** Décalage du mesh de l'arme DANS la main (cm et degrés), relatif au socket
-	 *  hand_rSocket. À caler en jeu via /hp rifle grip, puis à figer ici. */
+	 *  hand_rSocket. Valeurs calées en jeu le 2026-08-09 via /hp rifle grip. */
 	UPROPERTY(EditDefaultsOnly, Category = "Mesh")
-	FVector GripOffset = FVector::ZeroVector;
+	FVector GripOffset = FVector(25.0f, 2.0f, -6.0f);
 
 	UPROPERTY(EditDefaultsOnly, Category = "Mesh")
-	FRotator GripRotation = FRotator::ZeroRotator;
+	FRotator GripRotation = FRotator(0.0f, 0.0f, 10.0f);
 
 	/** Matériaux du corps de l'arme (slot 0), empruntés au Rifle vanilla — 3P et
 	 *  sa variante 1P (celle qui a le switch panini pour la vue première personne). */

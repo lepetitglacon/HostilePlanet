@@ -779,6 +779,22 @@ void AHP_PrecisionRifle::ReleaseScopeCamera()
 	mUsedDirectFOVLock = false;
 }
 
+float AHP_PrecisionRifle::GetCurrentCameraFOV() const
+{
+	// Le POV du cache est ce qui est REELLEMENT rendu, modificateurs compris :
+	// si ce nombre reste a ~90 en visee, le zoom ne s'applique pas.
+	if (const APlayerCameraManager* CamManager = mScopeCameraManager.Get())
+	{
+		return CamManager->GetCameraCacheView().FOV;
+	}
+	return -1.0f;
+}
+
+float AHP_PrecisionRifle::GetScopeBlendAlpha() const
+{
+	return ScopeAlignComponent ? ScopeAlignComponent->GetBlendAlpha() : -1.0f;
+}
+
 float AHP_PrecisionRifle::GetScopeBlendInTime() const
 {
 	return ScopeAlignComponent ? ScopeAlignComponent->GetBlendInTime() : 0.0f;

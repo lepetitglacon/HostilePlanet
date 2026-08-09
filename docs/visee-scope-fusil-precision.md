@@ -267,8 +267,11 @@ s'appuyer sur [reference_equipement_en_main.md](reference_equipement_en_main.md)
 - [x] `/hp rifle` fonctionne dans la 0.4 (fusil + munitions dans l'inventaire)
 - [x] Le tir part et consomme la munition (`/hp rifle status` : `chargeur 1→0`, `reserve 20→19`)
 - [x] L'axe optique de la lunette pointe vers l'œil en visée
+- [x] Le tir a un son et une balle visible
 - [ ] **Un seul** tube (pas trois) et fusil orienté correctement
-- [ ] Le tir a un son, un éclair de canon, une balle visible, et tue un hog
+- [ ] Un tir tue un hog (`UFGPointDamageType` — à confirmer en jeu)
+- [ ] L'épaulé est progressif (pose + zoom ensemble), le retour plus rapide sans être sec
+- [ ] Éclair de canon (`mMuzzleFlashVFX` toujours nul — aucun asset vanilla identifié)
 - [ ] Lunette visible sur le fusil en tir de hanche
 - [ ] Clic droit maintenu : l'œil s'aligne dans le tube, réticule au centre, monde zoomé ;
       relâché : l'arme revient en position de hanche, FOV normal
@@ -330,6 +333,27 @@ s'appuyer sur [reference_equipement_en_main.md](reference_equipement_en_main.md)
 - Un log absent du `FactoryGame.log` ne prouve rien tant que la session tourne : le fichier
   n'est écrit que par paquets (la première lecture ne couvrait que les 2 premières minutes).
   Les logs du mod en verbosité `Log` s'affichent bien en Shipping (`LogHPFauna` le prouve).
+- **`UFGDamageType` n'infligera JAMAIS de dégâts** : c'est la classe de base, son
+  `ProcessDamage()` est virtuel et ce sont `UFGPointDamageType` / `UFGRadialDamageType` qui
+  l'implémentent. Une instance de la base est un trou noir silencieux — le projectile touche,
+  appelle `ProcessDamage`, rien ne se passe. Tout le vanilla passe par
+  `BP_PointDamageType_Physical`, qui dérive du *point*. Toujours instancier une sous-classe.
+- **`UFGCameraModifierLimitFOV::SetTargetFOV()` engage le zoom INSTANTANÉMENT** (« Will
+  automatically engage the FOV lock ») ; seul `ResetTargetFOV()` a un fondu, de durée
+  `mFadeOutDuration`. Pour un épaulé progressif il faut donc lui fournir soi-même un FOV
+  **déjà interpolé à chaque frame** — c'est ce que fait `ApplyScopeBlend()`.
+- **Pour interpoler la pose, on ne peut pas relire la pose de hanche sur le composant** : dès
+  la première frame de visée on y a écrit une transform, donc le composant ne contient plus la
+  pose de l'animation. Il faut la **reconstruire** depuis la pose relative sauvegardée,
+  replacée dans le repère du socket de la main (`Parent->GetSocketTransform(..., RTS_World)`).
+- **L'axe d'un tube n'est pas son plus grand côté.** Mesures réelles : `SM_Pipe` = 100 × 150 ×
+  150, son axe est X, soit le PLUS PETIT (150 est le diamètre) ; `SM_SteelPipe_01` = 74 × 70 ×
+  99, axe Z. La bonne heuristique est l'**intrus** : une section circulaire donne deux
+  dimensions égales, la troisième est la longueur. Trois côtés égaux (cylindre parfait,
+  `SM_VFX_Cylinder_01` en 200³) → prendre Z, les cylindres sont modélisés debout.
+- La sortie de visée étant devenue **progressive**, le FOV ne doit être rendu qu'à la fin de la
+  descente — mais sur un arrachage (déséquipement, mort) personne ne finit la descente : il
+  faut alors le rendre sur-le-champ, sinon le joueur reste zoomé définitivement.
 - `USceneCaptureComponent2D` pour un « vrai » scope : tentant, mais c'est un second rendu
   complet de la scène à chaque frame — interdit ici, les scènes Satisfactory sont énormes.
 - Mesh Blender : modéliser en **mètres** (Unit Scale 1.0), jamais 0.01 — sinon mesh ~100× trop
@@ -358,4 +382,6 @@ s'appuyer sur [reference_equipement_en_main.md](reference_equipement_en_main.md)
 - 2026-08-09 — exploration headers + assets : assets retenus consignés (étape 5), ❓ sensibilité levé (`SetMouseSensitivity` public, étape 7), pièges ajoutés (origine du tir à forcer via `SetFiringTransform`, `IsLocalInstigator`, tick `TG_PostUpdateWork` dans un composant dédié, backface culling du tube, `Emissive Strenght`, `UFGCameraModifierLimitFOV`)
 - 2026-08-09 — étapes 5-7 implémentées en C++ : lunette assemblée depuis `SM_SteelPipe_01` (tube ~32 cm, Ø 5 cm, échelle calculée depuis la boîte englobante mesurée et loggée au BeginPlay) + deux cylindres moteur en croix aux 2/3 avant (MID émissif rouge-orangé sur `MI_CeilingLight_01`) ; alignement œil-lunette par `UHP_ScopeAlignComponent` (tick `TG_PostUpdateWork` après l'anim, `Mesh_monde = AimRel⁻¹ · Œil · Caméra`, pose relative restaurée à la sortie) ; FOV via `UFGCameraModifierLimitFOV` (`SetTargetFOV`/`ResetTargetFOV`, fondu natif — le `SetFOV(90)` en dur a disparu, repli `SetFOV`/`UnlockFOV` seulement si le modificateur échoue) ; sensibilité souris × `ScopeFOV/FOV_avant`, restaurée à la sortie/UnEquip/EndPlay ; origine du tir recalée sur la vue du tireur dans `UHP_PrecisionRifleAmmo::FireAmmunition` (réticule = impact, en visée comme à la hanche) ; réglage live `/hp rifle scope [offset X Y Z | rot P Y R | fov N | eye N]` — **reste à faire en jeu** : caler le montage visuellement puis figer les valeurs dans les défauts C++ de `AHP_PrecisionRifle`
 - 2026-08-09 — étape 4 + ship : alpakit réussi (04:05 → 04:39, DLL Shipping + pak copiés dans le jeu Heroic). ⚠️ L'artefact en jeu correspond au commit `b48e0c7` (la visée) : trois commits **faune** (`147e5f6`, `52a7d7b`, `5d63d27`) ont été committés PENDANT le build par la session parallèle et ne sont **pas** dans la DLL — re-shipper avant de tester la faune. La [Vérification finale](#vérification-finale) reste à dérouler en jeu (`/hp rifle`)
+- 2026-08-09 — étape 8 implémentée et shippée : sons de tir vanilla (`Play_E_Rifle_GunShot[_3P]`, lus dans `Desc_CartridgeStandard`, résolus au runtime depuis le pak du jeu), balle visible (`BP_RebarProjectile`, résolu au premier tir car `TSubclassOf` exige une classe chargée), tube passé à `SM_Pipe` + sélecteur live `/hp rifle scope tube N` (la géométrie n'étant pas lisible depuis le disque). Son et balle OK en jeu ; **dégâts toujours nuls** à ce stade
+- 2026-08-09 — **dégâts résolus + épaulé progressif** (shippé 14:35). Dégâts : la cause était la CLASSE du type de dégâts — `UFGDamageType` est la base à `ProcessDamage()` virtuel, il fallait `UFGPointDamageType`. Visée : `SetTargetFOV()` engageant le zoom instantanément, un **alpha unique 0→1 porté par `UHP_ScopeAlignComponent`** pilote désormais la pose (interpolation hanche→visée) ET le FOV, avec des durées distinctes (épaulé 0,30 s / retour 0,14 s, smoothstep) réglables par `/hp rifle scope in|out N`. Corrigé au passage : l'heuristique d'axe du tube, démentie par les dimensions mesurées en jeu
 - 2026-08-09 — **premier test en jeu**. Acquis : l'alignement fonctionne (l'axe optique pointe bien vers l'œil). Trois défauts constatés → trois causes identifiées : (1) trois tubes au lieu d'un = `SM_SteelPipe_01` est un fagot de 3 tuyaux (mesh d'objet d'inventaire) ; (2) fusil de travers alors que les tubes sont droits = le canon de `SK_Rifle_01` ne pointe pas vers +X, à corriger par la rotation du montage ; (3) tir sans son/éclair/traçante/dégâts = trou de configuration de la munition, **pas** une régression de la visée (le tir part bien : `chargeur 1→0`, `reserve 20→19`) → nouvelle étape 8, ancienne étape 8 devenue 9. Décisions prises : projectile visible avec temps de vol (hitscan écarté), son vanilla réutilisé (Wwise reporté)

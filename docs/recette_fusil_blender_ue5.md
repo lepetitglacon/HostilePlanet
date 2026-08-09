@@ -256,6 +256,31 @@ Les catégories disponibles (`Source/FactoryGame/Public/CharacterAnimationTypes.
 puis `/hp rifle grip offset X Y Z` (cm) et `/hp rifle grip rot P Y R` (degrés). On cale à
 l'œil, on relit les valeurs, on les fige dans les défauts C++.
 
+## L'item dans le monde (au sol, tapis, conteneur) — sans nouvel export
+
+`mConveyorMesh` du descriptor est le mesh utilisé quand l'item est **dans le monde**. Sans lui,
+l'arme y est purement **invisible**. Il exige un **Static Mesh** — mais **pas un nouvel export** :
+le FBX existant contient déjà la géométrie, c'est **à l'import** qu'on choisit quoi en faire.
+
+1. Dans `/HostilePlanet/Weapons`, **Import** → le **même** `SK_HP_PrecisionRifle.fbx`.
+2. **Décocher `Skeletal Mesh`** → Unreal l'importe comme Static Mesh, en ignorant armature et
+   skinning.
+3. **Renommer** l'asset obtenu en **`SM_HP_PrecisionRifle`** (il sort au nom du FBX et entrerait
+   en collision avec le mesh squelette). C'est ce nom exact que le C++ référence.
+4. **File → Save All**, puis `./alpakit.sh`.
+
+> 💡 La doc SML recommande qu'un mesh d'item tienne dans `X: ±1 m, Y: ±0,74 m, Z: 0→1,6 m` et
+> reste frugal en polygones, car les items sur tapis sont rendus en masse. Le fusil fait 1,23 m
+> en X : à la limite pour un tapis, mais **hors sujet ici** — c'est un équipement, il ne circule
+> pas dans la production. Taille réelle assumée.
+
+### Le piège qui coûte l'arme
+
+`mCanBeDiscarded` vaut **`true` par défaut** dans le CDO du jeu (`FGItemDescriptor.cpp:160`).
+À `true`, sortir l'objet de l'inventaire ne le **pose pas** au sol : le jeu le **détruit**, sans
+confirmation ni message, et il faut le refabriquer. Ça ressemble à un despawn, ce n'en est pas
+un. **Un équipement ⇒ `mCanBeDiscarded = false`** (corrigé le 2026-08-09).
+
 ## Boucle de retouche du modèle
 
 1. Ouvrir [fbx/fusil_hp_precision.blend](fbx/fusil_hp_precision.blend), modifier.

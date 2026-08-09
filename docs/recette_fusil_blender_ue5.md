@@ -1,7 +1,7 @@
 # Recette — importer le fusil de précision modélisé sous Blender
 
 > **Objectif** : remplacer le placeholder (mesh du Rifle vanilla + lunette assemblée en meshes vanilla) par le fusil custom modélisé sous Blender, lunette intégrée.
-> **Statut** : brouillon — le modèle et le FBX existent, l'import éditeur reste à faire
+> **Statut** : import fait, bascule C++ faite et shippée (16:51) — reste la vérification en jeu
 > **Dernière mise à jour** : 2026-08-09
 
 ## Contexte
@@ -146,9 +146,9 @@ Dans l'éditeur : **File → Save All** (ou `Ctrl+Shift+S`), puis fermer.
 ls -la /home/esteban/SatisfactoryModding/hp-worktrees/defense-v04/Content/Weapons/
 ```
 
-### Étape 7 — Basculer le C++ sur le nouveau mesh
+### Étape 7 — Basculer le C++ sur le nouveau mesh ✅ fait
 
-> ❓ **À faire par Claude** une fois l'étape 6 confirmée. Les valeurs sont déjà connues :
+Valeurs appliquées (commit `d389e7f`) :
 
 - `WeaponMeshAsset` → `/HostilePlanet/Weapons/SK_HP_PrecisionRifle.SK_HP_PrecisionRifle`
 - `ScopeMountOffset` → `(6, 0, 11.5)` cm et `ScopeMountRotation` → zéro (l'oculaire est
@@ -181,6 +181,18 @@ toucher `/hp rifle scope rot`**, puisque le mesh est modélisé à la bonne conv
 
 ## Pièges & précisions
 
+- **« The bone size is too small to create Physics Asset »** à l'import : **sans conséquence
+  ici**, on peut ignorer. Un Physics Asset sert au ragdoll et aux requêtes de collision sur un
+  mesh squelette — une arme tenue en main n'en a pas besoin (les dégâts viennent du projectile,
+  et les pièces de lunette sont en `NoCollision`). Le générateur crée un corps par os à partir
+  des sommets qui lui sont liés, et ignore les os sous une taille minimale (~20 unités) : nos
+  pièces sont fines (canon Ø 2 cm, chargeur 4 cm) et **4 des 7 os n'ont volontairement aucun
+  sommet** (`Root`, `laser`, `scope_aim`, `MuzzleSocket`, qui sont des repères). Rien ne
+  qualifie, d'où l'avertissement. Aucun asset à créer.
+  > ⚠️ Ce message apparaîtrait **aussi** si le mesh était importé 100× trop petit. Il ne
+  > permet donc pas de conclure sur l'échelle : la seule vérification qui tranche est de
+  > regarder l'arme en jeu (taille normale, ou grain de poussière).
+
 - **Le mesh doit être un Skeletal Mesh**, pas un Static Mesh : un `UStaticMeshComponent` sur un
   équipement ne s'affiche **ni en 1P ni en 3P**, sans le moindre message.
 - **Ne pas importer contre `Rifle_Skeleton`** : les assets du jeu présents dans le starter
@@ -198,3 +210,4 @@ toucher `/hp rifle scope rot`**, puisque le mesh est modélisé à la bonne conv
 ## Journal
 
 - 2026-08-09 — création : modèle Blender construit (fusil 1,23 m, lunette intégrée, tube creux ouvert, réticule sur slot 1), armature aux noms vanilla + os `MuzzleSocket` et `scope_aim`, FBX exporté ; procédure d'import et de bascule C++ rédigée
+- 2026-08-09 — import confirmé par l'utilisateur (2 assets : mesh + squelette, pas de Physics Asset — avertissement « bone size too small », sans conséquence pour une arme tenue en main). Bascule C++ faite et shippée : mesh custom, `ScopeMountOffset` (6, 0, 11.5) cm, rotation nulle, assemblage de secours coupé, slot 0 = matériau du Rifle vanilla, slot 1 = MID émissif, table 1P remplie, chargeur vanilla retiré. Mesh vérifié présent dans le pak livré. Reste : contrôler en jeu la taille, l'orientation et la visée

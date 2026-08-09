@@ -89,6 +89,24 @@ public:
 	float GetScopeEyeDistance() const;
 	void SetScopeEyeDistance(float NewDistance);
 
+	/**
+	 * Change le mesh du tube de lunette à chaud (/hp rifle scope tube N).
+	 *
+	 * POURQUOI CE SÉLECTEUR : on ne peut PAS juger la géométrie d'un mesh vanilla
+	 * depuis le disque (les .uasset sont binaires, seuls les noms sont lisibles).
+	 * Premier essai : SM_SteelPipe_01, « tuyau en acier » — c'était en réalité le
+	 * mesh de l'objet d'inventaire, un FAGOT DE TROIS TUYAUX, d'où trois ouvertures
+	 * en jeu. Plutôt que de payer un ship de 35 min par candidat, on les embarque
+	 * tous et on cycle en jeu jusqu'au bon.
+	 *
+	 * @return false si l'index est hors bornes ; OutLabel décrit toujours l'état.
+	 */
+	bool SetScopeTubeVariant(int32 Index, FString& OutLabel);
+
+	/** Index courant + nombre de candidats, pour l'affichage de /hp rifle scope. */
+	int32 GetScopeTubeVariant() const { return ScopeTubeVariant; }
+	int32 GetScopeTubeVariantCount() const { return ScopeTubeMeshCandidates.Num(); }
+
 protected:
 	/** FOV en mode visée (défaut 30° ≈ zoom 3,7x depuis 90°). Plafond utile :
 	 *  ~19° (6x) — au-delà le mesh 1P se déforme, voir la doc de conception. */
@@ -185,6 +203,15 @@ protected:
 	 *  LoadSynchronous au BeginPlay — même pattern que les meshes de l'arme). */
 	UPROPERTY(EditDefaultsOnly, Category = "Scope")
 	TSoftObjectPtr<class UStaticMesh> ScopeTubeMeshAsset;
+
+	/** Les candidats pour le corps de la lunette, cyclables en jeu
+	 *  (voir SetScopeTubeVariant). Le [0] est celui posé au démarrage. */
+	UPROPERTY(EditDefaultsOnly, Category = "Scope")
+	TArray<TSoftObjectPtr<class UStaticMesh>> ScopeTubeMeshCandidates;
+
+	/** Index du candidat actuellement monté. */
+	UPROPERTY(VisibleAnywhere, Category = "Scope")
+	int32 ScopeTubeVariant = 0;
 
 	UPROPERTY(EditDefaultsOnly, Category = "Scope")
 	TSoftObjectPtr<class UStaticMesh> ReticleBarMeshAsset;

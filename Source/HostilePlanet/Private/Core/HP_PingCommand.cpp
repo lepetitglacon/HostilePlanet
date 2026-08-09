@@ -1,6 +1,11 @@
 #include "Core/HP_PingCommand.h"
 
+#include "Core/HP_ModConfiguration.h"
 #include "Fauna/HP_FaunaDirector.h"
+#include "Integrity/HP_IntegritySubsystem.h"
+#include "Nests/HP_NestComponent.h"
+#include "Threat/HP_ThreatSubsystem.h"
+#include "Turrets/HP_TurretComponent.h"
 #include "Weapons/HP_PrecisionRifle.h"
 #include "Weapons/HP_PrecisionRifleAmmo.h"
 
@@ -91,7 +96,12 @@ EExecutionStatus AHP_PingCommand::ExecuteCommand_Implementation(UCommandSender* 
 			return HandleRifle(Sender, Arguments);
 		}
 
-		Sender->SendChatMessage(TEXT("Usage : /hp [on|off|rifle]"), FLinearColor::Yellow);
+		if (Action == TEXT("config"))
+		{
+			return HandleConfig(Sender);
+		}
+
+		Sender->SendChatMessage(TEXT("Usage : /hp [on|off|rifle|config]"), FLinearColor::Yellow);
 		return EExecutionStatus::BAD_ARGUMENTS;
 	}
 
@@ -108,6 +118,104 @@ EExecutionStatus AHP_PingCommand::ExecuteCommand_Implementation(UCommandSender* 
 			Fauna->IsPopulatingGroups() ? TEXT("on") : TEXT("off"),
 			Fauna->IsWindowEnabled() ? TEXT("on") : TEXT("off")), FLinearColor::White);
 	}
+	return EExecutionStatus::COMPLETED;
+}
+
+EExecutionStatus AHP_PingCommand::HandleConfig(UCommandSender* Sender)
+{
+	FHP_Config Config;
+	if (!UHP_ModConfiguration::Read(this, Config))
+	{
+		Sender->SendChatMessage(
+			TEXT("Config illisible — voir le log (LogHPConfig) : le mod tourne sur ses valeurs par defaut."),
+			FLinearColor::Red);
+		return EExecutionStatus::UNCOMPLETED;
+	}
+
+	// Deux colonnes : ce que dit la CONFIG, et ce qui tourne VRAIMENT. Elles divergent des qu'une
+	// commande de chat a change une valeur en cours de partie — c'est exactement ce qu'on veut
+	// pouvoir distinguer de « la config n'a pas ete lue ».
+	auto Line = [Sender](const TCHAR* Name, float ConfigValue, float RuntimeValue)
+	{
+		const bool bSame = FMath::IsNearlyEqual(ConfigValue, RuntimeValue, 0.001f);
+		Sender->SendChatMessage(
+			FString::Printf(TEXT("  %-28s config %-9.3f runtime %-9.3f%s"),
+				Name, ConfigValue, RuntimeValue, bSame ? TEXT("") : TEXT("  <-- override")),
+			bSame ? FLinearColor::White : FLinearColor::Yellow);
+	};
+
+	Sender->SendChatMessage(TEXT("--- config Hostile Planet (menu Mods) ---"), FLinearColor::Green);
+
+	if (const AHP_ThreatSubsystem* Threat = AHP_ThreatSubsystem::Get(this))
+	{
+		Sender->SendChatMessage(TEXT("[Menace]"), FLinearColor::Gray);
+		Line(TEXT("MaxThreat"), Config.Threat.MaxThreat, Threat->MaxThreat);
+		Line(TEXT("ThreatRiseRate"), Config.Threat.ThreatRiseRate, Threat->ThreatRiseRate);
+		Line(TEXT("ThreatFallRate"), Config.Threat.ThreatFallRate, Threat->ThreatFallRate);
+		Line(TEXT("WeightBuildings"), Config.Threat.WeightBuildings, Threat->WeightBuildings);
+		Line(TEXT("WeightPowerMW"), Config.Threat.WeightPowerMW, Threat->WeightPowerMW);
+		Line(TEXT("WeightPlaytimeHours"), Config.Threat.WeightPlaytimeHours, Threat->WeightPlaytimeHours);
+	}
+
+	if (const AHP_FaunaDirector* Fauna = AHP_FaunaDirector::Get(this))
+	{
+		Sender->SendChatMessage(TEXT("[Faune + Performance]"), FLinearColor::Gray);
+		Line(TEXT("AssaultCooldownSeconds"), Config.Fauna.AssaultCooldownSeconds, Fauna->AssaultCooldownSeconds);
+		Line(TEXT("MaxActiveAssaults"), Config.Fauna.MaxActiveAssaults, Fauna->MaxActiveAssaults);
+		Line(TEXT("AbstractDamagePerCreature"), Config.Fauna.AbstractDamagePerCreaturePerSecond, Fauna->AbstractDamagePerCreaturePerSecond);
+		Line(TEXT("MinGamePhaseForAssaults"), Config.Fauna.MinGamePhaseForAssaults, Fauna->MinGamePhaseForAssaults);
+		Line(TEXT("AssaultSpeed"), Config.Fauna.AssaultSpeed, Fauna->AssaultSpeed);
+		Line(TEXT("FrameBudgetMs"), Config.Performance.FrameBudgetMs, Fauna->FrameBudgetMs);
+		Line(TEXT("SpawnsPerFrame"), Config.Performance.SpawnsPerFrame, Fauna->SpawnsPerFrame);
+		Line(TEXT("InstantiateDistance"), Config.Performance.InstantiateDistance, Fauna->InstantiateDistance);
+		Line(TEXT("VanillaDistance"), Config.Performance.VanillaDistance, Fauna->VanillaDistance);
+	}
+
+	if (const AHP_IntegritySubsystem* Integrity = AHP_IntegritySubsystem::Get(this))
+	{
+		Sender->SendChatMessage(TEXT("[Integrite]"), FLinearColor::Gray);
+		Line(TEXT("VfxVisibleDistance"), Config.Performance.VfxVisibleDistance, Integrity->VfxVisibleDistance);
+		Line(TEXT("VfxMaxSimultaneous"), Config.Performance.VfxMaxSimultaneous, Integrity->VfxMaxSimultaneous);
+	}
+
+	// Nids et tourelles : réglages PAR INSTANCE. On montre la valeur de config, et celle du premier
+	// exemplaire trouvé — s'il n'y en a aucun de chargé, il n'y a rien à comparer.
+	Sender->SendChatMessage(TEXT("[Nids] (1er nid charge)"), FLinearColor::Gray);
+	const UHP_NestComponent* Nest = nullptr;
+	for (const TWeakObjectPtr<UHP_NestComponent>& Weak : UHP_NestComponent::GetAll())
+	{
+		if (Weak.IsValid()) { Nest = Weak.Get(); break; }
+	}
+	if (Nest)
+	{
+		Line(TEXT("StrengthPerSecond"), Config.Nests.StrengthPerSecond, Nest->StrengthPerSecond);
+		Line(TEXT("StrengthPerThreatPerSecond"), Config.Nests.StrengthPerThreatPerSecond, Nest->StrengthPerThreatPerSecond);
+		Line(TEXT("AttackThreshold"), Config.Nests.AttackThreshold, Nest->AttackThreshold);
+		Line(TEXT("MaxCreaturesPerAssault"), Config.Nests.MaxCreaturesPerAssault, Nest->MaxCreaturesPerAssault);
+		Line(TEXT("TerritoryRadius"), Config.Nests.TerritoryRadius, Nest->TerritoryRadius);
+	}
+	else
+	{
+		Sender->SendChatMessage(TEXT("  aucun nid charge"), FLinearColor::White);
+	}
+
+	Sender->SendChatMessage(TEXT("[Tourelles] (1re tourelle chargee)"), FLinearColor::Gray);
+	const TArray<UHP_TurretComponent*> Turrets = UHP_TurretComponent::GetAllTurrets();
+	if (Turrets.Num() > 0 && Turrets[0])
+	{
+		Line(TEXT("Damage"), Config.Turrets.Damage, Turrets[0]->Damage);
+		Line(TEXT("Range"), Config.Turrets.Range, Turrets[0]->Range);
+		Line(TEXT("FireInterval"), Config.Turrets.FireInterval, Turrets[0]->FireInterval);
+	}
+	else
+	{
+		Sender->SendChatMessage(TEXT("  aucune tourelle chargee"), FLinearColor::White);
+	}
+
+	Sender->SendChatMessage(
+		TEXT("La config est lue au CHARGEMENT du monde : la modifier en jeu ne bouge rien avant un rechargement."),
+		FLinearColor::White);
+
 	return EExecutionStatus::COMPLETED;
 }
 
@@ -200,13 +308,47 @@ EExecutionStatus AHP_PingCommand::HandleRifleScope(UCommandSender* Sender, const
 			Offset.X, Offset.Y, Offset.Z,
 			Rotation.Pitch, Rotation.Yaw, Rotation.Roll,
 			Rifle->GetScopeFOV(), Rifle->GetScopeEyeDistance()), FLinearColor::White);
+		Sender->SendChatMessage(FString::Printf(
+			TEXT("       tube %d/%d"),
+			Rifle->GetScopeTubeVariant(), Rifle->GetScopeTubeVariantCount() - 1), FLinearColor::White);
 		Sender->SendChatMessage(
-			TEXT("Reglage : scope offset X Y Z | scope rot P Y R | scope fov N | scope eye N"),
+			TEXT("Reglage : scope offset X Y Z | scope rot P Y R | scope fov N | scope eye N | scope tube N"),
 			FLinearColor::White);
 		return EExecutionStatus::COMPLETED;
 	}
 
 	const FString Setting = Arguments[2].ToLower();
+
+	// /hp rifle scope tube N : change le mesh du corps de lunette a chaud. La
+	// geometrie d'un mesh vanilla n'est pas lisible depuis le disque, donc on
+	// essaie en jeu au lieu de repayer un ship par candidat.
+	if (Setting == TEXT("tube"))
+	{
+		if (Arguments.Num() < 4)
+		{
+			Sender->SendChatMessage(FString::Printf(
+				TEXT("Usage : /hp rifle scope tube N (0 a %d). Actuel : %d."),
+				Rifle->GetScopeTubeVariantCount() - 1, Rifle->GetScopeTubeVariant()), FLinearColor::Yellow);
+			return EExecutionStatus::BAD_ARGUMENTS;
+		}
+
+		float Index = 0.0f;
+		if (!ParseFloatArg(Arguments[3], Index))
+		{
+			Sender->SendChatMessage(TEXT("Index invalide : un entier attendu."), FLinearColor::Red);
+			return EExecutionStatus::BAD_ARGUMENTS;
+		}
+
+		FString Label;
+		if (!Rifle->SetScopeTubeVariant(FMath::RoundToInt(Index), Label))
+		{
+			Sender->SendChatMessage(FString::Printf(TEXT("scope tube : %s"), *Label), FLinearColor::Red);
+			return EExecutionStatus::BAD_ARGUMENTS;
+		}
+
+		Sender->SendChatMessage(FString::Printf(TEXT("scope %s"), *Label), FLinearColor::Green);
+		return EExecutionStatus::COMPLETED;
+	}
 
 	// Les deux reglages a trois nombres : offset (cm) et rot (degres).
 	if (Setting == TEXT("offset") || Setting == TEXT("rot"))

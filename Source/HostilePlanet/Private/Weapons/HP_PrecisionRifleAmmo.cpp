@@ -1,10 +1,13 @@
 #include "Weapons/HP_PrecisionRifleAmmo.h"
 
+#include "AkAudioEvent.h"
 #include "Equipment/FGWeapon.h"
 #include "FGProjectile.h"
 #include "DamageTypes/FGDamageType.h"
 #include "GameFramework/Pawn.h"
 #include "UObject/UnrealType.h"
+
+DEFINE_LOG_CATEGORY_STATIC(LogHPRifleAmmo, Log, All);
 
 UHP_PrecisionRifleAmmo::UHP_PrecisionRifleAmmo()
 {
@@ -59,9 +62,29 @@ UHP_PrecisionRifleAmmo::UHP_PrecisionRifleAmmo()
 	// Rechargement standard (ni plus long ni plus court).
 	mReloadTimeMultiplier = 1.0f;
 
-	// Le projectile : on utilise la classe de base AFGProjectile du jeu.
-	// Sa configuration (vitesse, dégâts, durée de vie) se règle ci-dessous.
+	// --- Retour du tir (son + balle visible) ----------------------------
+	// SANS CES CHAMPS LE TIR EST INVISIBLE ET MUET : il part, consomme la
+	// munition, et rien ne se passe à l'écran. C'est AFGWeapon::PlayFireEffect()
+	// qui lit ces tableaux SUR LA MUNITION — pas sur l'arme.
+	//
+	// Les événements sont ceux de la cartouche standard vanilla
+	// (Desc_CartridgeStandard). Ils sont ABSENTS du starter project mais bien
+	// présents dans le pak du jeu : ce sont des TSoftObjectPtr, donc rien n'est
+	// chargé ici et le jeu les résout au runtime depuis ses propres banques.
+	// Aucun projet Wwise à toucher.
+	mFiringSounds1P.Add(TSoftObjectPtr<UAkAudioEvent>(FSoftObjectPath(
+		TEXT("/Game/WwiseAudio/Events/Equipment/Rifle/Play_E_Rifle_GunShot.Play_E_Rifle_GunShot"))));
+	mFiringSounds.Add(TSoftObjectPtr<UAkAudioEvent>(FSoftObjectPath(
+		TEXT("/Game/WwiseAudio/Events/Equipment/Rifle/Play_E_Rifle_GunShot_3P.Play_E_Rifle_GunShot_3P"))));
+
+	// Le projectile. La classe C++ nue AFGProjectile n'a qu'une USphereComponent et
+	// un composant de mouvement : PAS DE MESH, et sa collision n'est configurée que
+	// dans les Blueprints — d'où une balle invisible qui ne touchait rien (donc zéro
+	// dégât). On garde la classe nue en dernier recours ; le vrai projectile est le
+	// Blueprint résolu au premier tir (voir ProjectileBlueprintClass).
 	mProjectileClass = AFGProjectile::StaticClass();
+	ProjectileBlueprintClass = TSoftClassPtr<AFGProjectile>(FSoftObjectPath(
+		TEXT("/Game/FactoryGame/Equipment/RebarGun/Ammo/BP_RebarProjectile.BP_RebarProjectile_C")));
 
 	// Projectile très rapide (200 m/s).
 	mInitialProjectileSpeedOverride = 20000.0f; // cm/s
@@ -88,6 +111,23 @@ UHP_PrecisionRifleAmmo::UHP_PrecisionRifleAmmo()
 
 void UHP_PrecisionRifleAmmo::FireAmmunition_Implementation()
 {
+	// Résolution du Blueprint de projectile, une seule fois, au premier tir : ici le
+	// content du jeu est chargé (impossible au constructeur, cf. le header).
+	if (!mProjectileClassResolved)
+	{
+		mProjectileClassResolved = true;
+		if (UClass* LoadedClass = ProjectileBlueprintClass.LoadSynchronous())
+		{
+			mProjectileClass = LoadedClass;
+		}
+		else
+		{
+			UE_LOG(LogHPRifleAmmo, Warning,
+				TEXT("Projectile introuvable (%s) : on reste sur la classe C++ nue, la balle sera invisible."),
+				*ProjectileBlueprintClass.ToString());
+		}
+	}
+
 	// L'origine du tir posée par l'arme n'est PAS garantie être la caméra
 	// (mFiringTransform vient du socket du canon). Or tout l'alignement de la
 	// lunette promet « réticule au centre = point d'impact » : on recale donc

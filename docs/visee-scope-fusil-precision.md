@@ -84,6 +84,8 @@ snipers l'overlay 2D (technique A) supprime le problème entièrement.
 | **Retenu : technique B** — optique 3D, alignement par socket `SOCKET_Aim`, zoom = FOV plein écran | Direction semi-réaliste type ACOG voulue, **même pour le sniper** : on regarde à travers le tube, réticule au centre. L'alignement est calculé depuis le socket → n'importe quelle lunette montée est alignée automatiquement. Faisable 100 % C++ + un mesh Blender. |
 | Écartée : technique A (overlay 2D + FOV) | Écartée le 2026-08-09 : rendu « CoD MW2 » jugé trop arcade pour la direction du mod. |
 | Écartée : technique C (SceneCapture2D / PiP) | Rendre une usine Satisfactory **deux fois** est intenable en perf, et `USceneCaptureComponent2D` ne bénéficie pas de tout le post-process. Seule voie si un jour on veut un grossissement > ~6× vraiment réaliste — à ne rouvrir qu'à ce moment-là. |
+| **Balle : projectile visible avec temps de vol** (décidé le 2026-08-09) | Cohérent avec la direction semi-réaliste : la balle voyage (~200 m/s), il faut anticiper une cible qui bouge. Le hitscan (`UFGAmmoTypeInstantHit`, ce qu'utilise la cartouche standard vanilla) a été écarté malgré sa fiabilité de dégâts — il supprime le temps de vol. |
+| **Son du tir : assets vanilla réutilisés** (décidé le 2026-08-09) | On pointe des `UAkAudioEvent` déjà présents dans les banques du jeu : zéro Wwise à toucher, marche tout de suite en Shipping. Un son de sniper custom passerait par le projet Wwise + régénération des SoundBanks (pipeline de la voix d'ADO) — reporté. |
 
 ## Qu'est-ce que je dois modéliser ?
 
@@ -227,7 +229,31 @@ appliquer `sauvée × ScopeFOV / FOV_avant_visée` ; restaurer à la sortie **et
 `UnEquip`/`EndPlay`. Limite connue : le setter est mono-axe (écrase une éventuelle
 sensibilité X ≠ Y) — acceptable en v1.
 
-### Étape 8 — (plus tard) Vraie lunette Blender, optiques interchangeables, fusil custom
+### Étape 8 — Rendre le tir perceptible (son, éclair, balle visible, dégâts)
+
+Constat du premier test en jeu (2026-08-09) : **le tir part correctement** — `/hp rifle status`
+montre `chargeur 1→0` puis `reserve 20→19` au rechargement — mais il ne produit **rien** : ni
+son, ni éclair, ni traçante, et les créatures ne prennent aucun dégât. Ce n'est pas une
+régression de la visée : c'est un trou de configuration présent depuis le premier commit du
+fusil. `UFGAmmoType` porte trois champs que la munition ne remplissait pas :
+
+| Champ (`FGAmmoType.h`) | Valeur v1 | Conséquence |
+|---|---|---|
+| `mFiringSounds` / `mFiringSounds1P` (`:338-341`) | vides | aucun son — c'est `AFGWeapon::PlayFireEffect()` qui les lit **sur la munition** |
+| `mMuzzleFlashVFX` (`:332`) | `nullptr` | aucun éclair au canon |
+| `mProjectileClass` | `AFGProjectile::StaticClass()` | la classe C++ **nue** : `USphereComponent` + mouvement, **aucun mesh** → balle invisible, aucun effet d'impact |
+
+Les vraies balles du jeu sont des Blueprints (`BP_RebarProjectile`,
+`BP_CartridgeSmartProjectile`) qui apportent mesh, son d'impact et dégâts. Côté dégâts,
+`AFGProjectile` a son **propre** `mDamageTypesOnImpact` (privé, setter public
+`SetImpactDamageTypes`, `FGProjectile.h:83`) : remplir celui de la *munition* ne suffit pas
+forcément — à vérifier, les corps des fonctions FactoryGame étant stubés.
+
+À faire : remplir les sons et l'éclair depuis des assets vanilla, pointer `mProjectileClass`
+sur un Blueprint de projectile visible, et s'assurer que les 150 dégâts arrivent bien sur le
+projectile spawné.
+
+### Étape 9 — (plus tard) Vraie lunette Blender, optiques interchangeables, fusil custom
 
 Modéliser la lunette custom selon la section
 [Qu'est-ce que je dois modéliser ?](#quest-ce-que-je-dois-modéliser-) (tube + plan de
@@ -238,7 +264,11 @@ s'appuyer sur [reference_equipement_en_main.md](reference_equipement_en_main.md)
 
 ## Vérification finale
 
-- [ ] `/hp rifle` fonctionne dans la 0.4 (fusil + munitions dans l'inventaire)
+- [x] `/hp rifle` fonctionne dans la 0.4 (fusil + munitions dans l'inventaire)
+- [x] Le tir part et consomme la munition (`/hp rifle status` : `chargeur 1→0`, `reserve 20→19`)
+- [x] L'axe optique de la lunette pointe vers l'œil en visée
+- [ ] **Un seul** tube (pas trois) et fusil orienté correctement
+- [ ] Le tir a un son, un éclair de canon, une balle visible, et tue un hog
 - [ ] Lunette visible sur le fusil en tir de hanche
 - [ ] Clic droit maintenu : l'œil s'aligne dans le tube, réticule au centre, monde zoomé ;
       relâché : l'arme revient en position de hanche, FOV normal
@@ -287,6 +317,19 @@ s'appuyer sur [reference_equipement_en_main.md](reference_equipement_en_main.md)
 - Le paramètre d'émissif des matériaux d'usine s'appelle littéralement **`Emissive
   Strenght`** (faute de frappe dans le jeu) — `SetScalarParameterValue` avec le nom corrigé
   échoue en silence.
+- **On ne peut PAS juger la géométrie d'un mesh vanilla depuis son nom.** `SM_SteelPipe_01`
+  a été choisi comme corps de lunette sur la foi de son nom : c'est le mesh de **l'objet
+  d'inventaire** « Tuyau en acier », modélisé comme un **fagot de trois tuyaux** → trois
+  ouvertures en jeu au lieu d'un tube. Règle : préférer un **spline mesh de buildable**
+  (`SM_Pipe`, qui ne peut pas être un fagot puisqu'il se répète le long d'une conduite) à un
+  mesh d'objet d'inventaire, et valider en jeu avant de conclure.
+- Si les **tubes pointent droit vers l'œil mais le fusil est de travers**, c'est l'axe du mesh
+  d'arme : l'alignement oriente le **X+ du point de visée**, et le montage est posé à rotation
+  nulle sur le mesh — ça suppose que le canon de `SK_Rifle_01` pointe vers +X dans son propre
+  repère, ce qui est faux. Se corrige avec `/hp rifle scope rot` (puis figer la valeur).
+- Un log absent du `FactoryGame.log` ne prouve rien tant que la session tourne : le fichier
+  n'est écrit que par paquets (la première lecture ne couvrait que les 2 premières minutes).
+  Les logs du mod en verbosité `Log` s'affichent bien en Shipping (`LogHPFauna` le prouve).
 - `USceneCaptureComponent2D` pour un « vrai » scope : tentant, mais c'est un second rendu
   complet de la scène à chaque frame — interdit ici, les scènes Satisfactory sont énormes.
 - Mesh Blender : modéliser en **mètres** (Unit Scale 1.0), jamais 0.01 — sinon mesh ~100× trop
@@ -315,3 +358,4 @@ s'appuyer sur [reference_equipement_en_main.md](reference_equipement_en_main.md)
 - 2026-08-09 — exploration headers + assets : assets retenus consignés (étape 5), ❓ sensibilité levé (`SetMouseSensitivity` public, étape 7), pièges ajoutés (origine du tir à forcer via `SetFiringTransform`, `IsLocalInstigator`, tick `TG_PostUpdateWork` dans un composant dédié, backface culling du tube, `Emissive Strenght`, `UFGCameraModifierLimitFOV`)
 - 2026-08-09 — étapes 5-7 implémentées en C++ : lunette assemblée depuis `SM_SteelPipe_01` (tube ~32 cm, Ø 5 cm, échelle calculée depuis la boîte englobante mesurée et loggée au BeginPlay) + deux cylindres moteur en croix aux 2/3 avant (MID émissif rouge-orangé sur `MI_CeilingLight_01`) ; alignement œil-lunette par `UHP_ScopeAlignComponent` (tick `TG_PostUpdateWork` après l'anim, `Mesh_monde = AimRel⁻¹ · Œil · Caméra`, pose relative restaurée à la sortie) ; FOV via `UFGCameraModifierLimitFOV` (`SetTargetFOV`/`ResetTargetFOV`, fondu natif — le `SetFOV(90)` en dur a disparu, repli `SetFOV`/`UnlockFOV` seulement si le modificateur échoue) ; sensibilité souris × `ScopeFOV/FOV_avant`, restaurée à la sortie/UnEquip/EndPlay ; origine du tir recalée sur la vue du tireur dans `UHP_PrecisionRifleAmmo::FireAmmunition` (réticule = impact, en visée comme à la hanche) ; réglage live `/hp rifle scope [offset X Y Z | rot P Y R | fov N | eye N]` — **reste à faire en jeu** : caler le montage visuellement puis figer les valeurs dans les défauts C++ de `AHP_PrecisionRifle`
 - 2026-08-09 — étape 4 + ship : alpakit réussi (04:05 → 04:39, DLL Shipping + pak copiés dans le jeu Heroic). ⚠️ L'artefact en jeu correspond au commit `b48e0c7` (la visée) : trois commits **faune** (`147e5f6`, `52a7d7b`, `5d63d27`) ont été committés PENDANT le build par la session parallèle et ne sont **pas** dans la DLL — re-shipper avant de tester la faune. La [Vérification finale](#vérification-finale) reste à dérouler en jeu (`/hp rifle`)
+- 2026-08-09 — **premier test en jeu**. Acquis : l'alignement fonctionne (l'axe optique pointe bien vers l'œil). Trois défauts constatés → trois causes identifiées : (1) trois tubes au lieu d'un = `SM_SteelPipe_01` est un fagot de 3 tuyaux (mesh d'objet d'inventaire) ; (2) fusil de travers alors que les tubes sont droits = le canon de `SK_Rifle_01` ne pointe pas vers +X, à corriger par la rotation du montage ; (3) tir sans son/éclair/traçante/dégâts = trou de configuration de la munition, **pas** une régression de la visée (le tir part bien : `chargeur 1→0`, `reserve 20→19`) → nouvelle étape 8, ancienne étape 8 devenue 9. Décisions prises : projectile visible avec temps de vol (hitscan écarté), son vanilla réutilisé (Wwise reporté)

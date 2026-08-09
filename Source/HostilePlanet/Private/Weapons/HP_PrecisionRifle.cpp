@@ -88,13 +88,36 @@ AHP_PrecisionRifle::AHP_PrecisionRifle()
 	ScopeAlignComponent->SetupAttachment(RifleMeshComponent);
 
 	// Assets vanilla de la lunette (vérifiés présents dans le pak du jeu) :
-	//   - tube : tuyau d'acier, creux et ouvert aux deux bouts, échelle main ;
 	//   - réticule : cylindre moteur (Ø 100 uu × 100 uu, pivot centre, axe Z),
 	//     référencé par DefaultGame.ini vanilla donc sûr en Shipping ;
 	//   - matériau : plafonnier vanilla passé en MID émissif rouge-orangé,
 	//     repli signal de train rouge si le MID échoue.
-	ScopeTubeMeshAsset = TSoftObjectPtr<UStaticMesh>(
-		FSoftObjectPath(TEXT("/Game/FactoryGame/Resource/Parts/SteelPipe/SM_SteelPipe_01.SM_SteelPipe_01")));
+	//
+	// Le CORPS de la lunette, lui, a droit à une liste de candidats : on ne peut pas
+	// lire la géométrie d'un .uasset depuis le disque. SM_SteelPipe_01 avait été
+	// choisi sur la foi de son nom et s'est révélé être un FAGOT DE TROIS TUYAUX
+	// (c'est le mesh de l'objet d'inventaire), d'où trois ouvertures en jeu. Leçon :
+	// préférer un mesh de BUILDABLE — un segment de conduite se répète le long d'un
+	// tuyau, il ne peut donc être qu'un tube unique, droit, ouvert aux deux bouts.
+	// Les suivants permettent de cycler en jeu (/hp rifle scope tube N) sans repayer
+	// un ship de 35 min par essai.
+	ScopeTubeMeshCandidates = {
+		// [0] segment droit du pipeline : tube unique par construction.
+		TSoftObjectPtr<UStaticMesh>(FSoftObjectPath(
+			TEXT("/Game/FactoryGame/Buildable/Factory/Pipeline/Mesh/SM_Pipe.SM_Pipe"))),
+		// [1] la même conduite en version non-spline.
+		TSoftObjectPtr<UStaticMesh>(FSoftObjectPath(
+			TEXT("/Game/FactoryGame/Buildable/Factory/Pipeline/Mesh/SM_Pipe_Static.SM_Pipe_Static"))),
+		// [2] cylindre VFX : coque ouverte, sans bouchons.
+		TSoftObjectPtr<UStaticMesh>(FSoftObjectPath(
+			TEXT("/Game/FactoryGame/VFX/Mesh/SM_VFX_Cylinder_01.SM_VFX_Cylinder_01"))),
+		// [3] le fagot de trois tuyaux d'origine, gardé comme témoin.
+		TSoftObjectPtr<UStaticMesh>(FSoftObjectPath(
+			TEXT("/Game/FactoryGame/Resource/Parts/SteelPipe/SM_SteelPipe_01.SM_SteelPipe_01"))),
+	};
+	ScopeTubeVariant = 0;
+	ScopeTubeMeshAsset = ScopeTubeMeshCandidates[ScopeTubeVariant];
+
 	ReticleBarMeshAsset = TSoftObjectPtr<UStaticMesh>(
 		FSoftObjectPath(TEXT("/Engine/BasicShapes/Cylinder.Cylinder")));
 	ReticleMaterialAsset = TSoftObjectPtr<UMaterialInterface>(
@@ -581,6 +604,29 @@ void AHP_PrecisionRifle::ExitScope()
 		}
 		mSensitivityScaled = false;
 	}
+}
+
+bool AHP_PrecisionRifle::SetScopeTubeVariant(int32 Index, FString& OutLabel)
+{
+	if (!ScopeTubeMeshCandidates.IsValidIndex(Index))
+	{
+		OutLabel = FString::Printf(TEXT("index hors bornes (0 a %d)"),
+			ScopeTubeMeshCandidates.Num() - 1);
+		return false;
+	}
+
+	ScopeTubeVariant = Index;
+	ScopeTubeMeshAsset = ScopeTubeMeshCandidates[Index];
+
+	// BuildScopeAssembly re-mesure la boite englobante du nouveau mesh et recalcule
+	// echelle, rotation et position : chaque candidat a ses propres dimensions, donc
+	// on ne peut pas se contenter de remplacer le mesh.
+	BuildScopeAssembly();
+
+	OutLabel = FString::Printf(TEXT("tube %d/%d : %s"),
+		Index, ScopeTubeMeshCandidates.Num() - 1,
+		*ScopeTubeMeshAsset.GetAssetName());
+	return true;
 }
 
 void AHP_PrecisionRifle::SetScopeMountOffset(const FVector& NewOffset)

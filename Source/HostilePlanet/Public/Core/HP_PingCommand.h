@@ -12,6 +12,7 @@
  *                    peuplement + fenetre d'instanciation) — RETENU EN SAUVEGARDE : le maitre
  *                    se rearme seul au chargement, plus rien a retaper
  *   /hp off          eteint tout (re-absorption comprise) et rend le spawn au jeu
+ *   /hp config       config du menu Mods vs valeurs reellement en vigueur, cote a cote
  *   /hp rifle        met le fusil de precision et ses munitions dans l'inventaire
  *   /hp rifle status diagnostic de l'arme equipee (etat, munitions, attache)
  *
@@ -20,6 +21,9 @@
  *   /hp rifle scope rot P Y R       oriente le montage (degres : pitch yaw roll)
  *   /hp rifle scope fov N           FOV en visee (degres ; zoom ressenti ~ 90/N)
  *   /hp rifle scope eye N           distance oeil-oculaire (cm, borne 12-60)
+ *   /hp rifle scope tube N          change le mesh du corps de lunette (candidats
+ *                                   vanilla : la geometrie n'est pas lisible depuis
+ *                                   le disque, on essaie en jeu)
  *   Reglage live « les cheats d'abord » : caler le montage visuellement en jeu
  *   sur l'arme EQUIPEE, noter les valeurs (/hp rifle scope), puis les figer dans
  *   les defauts C++ de AHP_PrecisionRifle.
@@ -47,6 +51,14 @@ public:
 	virtual EExecutionStatus ExecuteCommand_Implementation(UCommandSender* Sender, const TArray<FString>& Arguments, const FString& Label) override;
 
 private:
+	/**
+	 * /hp config : la config du menu Mods et les valeurs REELLEMENT en vigueur, cote a cote.
+	 *
+	 * C'est le seul moyen rapide de distinguer « la config n'a pas ete lue » de « une commande de
+	 * chat a ecrase la valeur en cours de partie » — deux situations qui donnent le meme symptome.
+	 */
+	EExecutionStatus HandleConfig(UCommandSender* Sender);
+
 	/** /hp rifle [status|scope ...] : donne le fusil de precision, ou pilote l'arme equipee. */
 	EExecutionStatus HandleRifle(UCommandSender* Sender, const TArray<FString>& Arguments);
 

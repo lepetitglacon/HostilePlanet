@@ -35,6 +35,13 @@ class UCommandSender;
  *                            (ms) ; s'eloigner re-absorbe. Sans argument : etat, formes, cout
  *   /fauna steer [off]       pilote les creatures `bench noai` vers TOI, en boids (#76) — la
  *                            preuve que des creatures sans controller avancent en formation
+ *   /fauna nocollide [on|off] LE TEST DE #83 : coupe la collision mob<->mob (ils se traversent,
+ *                            les tirs les touchent toujours ; les boids gerent deja l'espacement).
+ *                            Sans argument : etat + taille/densite du troupeau + cadavres.
+ *                            A basculer EN PLEIN COMBAT — la frame repond dans la seconde.
+ *   /fauna corpses [<s>|off|clean]
+ *                            les cadavres restent des acteurs (jusqu'a ~273 mesures au banc) :
+ *                            duree de vie custom, retour au jeu, ou effacement immediat
  *   /fauna on | off          allume l'inventaire des spawners (delegues + balayage 5 s)
  *   /fauna sweep             UN balayage d'inventaire, tout de suite
  *   /fauna pop [on|off]      filet : met la population des spawners a 0 (secondaire, voir #69)
@@ -79,6 +86,8 @@ private:
 	EExecutionStatus HandleSteer(UCommandSender* Sender, const TArray<FString>& Arguments);
 	EExecutionStatus HandleActive(UCommandSender* Sender, bool bActive);
 	EExecutionStatus HandleSweep(UCommandSender* Sender);
+	EExecutionStatus HandleNoCollide(UCommandSender* Sender, const TArray<FString>& Arguments);
+	EExecutionStatus HandleCorpses(UCommandSender* Sender, const TArray<FString>& Arguments);
 	EExecutionStatus HandleKill(UCommandSender* Sender, const TArray<FString>& Arguments);
 	EExecutionStatus HandleLoot(UCommandSender* Sender, const TArray<FString>& Arguments);
 	EExecutionStatus HandleBench(UCommandSender* Sender, const TArray<FString>& Arguments);

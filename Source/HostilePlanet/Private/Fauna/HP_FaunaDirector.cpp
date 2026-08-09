@@ -31,6 +31,7 @@
 #include "Engine/Engine.h"
 #include "Engine/World.h"
 #include "EngineUtils.h" // TActorIterator
+#include "Components/CapsuleComponent.h" // la capsule : ce que le mouvement balaie, donc le levier de #83
 #include "GameFramework/CharacterMovementComponent.h"
 #include "Subsystem/SubsystemActorManager.h"
 #include "TimerManager.h"
@@ -811,6 +812,226 @@ int32 AHP_FaunaDirector::CountHostileCreatures() const
 		}
 	}
 	return Count;
+}
+
+int32 AHP_FaunaDirector::CountCorpses() const
+{
+	const UWorld* World = GetWorld();
+	if (!World)
+	{
+		return 0;
+	}
+
+	int32 Count = 0;
+	for (TActorIterator<AFGCreature> It(const_cast<UWorld*>(World)); It; ++It)
+	{
+		const AFGCreature* Creature = *It;
+		if (!IsValid(Creature) || (Creature->IsPassiveCreature() && !Creature->IsA<AFGEnemy>()))
+		{
+			continue;
+		}
+		const UFGHealthComponent* Health = Creature->GetHealthComponent();
+		if (Health && Health->IsDead())
+		{
+			++Count;
+		}
+	}
+	return Count;
+}
+
+void AHP_FaunaDirector::GetCrowdStats(int32& OutMovers, float& OutRadiusCm, float& OutDensityPer100m2) const
+{
+	OutMovers = 0;
+	OutRadiusCm = 0.f;
+	OutDensityPer100m2 = 0.f;
+
+	// Les VIVANTS matérialisés seulement : un cadavre ne se bouscule plus, un numérique n'existe
+	// pas. Ce sont eux qui paient la collision, donc eux dont la densité nous intéresse.
+	TArray<FVector> Positions;
+	for (const TPair<FName, FHP_CreatureGroup>& Pair : Groups)
+	{
+		for (const FHP_MobRecord& Record : Pair.Value.Mobs)
+		{
+			if (Record.Form == EHP_MobForm::Numeric)
+			{
+				continue;
+			}
+			const TWeakObjectPtr<AFGCreature>* Weak = InstancedMobs.Find(Record.Id);
+			const AFGCreature* Creature = Weak ? Weak->Get() : nullptr;
+			if (!IsValid(Creature))
+			{
+				continue;
+			}
+			const UFGHealthComponent* Health = Creature->GetHealthComponent();
+			if (Health && Health->IsDead())
+			{
+				continue;
+			}
+			Positions.Add(Creature->GetActorLocation());
+		}
+	}
+
+	OutMovers = Positions.Num();
+	if (OutMovers < 2)
+	{
+		return;
+	}
+
+	FVector Centroid = FVector::ZeroVector;
+	for (const FVector& P : Positions)
+	{
+		Centroid += P;
+	}
+	Centroid /= static_cast<float>(OutMovers);
+
+	// Rayon quadratique moyen (O(n)) plutôt que la distance au plus proche voisin (O(n²)) : à
+	// 1 Hz sur 500 mobs, le second coûterait ce qu'on essaie de mesurer.
+	double SumSq = 0.0;
+	for (const FVector& P : Positions)
+	{
+		SumSq += FVector::DistSquared2D(P, Centroid);
+	}
+	OutRadiusCm = FMath::Sqrt(static_cast<float>(SumSq / OutMovers));
+
+	const float AreaM2 = PI * FMath::Square(OutRadiusCm / 100.f);
+	OutDensityPer100m2 = AreaM2 > KINDA_SMALL_NUMBER
+		? (static_cast<float>(OutMovers) * 100.f / AreaM2)
+		: 0.f;
+}
+
+void AHP_FaunaDirector::ApplyInterMobCollision(AFGCreature* Creature) const
+{
+	if (!IsValid(Creature))
+	{
+		return;
+	}
+
+	// LA CAPSULE, pas le mesh : c'est elle que le CharacterMovementComponent balaie à chaque frame.
+	// `Ignore` sur le canal Pawn = les mobs se traversent entre eux. Ils gardent leur réponse aux
+	// autres canaux, donc les traces de visée des tourelles et les projectiles les touchent
+	// toujours — on retire la bousculade, pas la présence.
+	if (UCapsuleComponent* Capsule = Creature->GetCapsuleComponent())
+	{
+		Capsule->SetCollisionResponseToChannel(ECC_Pawn,
+			bNoInterMobCollision ? ECR_Ignore : ECR_Block);
+	}
+}
+
+void AHP_FaunaDirector::SetNoInterMobCollision(bool bEnabled)
+{
+	bNoInterMobCollision = bEnabled;
+
+	// Application immédiate : le test doit se voir dans la seconde, pas à la vague suivante.
+	int32 Touched = 0;
+	for (const TPair<uint64, TWeakObjectPtr<AFGCreature>>& Pair : InstancedMobs)
+	{
+		if (AFGCreature* Creature = Pair.Value.Get())
+		{
+			ApplyInterMobCollision(Creature);
+			++Touched;
+		}
+	}
+
+	UE_LOG(LogHPFauna, Log, TEXT("[HP] Fauna: collision mob<->mob %s sur %d creature(s)."),
+		bEnabled ? TEXT("COUPEE") : TEXT("retablie"), Touched);
+}
+
+int32 AHP_FaunaDirector::ClearCorpses()
+{
+	UWorld* World = GetWorld();
+	if (!World)
+	{
+		return 0;
+	}
+
+	TArray<AFGCreature*> Doomed;
+	for (TActorIterator<AFGCreature> It(World); It; ++It)
+	{
+		AFGCreature* Creature = *It;
+		if (!IsValid(Creature) || (Creature->IsPassiveCreature() && !Creature->IsA<AFGEnemy>()))
+		{
+			continue;
+		}
+		const UFGHealthComponent* Health = Creature->GetHealthComponent();
+		if (Health && Health->IsDead())
+		{
+			Doomed.Add(Creature);
+		}
+	}
+
+	// Collecte puis destruction : détruire pendant un TActorIterator invalide l'itération.
+	for (AFGCreature* Creature : Doomed)
+	{
+		CorpseSeenAt.Remove(FObjectKey(Creature));
+		Creature->Destroy();
+	}
+
+	return Doomed.Num();
+}
+
+void AHP_FaunaDirector::CorpseSweep()
+{
+	UWorld* World = GetWorld();
+	if (!World || CorpseLifetimeS <= 0.f)
+	{
+		return;
+	}
+
+	const float Now = World->GetTimeSeconds();
+	if (Now < NextCorpseSweepAt)
+	{
+		return;
+	}
+	NextCorpseSweepAt = Now + 1.f; // 1 Hz : un cadavre n'est pas à la seconde près
+
+	TArray<AFGCreature*> Doomed;
+	for (TActorIterator<AFGCreature> It(World); It; ++It)
+	{
+		AFGCreature* Creature = *It;
+		if (!IsValid(Creature) || (Creature->IsPassiveCreature() && !Creature->IsA<AFGEnemy>()))
+		{
+			continue;
+		}
+		const UFGHealthComponent* Health = Creature->GetHealthComponent();
+		if (!Health || !Health->IsDead())
+		{
+			continue;
+		}
+
+		// Le jeu ne dit pas QUAND une créature est morte : on date le premier passage où on la
+		// voit morte. Un cadavre déjà là au moment où l'on allume le levier part donc au plus
+		// tard CorpseLifetimeS après l'allumage, jamais avant — c'est le comportement voulu.
+		const FObjectKey Key(Creature);
+		if (const float* SeenAt = CorpseSeenAt.Find(Key))
+		{
+			if (Now - *SeenAt >= CorpseLifetimeS)
+			{
+				Doomed.Add(Creature);
+			}
+		}
+		else
+		{
+			CorpseSeenAt.Add(Key, Now);
+		}
+	}
+
+	for (AFGCreature* Creature : Doomed)
+	{
+		CorpseSeenAt.Remove(FObjectKey(Creature));
+		Creature->Destroy();
+	}
+
+	// La table ne doit pas enfler avec les entrées d'acteurs déjà partis.
+	if (CorpseSeenAt.Num() > 2048)
+	{
+		for (auto It = CorpseSeenAt.CreateIterator(); It; ++It)
+		{
+			if (!It.Key().ResolveObjectPtr())
+			{
+				It.RemoveCurrent();
+			}
+		}
+	}
 }
 
 int32 AHP_FaunaDirector::SpawnBenchmarkCreatures(const FVector& Center, int32 Count, float RadiusCm,
@@ -1922,6 +2143,7 @@ void AHP_FaunaDirector::Tick(float DeltaSeconds)
 		ProcessSpawnQueue();
 	}
 	SteerTick(DeltaSeconds);
+	CorpseSweep();
 }
 
 void AHP_FaunaDirector::SetWindowEnabled(bool bEnabled)
@@ -2369,6 +2591,10 @@ void AHP_FaunaDirector::ApplyFormToActor(const FHP_CreatureGroup& Group, AFGCrea
 	{
 		return;
 	}
+
+	// Le levier de #83 s'applique aussi aux mobs qui viennent de naître, sinon chaque vague
+	// remettrait la bousculade en place derrière nous.
+	ApplyInterMobCollision(Creature);
 
 	// --- L'animation : coupée en Visual, d'usine autrement.
 	if (USkeletalMeshComponent* Mesh = Creature->GetMesh())

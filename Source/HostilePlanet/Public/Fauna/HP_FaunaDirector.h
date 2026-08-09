@@ -370,6 +370,48 @@ public:
 
 	static void ResetPerfCounters() { PerfCounters = FPerfCounters(); }
 
+	// --- Le test décisif de #83 : la collision entre mobs -------------------
+	//
+	// HYPOTHÈSE À FALSIFIER (CSV du 2026-08-09) : le coût ne suit pas le NOMBRE de mobs mais leur
+	// DENSITÉ — 503 mobs étalés coûtaient 90 ms/frame, 298 tassés sur l'anneau en coûtaient 142.
+	// Signature d'un coût par CONTACT : chaque capsule balayée contre ses voisines à chaque frame
+	// par le `CharacterMovementComponent`, en croissance quadratique avec la densité locale.
+	//
+	// Ce que fait le levier : les mobs cessent de se BOUSCULER (réponse `Ignore` au canal Pawn),
+	// sans cesser d'être touchables — les traces de visée et les projectiles passent par d'autres
+	// canaux. La séparation reste assurée par les boids, qui la calculent déjà.
+
+	/** Coupe/rétablit la collision mob↔mob, immédiatement sur tous les acteurs vivants. */
+	void SetNoInterMobCollision(bool bEnabled);
+
+	bool IsNoInterMobCollision() const { return bNoInterMobCollision; }
+
+	// --- Ce que le CSV du banc a besoin de mesurer (#81) --------------------
+
+	/**
+	 * Cadavres : créatures hostiles chargées et MORTES. Elles ne bougent plus mais restent des
+	 * acteurs — collision, rendu, mémoire. Le premier CSV en a compté jusqu'à ~273 simultanés
+	 * (`vivants − (vis+van) == kills`, à l'unité près), nettoyés seulement en toute fin de vague.
+	 */
+	int32 CountCorpses() const;
+
+	/**
+	 * Forme du troupeau vivant : effectif, rayon (cm) autour de son centre, et densité en
+	 * mobs/100 m². C'est la densité, pas l'effectif, qui explique la frame — cette mesure existe
+	 * pour le prouver ou l'infirmer au lieu de le déduire.
+	 */
+	void GetCrowdStats(int32& OutMovers, float& OutRadiusCm, float& OutDensityPer100m2) const;
+
+	/**
+	 * Durée de vie (s) d'un cadavre avant destruction par le mod. 0 = on laisse faire le jeu
+	 * (comportement d'origine). Réglable à chaud par `/fauna corpses <s|off>`.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HostilePlanet|Fauna|Corpses")
+	float CorpseLifetimeS = 0.f;
+
+	/** Détruit tout de suite les cadavres hostiles chargés. Renvoie le nombre effacé. */
+	int32 ClearCorpses();
+
 	/** Distance (cm) joueur→groupe en deçà de laquelle un groupe s'instancie. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HostilePlanet|Fauna|Window")
 	float InstantiateDistance = 25000.f;
@@ -621,6 +663,20 @@ protected:
 private:
 	/** Compteurs de perf (voir GetPerfCounters). Écrits uniquement sur le game thread. */
 	static FPerfCounters PerfCounters;
+
+	/** Voir SetNoInterMobCollision. Honoré aussi par ApplyFormToActor, pour les mobs à venir. */
+	bool bNoInterMobCollision = false;
+
+	/** Pose (ou retire) l'ignorance du canal Pawn sur la capsule d'une créature. */
+	void ApplyInterMobCollision(class AFGCreature* Creature) const;
+
+	/** Balayage 1 Hz : détruit les cadavres plus vieux que CorpseLifetimeS. Ne fait rien si 0. */
+	void CorpseSweep();
+
+	/** Premier instant où chaque cadavre a été VU mort — le jeu ne l'expose pas. */
+	TMap<FObjectKey, float> CorpseSeenAt;
+
+	float NextCorpseSweepAt = 0.f;
 
 	/** Le jeu vient de charger un spawner. */
 	void OnSpawnerRegistered(AFGCreatureSpawner* Spawner);

@@ -215,7 +215,12 @@ void AHP_TurretBench::OpenCsv()
 		*FDateTime::Now().ToString(TEXT("%Y%m%d-%H%M%S"))));
 
 	// Séparateur ';' : c'est lui qu'Excel/LibreOffice en locale française ouvrent sans assistant.
-	const FString Header = TEXT("t_s;vague;mode;vivants;num;vis;inst;van;tirs;kills;")
+	//
+	// `cadavres` et `densite` sont les deux colonnes qui manquaient au premier CSV : elles
+	// séparent les deux facteurs que la première analyse ne pouvait que déduire ensemble — les
+	// morts qui restent des acteurs, et la foule qui se tasse (#83).
+	const FString Header = TEXT("t_s;vague;mode;vivants;num;vis;inst;van;cadavres;")
+		TEXT("movers;rayon_m;densite_100m2;nocollide;tirs;kills;")
 		TEXT("scan_ms;los_ms;fire_ms;dirtick_ms;steer_ms;boids_ms;agents;")
 		TEXT("frames;frame_ms;fps;residu_ms\n");
 	FFileHelper::SaveStringToFile(Header, *CsvPath);
@@ -243,10 +248,18 @@ void AHP_TurretBench::WriteCsvRow()
 	}
 
 	// Formes : la répartition RÉELLE du director à cet instant (dérivée des records, #72).
+	// Plus les deux mesures de #83 : les cadavres (acteurs morts encore là) et la densité du
+	// troupeau vivant — c'est elle, pas l'effectif, qu'on soupçonne de piloter la frame.
 	int32 Numeric = 0, Visual = 0, Instantiated = 0, Vanilla = 0;
+	int32 Corpses = 0, Movers = 0;
+	float RadiusCm = 0.f, Density = 0.f;
+	bool bNoCollide = false;
 	if (const AHP_FaunaDirector* Fauna = AHP_FaunaDirector::Get(this))
 	{
 		Fauna->GetFormCounts(Numeric, Visual, Instantiated, Vanilla);
+		Corpses = Fauna->CountCorpses();
+		Fauna->GetCrowdStats(Movers, RadiusCm, Density);
+		bNoCollide = Fauna->IsNoInterMobCollision();
 	}
 
 	// Kills : la somme des tourelles — départage « tués par la défense » de « disparus autrement »
@@ -274,11 +287,13 @@ void AHP_TurretBench::WriteCsvRow()
 	const double ResiduMs = (Seconds * 1000.0) - ScanMs - LosMs - FireMs - DirTickMs;
 
 	const FString Row = FString::Printf(
-		TEXT("%.1f;%d;%s;%d;%d;%d;%d;%d;%llu;%d;%.3f;%.3f;%.3f;%.3f;%.3f;%.3f;%llu;%llu;%.2f;%.1f;%.1f\n"),
+		TEXT("%.1f;%d;%s;%d;%d;%d;%d;%d;%d;%d;%.1f;%.2f;%d;%llu;%d;")
+		TEXT("%.3f;%.3f;%.3f;%.3f;%.3f;%.3f;%llu;%llu;%.2f;%.1f;%.1f\n"),
 		Now.WorldTime - CsvStartTime,
 		CurrentWave,
 		bAssaultMode ? TEXT("assault") : TEXT("poches"),
 		AliveCache, Numeric, Visual, Instantiated, Vanilla,
+		Corpses, Movers, RadiusCm / 100.f, Density, bNoCollide ? 1 : 0,
 		Now.Shots, Kills,
 		ScanMs, LosMs, FireMs, DirTickMs, SteerMs, BoidsMs,
 		Perf.BoidsAgents - CsvLastBoidsAgents,

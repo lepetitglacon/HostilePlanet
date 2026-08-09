@@ -30,9 +30,91 @@ EExecutionStatus AHP_FaunaCommand::ExecuteCommand_Implementation(UCommandSender*
 	if (SubCommand == TEXT("vanilla")) return HandleVanilla(Sender, Arguments);
 	if (SubCommand == TEXT("pop"))     return HandlePop(Sender, Arguments);
 	if (SubCommand == TEXT("diag"))    return HandleDiag(Sender);
+	if (SubCommand == TEXT("nocollide")) return HandleNoCollide(Sender, Arguments);
+	if (SubCommand == TEXT("corpses")) return HandleCorpses(Sender, Arguments);
 
-	Sender->SendChatMessage(TEXT("Usage : /fauna bench <n> [r_m] [noai|nomove|noanim|nocollision|notick|static ...] | kill [rayon_m] | loot clean [rayon_m] | vanilla [on|off] | list | groups [on|off|cull <n>] | window [on|off] | steer [off] | on | off | sweep | pop [on|off] | diag"), FLinearColor::Yellow);
+	Sender->SendChatMessage(TEXT("Usage : /fauna bench <n> [r_m] [noai|nomove|noanim|nocollision|notick|static ...] | kill [rayon_m] | loot clean [rayon_m] | vanilla [on|off] | list | groups [on|off|cull <n>] | window [on|off] | steer [off] | nocollide [on|off] | corpses [<s>|off|clean] | on | off | sweep | pop [on|off] | diag"), FLinearColor::Yellow);
 	return EExecutionStatus::BAD_ARGUMENTS;
+}
+
+EExecutionStatus AHP_FaunaCommand::HandleNoCollide(UCommandSender* Sender, const TArray<FString>& Arguments)
+{
+	AHP_FaunaDirector* Fauna = AHP_FaunaDirector::Get(this);
+	if (!Fauna)
+	{
+		Sender->SendChatMessage(TEXT("Director de faune introuvable."), FLinearColor::Red);
+		return EExecutionStatus::UNCOMPLETED;
+	}
+
+	// Sans argument : l'etat. Le levier se bascule a chaud PENDANT une vague — c'est tout
+	// l'interet, on voit la frame changer sous les yeux (#83).
+	if (Arguments.Num() < 2)
+	{
+		int32 Movers = 0; float RadiusCm = 0.f, Density = 0.f;
+		Fauna->GetCrowdStats(Movers, RadiusCm, Density);
+		Sender->SendChatMessage(FString::Printf(
+			TEXT("collision mob<->mob : %s | troupeau %d mobs, rayon %.0f m, densite %.1f /100m2, cadavres %d"),
+			Fauna->IsNoInterMobCollision() ? TEXT("COUPEE") : TEXT("active"),
+			Movers, RadiusCm / 100.f, Density, Fauna->CountCorpses()), FLinearColor::White);
+		return EExecutionStatus::COMPLETED;
+	}
+
+	const bool bOff = Arguments[1].Equals(TEXT("on"), ESearchCase::IgnoreCase);
+	Fauna->SetNoInterMobCollision(bOff);
+
+	Sender->SendChatMessage(bOff
+		? TEXT("Collision mob<->mob COUPEE : ils se traversent, les tirs les touchent toujours. Regarde les fps.")
+		: TEXT("Collision mob<->mob retablie."), FLinearColor::Green);
+	return EExecutionStatus::COMPLETED;
+}
+
+EExecutionStatus AHP_FaunaCommand::HandleCorpses(UCommandSender* Sender, const TArray<FString>& Arguments)
+{
+	AHP_FaunaDirector* Fauna = AHP_FaunaDirector::Get(this);
+	if (!Fauna)
+	{
+		Sender->SendChatMessage(TEXT("Director de faune introuvable."), FLinearColor::Red);
+		return EExecutionStatus::UNCOMPLETED;
+	}
+
+	if (Arguments.Num() < 2)
+	{
+		Sender->SendChatMessage(FString::Printf(
+			TEXT("cadavres charges : %d | duree de vie : %s"),
+			Fauna->CountCorpses(),
+			Fauna->CorpseLifetimeS > 0.f
+				? *FString::Printf(TEXT("%.0f s"), Fauna->CorpseLifetimeS)
+				: TEXT("celle du jeu")), FLinearColor::White);
+		return EExecutionStatus::COMPLETED;
+	}
+
+	// `clean` : tout de suite, sans attendre. Le geste qui mesure ce que coutent les cadavres —
+	// on l'appelle en plein combat et on lit l'ecart de frame.
+	if (Arguments[1].Equals(TEXT("clean"), ESearchCase::IgnoreCase))
+	{
+		const int32 Cleared = Fauna->ClearCorpses();
+		Sender->SendChatMessage(FString::Printf(TEXT("%d cadavre(s) efface(s)."), Cleared), FLinearColor::Green);
+		return EExecutionStatus::COMPLETED;
+	}
+
+	if (Arguments[1].Equals(TEXT("off"), ESearchCase::IgnoreCase))
+	{
+		Fauna->CorpseLifetimeS = 0.f;
+		Sender->SendChatMessage(TEXT("Nettoyage des cadavres rendu au jeu."), FLinearColor::Green);
+		return EExecutionStatus::COMPLETED;
+	}
+
+	const float Seconds = FCString::Atof(*Arguments[1]);
+	if (Seconds <= 0.f)
+	{
+		Sender->SendChatMessage(TEXT("Usage : /fauna corpses <secondes> | off | clean"), FLinearColor::Red);
+		return EExecutionStatus::BAD_ARGUMENTS;
+	}
+
+	Fauna->CorpseLifetimeS = Seconds;
+	Sender->SendChatMessage(FString::Printf(
+		TEXT("Les cadavres partent %.0f s apres leur mort (balayage 1 Hz)."), Seconds), FLinearColor::Green);
+	return EExecutionStatus::COMPLETED;
 }
 
 EExecutionStatus AHP_FaunaCommand::HandleGroups(UCommandSender* Sender, const TArray<FString>& Arguments)

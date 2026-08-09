@@ -315,21 +315,15 @@ FICSIT War Protocol, Planet Defense Program
 
 ## État du projet
 
-🚧 **Concept / pré-production.** Ce README décrit la vision. L'implémentation démarre.
+> ⚠️ **Le suivi des tâches vit dans les [issues GitHub](../../issues), et nulle part ailleurs.**
+> Une version = une issue parent (labels `v0.x`) dont les tâches sont des **sub-issues** — GitHub
+> affiche la progression réelle sur le parent. Le découpage et le *pourquoi* de chaque version
+> sont dans [ROADMAP.md](ROADMAP.md). Ne pas chercher de board Trello ni de checklist ici :
+> ils n'existent plus / ne sont pas maintenus.
 
-### Roadmap indicative
-- [ ] Système de **Threat Level** (calcul + persistance)
-- [ ] Système de **nids** (accumulation, décision d'attaque, destruction)
-  - [ ] Brique technique : **nid buildable** réutilisant `AFGCreatureSpawner` — plan dans
-        [docs/nid-buildable-spawner.md](docs/nid-buildable-spawner.md)
-  - [ ] Évolution des nids (petit → moyen → grand → ruche) + menace locale par nid
-- [ ] **Exploration** : ruches, structures alien, forteresses, boss dans des structures
-- [ ] Ciblage IA (priorité générateurs / structures)
-- [ ] Première tourelle + première munition (chaîne `Iron → … → Turret`)
-- [ ] 2-3 rôles d'ennemis (Scout, Tank, Flying)
-- [ ] Phases 1→3
-- [ ] Factions par biome
-- [ ] Boss / phase Cataclysme
+Versions : [v0.1 #1](../../issues/1) · [v0.2 #2](../../issues/2) · [v0.3 #3](../../issues/3) ·
+[v0.4 #4](../../issues/4) · [v0.5 #5](../../issues/5) · [v0.6 #6](../../issues/6) ·
+[v0.7 #7](../../issues/7) · [v1.0 #8](../../issues/8)
 
 ---
 

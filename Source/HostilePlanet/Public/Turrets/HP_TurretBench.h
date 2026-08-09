@@ -191,6 +191,29 @@ private:
 	FSnapshot PeriodicStart;
 	float NextPeriodicLogAt = 0.f;
 
+	// --- Export CSV, 1 ligne/seconde (#81/#83) ------------------------------
+	// Le log raconte ; le CSV se DÉPOUILLE : formes, tirs, kills, et la ventilation complète de la
+	// frame (tourelles / director / boids / résidu moteur), seconde par seconde, dans un tableur.
+	// C'est lui qui départage « les boids coûtent » de « le CharacterMovementComponent coûte » :
+	// boids_ms est mesuré, dirtick_ms le contient, et tout ce que la frame paie AU-DELÀ est le
+	// moteur qui déplace/rend les acteurs — le résidu.
+
+	/** Écrit l'en-tête et loggue le chemin. Appelé par StartBench. */
+	void OpenCsv();
+
+	/** Une ligne : deltas de la dernière seconde. Appelée depuis Tick à 1 Hz. */
+	void WriteCsvRow();
+
+	FString CsvPath;
+	FSnapshot CsvLast;
+	double CsvLastDirTickSec = 0.0;
+	double CsvLastSteerSec = 0.0;
+	double CsvLastBoidsSec = 0.0;
+	uint64 CsvLastBoidsAgents = 0;
+	int32 CsvLastKills = 0;
+	double CsvStartTime = 0.0;
+	double NextCsvAt = 0.0;
+
 	UPROPERTY()
 	TArray<TObjectPtr<AHP_TurretStand>> Stands;
 

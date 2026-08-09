@@ -10,6 +10,10 @@
 #include "CollisionQueryParams.h"
 #include "TimerManager.h"
 #include "UObject/ConstructorHelpers.h"
+#include "Misc/FileHelper.h"
+#include "Misc/Paths.h"
+#include "Misc/DateTime.h"
+#include "HAL/FileManager.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogHPTurretBench, Log, All);
 
@@ -123,6 +127,10 @@ AHP_TurretBench* AHP_TurretBench::StartBench(UWorld* World, const FVector& InCen
 			Bench->AmbientBaseline);
 	}
 
+	// Les compteurs du director repartent aussi de zéro, et le CSV s'ouvre.
+	AHP_FaunaDirector::ResetPerfCounters();
+	Bench->OpenCsv();
+
 	// Première vague tout de suite (au prochain BenchTick).
 	Bench->NextWaveAt = World->GetTimeSeconds();
 
@@ -187,6 +195,106 @@ void AHP_TurretBench::Tick(float DeltaSeconds)
 		WindowLine = FormatDelta(WindowStart, Now);
 		WindowStart = Now;
 	}
+
+	// Une ligne de CSV par seconde, pendant TOUTE la session (vagues et entre-deux).
+	if (!CsvPath.IsEmpty() && Now.WorldTime >= NextCsvAt)
+	{
+		WriteCsvRow();
+		NextCsvAt = Now.WorldTime + 1.0;
+	}
+}
+
+void AHP_TurretBench::OpenCsv()
+{
+	// Saved/HostilePlanet/ du JEU : sous Proton, ça atterrit dans le préfixe — le même dossier que
+	// FactoryGame.log, donc trouvable d'un coup d'œil et lisible depuis l'hôte Linux.
+	const FString Dir = FPaths::Combine(FPaths::ProjectSavedDir(), TEXT("HostilePlanet"));
+	IFileManager::Get().MakeDirectory(*Dir, /*Tree=*/true);
+
+	CsvPath = FPaths::Combine(Dir, FString::Printf(TEXT("bench_%s.csv"),
+		*FDateTime::Now().ToString(TEXT("%Y%m%d-%H%M%S"))));
+
+	// Séparateur ';' : c'est lui qu'Excel/LibreOffice en locale française ouvrent sans assistant.
+	const FString Header = TEXT("t_s;vague;mode;vivants;num;vis;inst;van;tirs;kills;")
+		TEXT("scan_ms;los_ms;fire_ms;dirtick_ms;steer_ms;boids_ms;agents;")
+		TEXT("frames;frame_ms;fps;residu_ms\n");
+	FFileHelper::SaveStringToFile(Header, *CsvPath);
+
+	CsvStartTime = FPlatformTime::Seconds();
+	CsvLast = TakeSnapshot();
+	CsvLastDirTickSec = 0.0;
+	CsvLastSteerSec = 0.0;
+	CsvLastBoidsSec = 0.0;
+	CsvLastBoidsAgents = 0;
+	CsvLastKills = 0;
+	NextCsvAt = CsvStartTime + 1.0;
+
+	UE_LOG(LogHPTurretBench, Log, TEXT("[HP][bench] CSV : %s"), *CsvPath);
+}
+
+void AHP_TurretBench::WriteCsvRow()
+{
+	const FSnapshot Now = TakeSnapshot();
+	const double Seconds = Now.WorldTime - CsvLast.WorldTime;
+	const uint64 Frames = Now.Frames - CsvLast.Frames;
+	if (Seconds <= 0.0 || Frames == 0)
+	{
+		return;
+	}
+
+	// Formes : la répartition RÉELLE du director à cet instant (dérivée des records, #72).
+	int32 Numeric = 0, Visual = 0, Instantiated = 0, Vanilla = 0;
+	if (const AHP_FaunaDirector* Fauna = AHP_FaunaDirector::Get(this))
+	{
+		Fauna->GetFormCounts(Numeric, Visual, Instantiated, Vanilla);
+	}
+
+	// Kills : la somme des tourelles — départage « tués par la défense » de « disparus autrement »
+	// (l'anomalie des ~390 disparus pour ~99 kills possibles de la première session).
+	int32 Kills = 0;
+	for (const UHP_TurretComponent* Turret : UHP_TurretComponent::GetAllTurrets())
+	{
+		Kills += Turret->Kills;
+	}
+
+	const AHP_FaunaDirector::FPerfCounters& Perf = AHP_FaunaDirector::GetPerfCounters();
+
+	// Tout en DELTAS sur la fenêtre écoulée (~1 s), en millisecondes totales de la fenêtre.
+	const double ScanMs = (Now.ScanSec - CsvLast.ScanSec) * 1000.0;
+	const double LosMs = (Now.LosSec - CsvLast.LosSec) * 1000.0;
+	const double FireMs = (Now.FireSec - CsvLast.FireSec) * 1000.0;
+	const double DirTickMs = (Perf.TickSec - CsvLastDirTickSec) * 1000.0;
+	const double SteerMs = (Perf.SteerSec - CsvLastSteerSec) * 1000.0;
+	const double BoidsMs = (Perf.BoidsSec - CsvLastBoidsSec) * 1000.0;
+	const double FrameMs = Seconds * 1000.0 / static_cast<double>(Frames);
+
+	// Le résidu : ce que la seconde a coûté MOINS ce qu'on a mesuré nous-mêmes. C'est le moteur —
+	// mouvement, collision, rendu des acteurs. S'il domine, le coupable n'est ni les boids ni les
+	// tourelles : c'est l'application du mouvement (#83).
+	const double ResiduMs = (Seconds * 1000.0) - ScanMs - LosMs - FireMs - DirTickMs;
+
+	const FString Row = FString::Printf(
+		TEXT("%.1f;%d;%s;%d;%d;%d;%d;%d;%llu;%d;%.3f;%.3f;%.3f;%.3f;%.3f;%.3f;%llu;%llu;%.2f;%.1f;%.1f\n"),
+		Now.WorldTime - CsvStartTime,
+		CurrentWave,
+		bAssaultMode ? TEXT("assault") : TEXT("poches"),
+		AliveCache, Numeric, Visual, Instantiated, Vanilla,
+		Now.Shots, Kills,
+		ScanMs, LosMs, FireMs, DirTickMs, SteerMs, BoidsMs,
+		Perf.BoidsAgents - CsvLastBoidsAgents,
+		Frames, FrameMs,
+		static_cast<double>(Frames) / Seconds,
+		ResiduMs);
+
+	FFileHelper::SaveStringToFile(Row, *CsvPath,
+		FFileHelper::EEncodingOptions::AutoDetect, &IFileManager::Get(), FILEWRITE_Append);
+
+	CsvLast = Now;
+	CsvLastDirTickSec = Perf.TickSec;
+	CsvLastSteerSec = Perf.SteerSec;
+	CsvLastBoidsSec = Perf.BoidsSec;
+	CsvLastBoidsAgents = Perf.BoidsAgents;
+	CsvLastKills = Kills;
 }
 
 int32 AHP_TurretBench::SpawnTurretRing()
@@ -458,7 +566,10 @@ void AHP_TurretBench::StopBench(const FString& Reason)
 	}
 	Stands.Empty();
 
-	UE_LOG(LogHPTurretBench, Log, TEXT("[HP][bench] FIN apres %d vague(s) — %s"), CurrentWave, *Reason);
+	UE_LOG(LogHPTurretBench, Log, TEXT("[HP][bench] FIN apres %d vague(s) — %s%s%s"),
+		CurrentWave, *Reason,
+		CsvPath.IsEmpty() ? TEXT("") : TEXT(" | CSV : "),
+		*CsvPath);
 
 	Destroy();
 }

@@ -39,6 +39,23 @@
 
 DEFINE_LOG_CATEGORY_STATIC(LogHPFauna, Log, All);
 
+AHP_FaunaDirector::FPerfCounters AHP_FaunaDirector::PerfCounters;
+
+namespace
+{
+	/** Chronomètre à portée pour les compteurs de perf (#81/#83) — même patron que les tourelles. */
+	struct FHP_ScopedPerfTimer
+	{
+		double& Sink;
+		const double Start;
+
+		explicit FHP_ScopedPerfTimer(double& InSink)
+			: Sink(InSink), Start(FPlatformTime::Seconds()) {}
+
+		~FHP_ScopedPerfTimer() { Sink += FPlatformTime::Seconds() - Start; }
+	};
+}
+
 namespace
 {
 	/**
@@ -1888,6 +1905,8 @@ void AHP_FaunaDirector::UpdateTickEnabled()
 
 void AHP_FaunaDirector::Tick(float DeltaSeconds)
 {
+	FHP_ScopedPerfTimer PerfTimer(PerfCounters.TickSec);
+
 	Super::Tick(DeltaSeconds);
 
 	// Ces deux valeurs existent pour /fauna diag : « tick = 0 » et « il tourne mais rien ne
@@ -2722,6 +2741,8 @@ int32 AHP_FaunaDirector::GetSteerTestCreatureCount() const
 
 void AHP_FaunaDirector::SteerTick(float DeltaSeconds)
 {
+	FHP_ScopedPerfTimer PerfTimer(PerfCounters.SteerSec);
+
 	const UWorld* SteerWorld = GetWorld();
 	const float Now = SteerWorld ? SteerWorld->GetTimeSeconds() : 0.f;
 
@@ -2740,7 +2761,13 @@ void AHP_FaunaDirector::SteerTick(float DeltaSeconds)
 		{
 			return;
 		}
-		HP_FaunaSteering::Steer(Agents, &Destination, Params);
+		{
+			// Compteur de perf : la passe de boids SEULE — c'est elle qu'on soupçonne de dégénérer
+			// en foule dense (tout le troupeau dans les mêmes cellules de grille).
+			FHP_ScopedPerfTimer BoidsTimer(PerfCounters.BoidsSec);
+			HP_FaunaSteering::Steer(Agents, &Destination, Params);
+			PerfCounters.BoidsAgents += Agents.Num();
+		}
 		for (int32 Index = 0; Index < Creatures.Num(); ++Index)
 		{
 			FVector Input = Agents[Index].DesiredVelocity / FMath::Max(Params.MaxSpeed, 1.f);
@@ -2854,7 +2881,11 @@ void AHP_FaunaDirector::SteerTick(float DeltaSeconds)
 			const FVector Destination = (Group.Role == EHP_GroupRole::Assault)
 				? Group.Destination
 				: Group.Position;
-			HP_FaunaSteering::Steer(Agents, &Destination, Params);
+			{
+				FHP_ScopedPerfTimer BoidsTimer(PerfCounters.BoidsSec);
+				HP_FaunaSteering::Steer(Agents, &Destination, Params);
+				PerfCounters.BoidsAgents += Agents.Num();
+			}
 
 			for (int32 Index = 0; Index < Creatures.Num(); ++Index)
 			{

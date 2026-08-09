@@ -349,6 +349,27 @@ public:
 	/** Acteurs détruits par le JEU (timer d'orphelin...) sans notre accord. Doit rester ~0. */
 	int32 GetExternallyDestroyedCount() const { return ExternallyDestroyedCount; }
 
+	// --- Compteurs de perf (#81/#83) : où passe le temps du director ---------
+	// La question qu'ils départagent : à 500 mobs Visual, est-ce le CALCUL des boids qui coûte
+	// (grille dégénérée en foule dense) ou l'APPLICATION du mouvement (CharacterMovementComponent
+	// complet par mob par frame, derrière AddMovementInput) ? BoidsSec mesure le premier ;
+	// SteerSec - BoidsSec, la collecte + application ; et ce que la frame paie AU-DELÀ de
+	// TickSec, c'est le moteur qui l'absorbe (mouvement, collision, rendu des acteurs) — le
+	// résidu se lit dans le CSV du banc (#81).
+
+	struct FPerfCounters
+	{
+		double TickSec = 0.0;    // AHP_FaunaDirector::Tick entier (spawn queue + steering)
+		double SteerSec = 0.0;   // SteerTick entier (collecte + boids + application)
+		double BoidsSec = 0.0;   // les passes HP_FaunaSteering::Steer seules
+		uint64 BoidsAgents = 0;  // agents pilotés, cumulés — coût/agent = BoidsSec/BoidsAgents
+	};
+
+	/** Totaux cumulés depuis le dernier reset. Le banc échantillonne des DELTAS. */
+	static const FPerfCounters& GetPerfCounters() { return PerfCounters; }
+
+	static void ResetPerfCounters() { PerfCounters = FPerfCounters(); }
+
 	/** Distance (cm) joueur→groupe en deçà de laquelle un groupe s'instancie. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HostilePlanet|Fauna|Window")
 	float InstantiateDistance = 25000.f;
@@ -598,6 +619,9 @@ protected:
 	virtual void Tick(float DeltaSeconds) override;
 
 private:
+	/** Compteurs de perf (voir GetPerfCounters). Écrits uniquement sur le game thread. */
+	static FPerfCounters PerfCounters;
+
 	/** Le jeu vient de charger un spawner. */
 	void OnSpawnerRegistered(AFGCreatureSpawner* Spawner);
 

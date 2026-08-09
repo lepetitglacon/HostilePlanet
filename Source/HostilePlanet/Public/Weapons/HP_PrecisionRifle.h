@@ -5,15 +5,21 @@
 #include "HP_PrecisionRifle.generated.h"
 
 /**
- * Fusil de précision bolt-action avec viseur (clic droit).
+ * Fusil de précision bolt-action avec lunette ACOG semi-réaliste (clic droit).
  *
- * Hérite de AFGWeapon et ajoute un mode visée qui réduit le FOV
- * et la dispersion. Tir projectile via les munitions UHP_PrecisionRifleAmmo.
+ * Hérite de AFGWeapon et ajoute un mode visée « dans le tube » : une lunette 3D
+ * assemblée en C++ depuis des meshes vanilla (tube = tuyau d'acier, réticule =
+ * deux cylindres émissifs croisés), et pendant la visée l'œil est amené sur
+ * l'axe optique par UHP_ScopeAlignComponent — réticule au centre de l'écran,
+ * monde zoomé (FOV), impact sous le réticule (l'origine du tir est recalée sur
+ * la vue, voir UHP_PrecisionRifleAmmo). Pas d'overlay 2D, pas de SceneCapture.
  *
  * Caractéristiques :
  *   - Magasin 1 balle (bolt-action)
- *   - Visée (clic droit maintenu) : baisse le FOV à ScopeFOV, réduit la dispersion
+ *   - Visée (clic droit maintenu) : œil dans la lunette, FOV à ScopeFOV,
+ *     sensibilité souris proportionnelle au zoom, dispersion réduite
  *   - Sans visée : dispersion x3 (tir de hanche imprécis)
+ *   - Montage de la lunette réglable en jeu : /hp rifle scope ...
  */
 UCLASS()
 class HOSTILEPLANET_API AHP_PrecisionRifle : public AFGWeapon
@@ -37,6 +43,7 @@ public:
 
 	// Begin AActor interface
 	virtual void BeginPlay() override;
+	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 	// End AActor interface
 
 	// Begin AFGWeapon interface
@@ -51,17 +58,40 @@ public:
 		EDefaultEquipmentActionEvent actionEvent) override;
 	// End AFGEquipment interface
 
-	/** Active le mode visée : réduit le FOV et applique le bonus de précision. */
+	/** Active le mode visée : aligne l'œil sur la lunette, zoome le FOV,
+	 *  adapte la sensibilité. Caméra/sensibilité : joueur local uniquement. */
 	void EnterScope();
 
-	/** Désactive le mode visée : restaure le FOV par défaut. */
+	/** Désactive le mode visée : rend la pose à l'animation, le FOV et la
+	 *  sensibilité au joueur. */
 	void ExitScope();
 
 	UFUNCTION(BlueprintPure, Category = "Scope")
 	bool IsScoped() const { return mIsScoped; }
 
+	/** Accès pour le composant d'alignement (tout l'alignement repose sur AimPoint). */
+	USkeletalMeshComponent* GetRifleMesh() const { return RifleMeshComponent; }
+	USceneComponent* GetAimPoint() const { return AimPointComponent; }
+
+	// --- Réglage live du montage (/hp rifle scope ..., « les cheats d'abord ») ---
+	// Le but : caler le montage visuellement en jeu, noter les valeurs, puis les
+	// figer en dur ici (défauts des UPROPERTY) une fois le rendu bon.
+
+	FVector GetScopeMountOffset() const { return ScopeMountOffset; }
+	void SetScopeMountOffset(const FVector& NewOffset);
+
+	FRotator GetScopeMountRotation() const { return ScopeMountRotation; }
+	void SetScopeMountRotation(const FRotator& NewRotation);
+
+	float GetScopeFOV() const { return ScopeFOV; }
+	void SetScopeFOV(float NewFOV);
+
+	float GetScopeEyeDistance() const;
+	void SetScopeEyeDistance(float NewDistance);
+
 protected:
-	/** FOV en mode visée (défaut 30°, champ étroit). */
+	/** FOV en mode visée (défaut 30° ≈ zoom 3,7x depuis 90°). Plafond utile :
+	 *  ~19° (6x) — au-delà le mesh 1P se déforme, voir la doc de conception. */
 	UPROPERTY(EditDefaultsOnly, Category = "Scope")
 	float ScopeFOV = 30.0f;
 
@@ -88,7 +118,8 @@ protected:
 	TObjectPtr<class USkeletalMeshComponent> RifleMeshComponent;
 
 	/** Idem pour mCurrentMagazineMesh, que le jeu attend aussi du Blueprint
-	 *  (utilisé au rechargement — garanti sur une arme à 1 balle). */
+	 *  (utilisé au rechargement — garanti sur une arme à 1 balle).
+	 *  Attaché à RifleMeshComponent : il suit l'alignement de visée tout seul. */
 	UPROPERTY(VisibleAnywhere, Category = "Mesh")
 	TObjectPtr<class USkeletalMeshComponent> MagazineMeshComponent;
 
@@ -101,7 +132,91 @@ protected:
 	UPROPERTY(EditDefaultsOnly, Category = "Mesh")
 	TSoftObjectPtr<class USkeletalMesh> MagazineMeshAsset;
 
+	// --- Lunette 3D assemblée depuis des meshes vanilla -----------------------
+	// v1 sans Blender : importer un FBX exigerait l'éditeur ; on reste dans la
+	// boucle « éditer le .cpp → Ship → relancer » en scalant des meshes du jeu.
+
+	/** Racine du montage : posée sur le mesh de l'arme à ScopeMountOffset /
+	 *  ScopeMountRotation. Son X+ est l'AXE OPTIQUE (vers l'avant). */
+	UPROPERTY(VisibleAnywhere, Category = "Scope")
+	TObjectPtr<class USceneComponent> ScopeMountComponent;
+
+	/** Le tube : un tuyau d'acier vanilla (creux, ouvert aux deux bouts) scalé
+	 *  aux dimensions d'une lunette. On regarde À TRAVERS, jamais dedans
+	 *  (parois single-face vers l'extérieur). */
+	UPROPERTY(VisibleAnywhere, Category = "Scope")
+	TObjectPtr<class UStaticMeshComponent> ScopeTubeComponent;
+
+	/** Réticule : deux cylindres fins croisés en + dans le tube, émissifs. */
+	UPROPERTY(VisibleAnywhere, Category = "Scope")
+	TObjectPtr<class UStaticMeshComponent> ReticleHComponent;
+
+	UPROPERTY(VisibleAnywhere, Category = "Scope")
+	TObjectPtr<class UStaticMeshComponent> ReticleVComponent;
+
+	/** LE point de visée : centre de l'ouverture ARRIÈRE du tube (l'oculaire),
+	 *  X+ vers l'avant le long de l'axe optique. Équivalent C++ du SOCKET_Aim
+	 *  de la doc de conception : tout l'alignement de visée repose dessus. */
+	UPROPERTY(VisibleAnywhere, Category = "Scope")
+	TObjectPtr<class USceneComponent> AimPointComponent;
+
+	/** L'alignement œil-lunette pendant la visée (tick TG_PostUpdateWork). */
+	UPROPERTY(VisibleAnywhere, Category = "Scope")
+	TObjectPtr<class UHP_ScopeAlignComponent> ScopeAlignComponent;
+
+	/** Position du montage sur le mesh de l'arme (cm). Les axes de SK_Rifle_01
+	 *  sont inconnus : valeur de départ « au-dessus du récepteur », à caler en
+	 *  jeu via /hp rifle scope offset puis à figer ici. */
+	UPROPERTY(EditDefaultsOnly, Category = "Scope")
+	FVector ScopeMountOffset = FVector(0.0f, 0.0f, 15.0f);
+
+	/** Orientation du montage (degrés), même logique de calage en jeu. */
+	UPROPERTY(EditDefaultsOnly, Category = "Scope")
+	FRotator ScopeMountRotation = FRotator::ZeroRotator;
+
+	/** Longueur du tube (cm) et diamètre extérieur visés après scale. */
+	UPROPERTY(EditDefaultsOnly, Category = "Scope")
+	float ScopeTubeLength = 32.0f;
+
+	UPROPERTY(EditDefaultsOnly, Category = "Scope")
+	float ScopeTubeOuterDiameter = 5.0f;
+
+	/** Assets vanilla de la lunette (soft paths posés au constructeur,
+	 *  LoadSynchronous au BeginPlay — même pattern que les meshes de l'arme). */
+	UPROPERTY(EditDefaultsOnly, Category = "Scope")
+	TSoftObjectPtr<class UStaticMesh> ScopeTubeMeshAsset;
+
+	UPROPERTY(EditDefaultsOnly, Category = "Scope")
+	TSoftObjectPtr<class UStaticMesh> ReticleBarMeshAsset;
+
+	UPROPERTY(EditDefaultsOnly, Category = "Scope")
+	TSoftObjectPtr<class UMaterialInterface> ReticleMaterialAsset;
+
+	/** Repli si le MID échoue : matériau rouge fixe du signal de train. */
+	UPROPERTY(EditDefaultsOnly, Category = "Scope")
+	TSoftObjectPtr<class UMaterialInterface> ReticleMaterialFallbackAsset;
+
 private:
+	/** Charge les meshes vanilla, mesure le tube et pose toute la géométrie
+	 *  de la lunette dans le repère du montage. Appelé au BeginPlay. */
+	void BuildScopeAssembly();
+
 	bool mIsScoped = false;
-	float mDefaultFOV = 90.0f;
+
+	/** FOV du joueur juste avant la visée (pour le ratio de sensibilité). */
+	float mPreScopeFOV = 90.0f;
+
+	/** Sensibilité souris sauvegardée à l'entrée en visée (axe X — mono-axe
+	 *  acceptable en v1, SetMouseSensitivity règle les deux axes ensemble). */
+	float mSavedSensitivityX = 0.0f;
+	bool mSensitivityScaled = false;
+
+	/** true si on est retombé sur SetFOV/UnlockFOV (LimitFOV indisponible). */
+	bool mUsedDirectFOVLock = false;
+
+	/** Le modificateur de FOV appartient au CameraManager du joueur : on garde
+	 *  des refs faibles pour restaurer/retirer même si l'instigator a disparu. */
+	TWeakObjectPtr<class UFGCameraModifierLimitFOV> mScopeFOVModifier;
+	TWeakObjectPtr<class APlayerCameraManager> mScopeCameraManager;
+	TWeakObjectPtr<class AFGPlayerControllerBase> mScopedController;
 };

@@ -15,6 +15,15 @@
  *   /hp rifle        met le fusil de precision et ses munitions dans l'inventaire
  *   /hp rifle status diagnostic de l'arme equipee (etat, munitions, attache)
  *
+ *   /hp rifle scope                 valeurs courantes du montage de la lunette
+ *   /hp rifle scope offset X Y Z    deplace le montage (cm, relatif au mesh de l'arme)
+ *   /hp rifle scope rot P Y R       oriente le montage (degres : pitch yaw roll)
+ *   /hp rifle scope fov N           FOV en visee (degres ; zoom ressenti ~ 90/N)
+ *   /hp rifle scope eye N           distance oeil-oculaire (cm, borne 12-60)
+ *   Reglage live « les cheats d'abord » : caler le montage visuellement en jeu
+ *   sur l'arme EQUIPEE, noter les valeurs (/hp rifle scope), puis les figer dans
+ *   les defauts C++ de AHP_PrecisionRifle.
+ *
  * POURQUOI UN MAITRE — la convention « tout demarre eteint » reste vraie brique par brique
  * (c'est l'outil de bisection), mais quatre commandes par session etaient devenues le prix
  * de cette prudence. /hp on les bascule ensemble ; /fauna garde les leviers fins.
@@ -38,6 +47,10 @@ public:
 	virtual EExecutionStatus ExecuteCommand_Implementation(UCommandSender* Sender, const TArray<FString>& Arguments, const FString& Label) override;
 
 private:
-	/** /hp rifle [status] : donne le fusil de precision, ou diagnostique l'arme equipee. */
+	/** /hp rifle [status|scope ...] : donne le fusil de precision, ou pilote l'arme equipee. */
 	EExecutionStatus HandleRifle(UCommandSender* Sender, const TArray<FString>& Arguments);
+
+	/** /hp rifle scope ... : reglage live du montage de la lunette sur l'arme equipee. */
+	EExecutionStatus HandleRifleScope(UCommandSender* Sender, const TArray<FString>& Arguments,
+		class AFGCharacterPlayer* Player);
 };

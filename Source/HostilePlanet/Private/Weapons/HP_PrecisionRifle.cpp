@@ -1,16 +1,25 @@
 #include "Weapons/HP_PrecisionRifle.h"
 #include "Weapons/HP_PrecisionRifleAmmo.h"
 #include "Weapons/HP_PrecisionRifleDescriptor.h"
+#include "Weapons/HP_ScopeAlignComponent.h"
 
+#include "FGCameraModifierLimitFOV.h"
 #include "FGCharacterPlayer.h"
+#include "FGPlayerControllerBase.h"
 #include "Camera/PlayerCameraManager.h"
 #include "Components/SkeletalMeshComponent.h"
+#include "Components/StaticMeshComponent.h"
 #include "Engine/SkeletalMesh.h"
+#include "Engine/StaticMesh.h"
 #include "Engine/World.h"
 #include "FGInventoryComponent.h"
 #include "FGInventoryComponentEquipment.h"
+#include "Materials/MaterialInstanceDynamic.h"
+#include "Materials/MaterialInterface.h"
 #include "Resources/FGItemDescriptor.h"
 #include "GameFramework/PlayerController.h"
+
+DEFINE_LOG_CATEGORY_STATIC(LogHPRifleScope, Log, All);
 
 AHP_PrecisionRifle::AHP_PrecisionRifle()
 {
@@ -30,7 +39,8 @@ AHP_PrecisionRifle::AHP_PrecisionRifle()
 	mWeaponMesh = RifleMeshComponent;
 
 	// Même problème pour le mesh du chargeur, utilisé au rechargement
-	// (garanti sur une arme à 1 balle).
+	// (garanti sur une arme à 1 balle). Attaché au mesh de l'arme : il suit
+	// l'alignement de visée sans traitement particulier.
 	MagazineMeshComponent = CreateDefaultSubobject<USkeletalMeshComponent>(TEXT("RifleMagazineMesh"));
 	MagazineMeshComponent->SetupAttachment(RifleMeshComponent);
 	mCurrentMagazineMesh = MagazineMeshComponent;
@@ -40,6 +50,57 @@ AHP_PrecisionRifle::AHP_PrecisionRifle()
 		FSoftObjectPath(TEXT("/Game/FactoryGame/Equipment/Rifle/Mesh/SK_Rifle_01.SK_Rifle_01")));
 	MagazineMeshAsset = TSoftObjectPtr<USkeletalMesh>(
 		FSoftObjectPath(TEXT("/Game/FactoryGame/Equipment/Rifle/Mesh/SK_RifleMag.SK_RifleMag")));
+
+	// --- Lunette 3D (assemblage de meshes vanilla, voir BuildScopeAssembly) --
+	// Le montage : son origine est l'OCULAIRE (ouverture arrière du tube), son
+	// X+ l'axe optique vers l'avant. Tube et réticule sont posés dans ce repère.
+	ScopeMountComponent = CreateDefaultSubobject<USceneComponent>(TEXT("ScopeMount"));
+	ScopeMountComponent->SetupAttachment(RifleMeshComponent);
+
+	ScopeTubeComponent = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("ScopeTube"));
+	ScopeTubeComponent->SetupAttachment(ScopeMountComponent);
+
+	ReticleHComponent = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("ScopeReticleH"));
+	ReticleHComponent->SetupAttachment(ScopeMountComponent);
+
+	ReticleVComponent = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("ScopeReticleV"));
+	ReticleVComponent->SetupAttachment(ScopeMountComponent);
+
+	// Décor pur : aucune pièce de lunette ne doit ni bloquer un tir ni
+	// projeter d'ombre dans l'œil du tireur.
+	for (UStaticMeshComponent* Part : { ScopeTubeComponent.Get(), ReticleHComponent.Get(), ReticleVComponent.Get() })
+	{
+		Part->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+		Part->SetGenerateOverlapEvents(false);
+		Part->SetCastShadow(false);
+	}
+
+	// LE point de visée (équivalent C++ du SOCKET_Aim) : à l'origine du montage,
+	// donc au centre de l'oculaire, X+ le long de l'axe optique. Tout
+	// l'alignement de UHP_ScopeAlignComponent repose sur lui.
+	AimPointComponent = CreateDefaultSubobject<USceneComponent>(TEXT("ScopeAimPoint"));
+	AimPointComponent->SetupAttachment(ScopeMountComponent);
+
+	// L'alignement œil-lunette : tick TG_PostUpdateWork, coupé hors visée.
+	// On ne touche PAS au tick de l'acteur (TG_PrePhysics, désactivé par le CDO
+	// d'AFGEquipment) : la logique d'AFGWeapon compte dessus.
+	ScopeAlignComponent = CreateDefaultSubobject<UHP_ScopeAlignComponent>(TEXT("ScopeAlign"));
+	ScopeAlignComponent->SetupAttachment(RifleMeshComponent);
+
+	// Assets vanilla de la lunette (vérifiés présents dans le pak du jeu) :
+	//   - tube : tuyau d'acier, creux et ouvert aux deux bouts, échelle main ;
+	//   - réticule : cylindre moteur (Ø 100 uu × 100 uu, pivot centre, axe Z),
+	//     référencé par DefaultGame.ini vanilla donc sûr en Shipping ;
+	//   - matériau : plafonnier vanilla passé en MID émissif rouge-orangé,
+	//     repli signal de train rouge si le MID échoue.
+	ScopeTubeMeshAsset = TSoftObjectPtr<UStaticMesh>(
+		FSoftObjectPath(TEXT("/Game/FactoryGame/Resource/Parts/SteelPipe/SM_SteelPipe_01.SM_SteelPipe_01")));
+	ReticleBarMeshAsset = TSoftObjectPtr<UStaticMesh>(
+		FSoftObjectPath(TEXT("/Engine/BasicShapes/Cylinder.Cylinder")));
+	ReticleMaterialAsset = TSoftObjectPtr<UMaterialInterface>(
+		FSoftObjectPath(TEXT("/Game/FactoryGame/Buildable/Factory/CeilingLight/Material/MI_CeilingLight_01.MI_CeilingLight_01")));
+	ReticleMaterialFallbackAsset = TSoftObjectPtr<UMaterialInterface>(
+		FSoftObjectPath(TEXT("/Game/FactoryGame/Buildable/Factory/Train/Signal/MI_TrainSignal_Red.MI_TrainSignal_Red")));
 
 	// Sockets, repris du Rifle vanilla (Equip_Rifle) :
 	//   - hand_rSocket : main droite du squelette 1P du joueur (1PCharacter_Skeleton)
@@ -96,12 +157,159 @@ void AHP_PrecisionRifle::BeginPlay()
 		}
 	}
 
+	// La lunette : chargement des assets vanilla + mise à l'échelle mesurée.
+	BuildScopeAssembly();
+
 	// Initialise le magazine. Normalement fait par le Blueprint lors de l'equip,
 	// mais comme notre arme est spawnée directement en C++ il faut le faire ici.
 	if (!mCurrentMagazineObject && mCurrentAmmunitionClass)
 	{
 		InitializeMagazineObject();
 	}
+}
+
+void AHP_PrecisionRifle::EndPlay(const EEndPlayReason::Type EndPlayReason)
+{
+	// Filet : mort ou destruction en pleine visée (UnEquip couvre le chemin
+	// normal). Rend FOV, sensibilité et pose avant que l'acteur ne disparaisse.
+	if (mIsScoped)
+	{
+		ExitScope();
+	}
+
+	// Le modificateur de FOV appartient au CameraManager du joueur, pas à nous :
+	// on le retire pour ne pas en accumuler un par fusil équipé.
+	if (APlayerCameraManager* CamManager = mScopeCameraManager.Get())
+	{
+		if (UFGCameraModifierLimitFOV* Modifier = mScopeFOVModifier.Get())
+		{
+			CamManager->RemoveCameraModifier(Modifier);
+		}
+	}
+	mScopeFOVModifier = nullptr;
+	mScopeCameraManager = nullptr;
+
+	Super::EndPlay(EndPlayReason);
+}
+
+void AHP_PrecisionRifle::BuildScopeAssembly()
+{
+	// Position du montage sur l'arme — réglable en jeu (/hp rifle scope offset|rot)
+	// puis à figer dans les défauts des UPROPERTY.
+	if (ScopeMountComponent)
+	{
+		ScopeMountComponent->SetRelativeLocation(ScopeMountOffset);
+		ScopeMountComponent->SetRelativeRotation(ScopeMountRotation);
+	}
+
+	// --- Le tube --------------------------------------------------------
+	UStaticMesh* TubeMesh = ScopeTubeMeshAsset.LoadSynchronous();
+	if (TubeMesh && ScopeTubeComponent)
+	{
+		ScopeTubeComponent->SetStaticMesh(TubeMesh);
+		// Un seul slot de matériau, déjà correct sur le tuyau vanilla : on n'y touche pas.
+
+		// Dimensions réelles du tuyau : inconnues depuis le disque, on les mesure
+		// (même pattern que le conteneur de munitions des tourelles).
+		const FBox Box = TubeMesh->GetBoundingBox();
+		const FVector Size = Box.GetSize();
+		UE_LOG(LogHPRifleScope, Log,
+			TEXT("Tube de lunette %s : boite %s, centre %s"),
+			*TubeMesh->GetName(), *Size.ToString(), *Box.GetCenter().ToString());
+
+		// L'axe long du tuyau = le plus grand des trois côtés de la boîte.
+		int32 LongAxis = 0;
+		if (Size.Y > Size[LongAxis]) { LongAxis = 1; }
+		if (Size.Z > Size[LongAxis]) { LongAxis = 2; }
+
+		// Échelle calculée depuis les dimensions mesurées : ~32 cm de long, Ø ~5 cm.
+		FVector Scale(1.0f);
+		for (int32 Axis = 0; Axis < 3; ++Axis)
+		{
+			const float TargetSize = (Axis == LongAxis) ? ScopeTubeLength : ScopeTubeOuterDiameter;
+			Scale[Axis] = (Size[Axis] > KINDA_SMALL_NUMBER) ? TargetSize / Size[Axis] : 1.0f;
+		}
+
+		// Rotation qui couche l'axe long du tuyau sur X+ (l'axe optique).
+		FVector LongAxisVector = FVector::ZeroVector;
+		LongAxisVector[LongAxis] = 1.0f;
+		const FQuat Rotation = FQuat::FindBetweenNormals(LongAxisVector, FVector::XAxisVector);
+
+		// Translation : l'ouverture ARRIÈRE (oculaire) sur l'origine du montage,
+		// le tube s'étend de X=0 (œil) à X=ScopeTubeLength (objectif).
+		// Composant : p' = R·(S·p) + T, donc T = centre_voulu − R·(S·centre_mesuré).
+		const FVector Location =
+			FVector(ScopeTubeLength * 0.5f, 0.0f, 0.0f) - Rotation.RotateVector(Scale * Box.GetCenter());
+
+		ScopeTubeComponent->SetRelativeTransform(FTransform(Rotation, Location, Scale));
+	}
+	else
+	{
+		UE_LOG(LogHPRifleScope, Warning, TEXT("Tube de lunette introuvable : %s"),
+			*ScopeTubeMeshAsset.ToString());
+	}
+
+	// --- Le réticule ------------------------------------------------------
+	// Matériau : MID émissif rouge-orangé sur le plafonnier vanilla. Le paramètre
+	// s'appelle vraiment « Emissive Strenght » — la faute de frappe est dans
+	// l'asset du jeu, ne pas la « corriger ».
+	UMaterialInterface* ReticleMaterial = nullptr;
+	if (UMaterialInterface* BaseMaterial = ReticleMaterialAsset.LoadSynchronous())
+	{
+		if (UMaterialInstanceDynamic* MID = UMaterialInstanceDynamic::Create(BaseMaterial, this))
+		{
+			MID->SetVectorParameterValue(TEXT("Emissive Color"), FLinearColor(1.0f, 0.22f, 0.05f));
+			MID->SetScalarParameterValue(TEXT("Emissive Strenght"), 20.0f);
+			ReticleMaterial = MID;
+		}
+	}
+	if (!ReticleMaterial)
+	{
+		ReticleMaterial = ReticleMaterialFallbackAsset.LoadSynchronous();
+	}
+
+	if (UStaticMesh* BarMesh = ReticleBarMeshAsset.LoadSynchronous())
+	{
+		// Croix en + aux 2/3 avant du tube. Barres : Ø ~1,8 mm (un trait, pas un
+		// poteau), longueur ≈ diamètre du tube (les bouts s'enfoncent dans la paroi).
+		const float ReticleX = ScopeTubeLength * (2.0f / 3.0f);
+		const float BarLength = ScopeTubeOuterDiameter * 0.92f;
+		const float BarDiameter = 0.18f;
+		// Cylindre moteur : Ø 100 uu × 100 uu de haut, pivot au centre, axe Z.
+		const FVector BarScale(BarDiameter / 100.0f, BarDiameter / 100.0f, BarLength / 100.0f);
+
+		if (ReticleHComponent)
+		{
+			ReticleHComponent->SetStaticMesh(BarMesh);
+			// Roll 90° : l'axe Z du cylindre se couche sur Y — barre horizontale.
+			ReticleHComponent->SetRelativeTransform(
+				FTransform(FRotator(0.0f, 0.0f, 90.0f), FVector(ReticleX, 0.0f, 0.0f), BarScale));
+			if (ReticleMaterial)
+			{
+				ReticleHComponent->SetMaterial(0, ReticleMaterial);
+			}
+		}
+
+		if (ReticleVComponent)
+		{
+			ReticleVComponent->SetStaticMesh(BarMesh);
+			// Axe Z du cylindre déjà vertical — barre verticale telle quelle.
+			ReticleVComponent->SetRelativeTransform(
+				FTransform(FRotator::ZeroRotator, FVector(ReticleX, 0.0f, 0.0f), BarScale));
+			if (ReticleMaterial)
+			{
+				ReticleVComponent->SetMaterial(0, ReticleMaterial);
+			}
+		}
+	}
+	else
+	{
+		UE_LOG(LogHPRifleScope, Warning, TEXT("Barre de reticule introuvable : %s"),
+			*ReticleBarMeshAsset.ToString());
+	}
+
+	// AimPointComponent reste à l'identité sur le montage : centre de l'oculaire,
+	// X+ le long de l'axe optique. Rien à poser, c'est sa définition.
 }
 
 bool AHP_PrecisionRifle::GiveTo(AFGCharacterPlayer* Player, FString& OutMessage)
@@ -209,15 +417,6 @@ void AHP_PrecisionRifle::Equip(AFGCharacterPlayer* character)
 			AttachToComponent(Mesh1P, FAttachmentTransformRules::SnapToTargetIncludingScale, mAttachSocket);
 		}
 	}
-
-	// Sauvegarde le FOV par défaut du joueur.
-	if (APlayerController* PC = Cast<APlayerController>(character->GetController()))
-	{
-		if (APlayerCameraManager* CamManager = PC->PlayerCameraManager)
-		{
-			mDefaultFOV = CamManager->GetFOVAngle();
-		}
-	}
 }
 
 void AHP_PrecisionRifle::UnEquip()
@@ -260,18 +459,84 @@ void AHP_PrecisionRifle::EnterScope()
 		return;
 	}
 
+	// L'état de visée vaut PARTOUT : la dispersion réduite (UpdateDispersion)
+	// doit s'appliquer aussi côté serveur, qui reçoit le même événement.
 	mIsScoped = true;
 
-	// Réduit le FOV pour l'effet de zoom.
-	if (AFGCharacterPlayer* Character = GetInstigatorCharacter())
+	// Tout ce qui suit est caméra/écran/souris : joueur LOCAL uniquement.
+	// HandleDefaultEquipmentActionEvent tourne aussi côté serveur — sans cette
+	// garde, un hôte écope du zoom des clients.
+	if (!IsLocalInstigator())
 	{
-		if (APlayerController* PC = Cast<APlayerController>(Character->GetController()))
+		return;
+	}
+
+	AFGCharacterPlayer* Character = GetInstigatorCharacter();
+	APlayerController* PC = Character ? Cast<APlayerController>(Character->GetController()) : nullptr;
+	if (!PC)
+	{
+		return;
+	}
+
+	// --- FOV : UFGCameraModifierLimitFOV du jeu -------------------------
+	// Fondu natif (mFadeOutDuration) et surtout : il RESPECTE le FOV que le
+	// joueur a choisi dans ses options, contrairement à l'ancien
+	// SetFOV(mDefaultFOV=90 en dur) qui l'écrasait à la sortie.
+	if (APlayerCameraManager* CamManager = PC->PlayerCameraManager)
+	{
+		mScopeCameraManager = CamManager;
+
+		UFGCameraModifierLimitFOV* Modifier = mScopeFOVModifier.Get();
+		if (!Modifier)
 		{
-			if (APlayerCameraManager* CamManager = PC->PlayerCameraManager)
-			{
-				CamManager->SetFOV(ScopeFOV);
-			}
+			Modifier = Cast<UFGCameraModifierLimitFOV>(
+				CamManager->AddNewCameraModifier(UFGCameraModifierLimitFOV::StaticClass()));
+			mScopeFOVModifier = Modifier;
 		}
+
+		// FOV « avant visée », référence du ratio de sensibilité. Le POV du cache
+		// est ce qui est réellement rendu : on ne le prend que si notre propre
+		// zoom n'est pas encore en train de s'y appliquer (re-visée pendant le
+		// fondu de sortie).
+		const float CachedFOV = CamManager->GetCameraCacheView().FOV;
+		const bool bZoomStillActive = (Modifier && Modifier->IsCameraModifierActive()) || mUsedDirectFOVLock;
+		if (!bZoomStillActive && CachedFOV > 5.0f)
+		{
+			mPreScopeFOV = CachedFOV;
+		}
+		else if (mPreScopeFOV <= 5.0f)
+		{
+			mPreScopeFOV = 90.0f; // repli si on n'a jamais rien mesuré
+		}
+
+		if (Modifier)
+		{
+			Modifier->SetTargetFOV(ScopeFOV);
+		}
+		else
+		{
+			// Repli si le modificateur n'a pas pu être créé : verrou direct.
+			// La sortie propre est alors UnlockFOV(), jamais un SetFOV en dur.
+			CamManager->SetFOV(ScopeFOV);
+			mUsedDirectFOVLock = true;
+		}
+	}
+
+	// --- Sensibilité souris proportionnelle au zoom ----------------------
+	// Sans ça, à 3-4x la souris balaye trop vite et la visée est injouable.
+	// Mono-axe (X) en v1 : SetMouseSensitivity règle les deux axes ensemble.
+	if (AFGPlayerControllerBase* PCBase = Cast<AFGPlayerControllerBase>(PC))
+	{
+		mScopedController = PCBase;
+		mSavedSensitivityX = PCBase->GetMouseSensitivityX();
+		PCBase->SetMouseSensitivity(mSavedSensitivityX * (ScopeFOV / mPreScopeFOV));
+		mSensitivityScaled = true;
+	}
+
+	// --- Alignement œil-lunette ------------------------------------------
+	if (ScopeAlignComponent)
+	{
+		ScopeAlignComponent->StartAlign();
 	}
 }
 
@@ -284,16 +549,95 @@ void AHP_PrecisionRifle::ExitScope()
 
 	mIsScoped = false;
 
-	// Restaure le FOV par défaut.
-	if (AFGCharacterPlayer* Character = GetInstigatorCharacter())
+	// Tout ce qui suit ne concerne que le joueur local — et n'a rien posé
+	// ailleurs : les refs faibles sont nulles chez les autres.
+
+	// Rend la pose du mesh à l'animation des bras.
+	if (ScopeAlignComponent)
 	{
-		if (APlayerController* PC = Cast<APlayerController>(Character->GetController()))
+		ScopeAlignComponent->StopAlign();
+	}
+
+	// Rend le FOV au joueur (fondu du modificateur, ou déverrouillage du repli).
+	if (APlayerCameraManager* CamManager = mScopeCameraManager.Get())
+	{
+		if (UFGCameraModifierLimitFOV* Modifier = mScopeFOVModifier.Get())
 		{
-			if (APlayerCameraManager* CamManager = PC->PlayerCameraManager)
-			{
-				CamManager->SetFOV(mDefaultFOV);
-			}
+			Modifier->ResetTargetFOV();
 		}
+		if (mUsedDirectFOVLock)
+		{
+			CamManager->UnlockFOV();
+			mUsedDirectFOVLock = false;
+		}
+	}
+
+	// Rend sa sensibilité au joueur.
+	if (mSensitivityScaled)
+	{
+		if (AFGPlayerControllerBase* PCBase = mScopedController.Get())
+		{
+			PCBase->SetMouseSensitivity(mSavedSensitivityX);
+		}
+		mSensitivityScaled = false;
+	}
+}
+
+void AHP_PrecisionRifle::SetScopeMountOffset(const FVector& NewOffset)
+{
+	ScopeMountOffset = NewOffset;
+	if (ScopeMountComponent)
+	{
+		ScopeMountComponent->SetRelativeLocation(ScopeMountOffset);
+	}
+}
+
+void AHP_PrecisionRifle::SetScopeMountRotation(const FRotator& NewRotation)
+{
+	ScopeMountRotation = NewRotation;
+	if (ScopeMountComponent)
+	{
+		ScopeMountComponent->SetRelativeRotation(ScopeMountRotation);
+	}
+}
+
+void AHP_PrecisionRifle::SetScopeFOV(float NewFOV)
+{
+	// Sous 5° le moteur devient inutilisable, au-dessus de 120° ce n'est plus un
+	// zoom. (Rappel : plafond UTILE ~19° — au-delà de 6x le mesh 1P se déforme.)
+	ScopeFOV = FMath::Clamp(NewFOV, 5.0f, 120.0f);
+
+	// Si on est en visée, applique immédiatement (zoom ET sensibilité) : c'est
+	// tout l'intérêt du réglage live.
+	if (mIsScoped && IsLocalInstigator())
+	{
+		if (UFGCameraModifierLimitFOV* Modifier = mScopeFOVModifier.Get())
+		{
+			Modifier->SetTargetFOV(ScopeFOV);
+		}
+		else if (mUsedDirectFOVLock && mScopeCameraManager.IsValid())
+		{
+			mScopeCameraManager->SetFOV(ScopeFOV);
+		}
+
+		if (mSensitivityScaled && mScopedController.IsValid() && mPreScopeFOV > 5.0f)
+		{
+			mScopedController->SetMouseSensitivity(mSavedSensitivityX * (ScopeFOV / mPreScopeFOV));
+		}
+	}
+}
+
+float AHP_PrecisionRifle::GetScopeEyeDistance() const
+{
+	return ScopeAlignComponent ? ScopeAlignComponent->GetEyeDistance() : 0.0f;
+}
+
+void AHP_PrecisionRifle::SetScopeEyeDistance(float NewDistance)
+{
+	if (ScopeAlignComponent)
+	{
+		// Le composant borne (near clip ~10 cm + parois single-face du tube).
+		ScopeAlignComponent->SetEyeDistance(NewDistance);
 	}
 }
 

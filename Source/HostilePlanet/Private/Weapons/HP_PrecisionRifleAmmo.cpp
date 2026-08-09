@@ -1,7 +1,9 @@
 #include "Weapons/HP_PrecisionRifleAmmo.h"
 
+#include "Equipment/FGWeapon.h"
 #include "FGProjectile.h"
 #include "DamageTypes/FGDamageType.h"
+#include "GameFramework/Pawn.h"
 #include "UObject/UnrealType.h"
 
 UHP_PrecisionRifleAmmo::UHP_PrecisionRifleAmmo()
@@ -82,6 +84,35 @@ UHP_PrecisionRifleAmmo::UHP_PrecisionRifleAmmo()
 
 	// Gravité : très faible (le projectile est rapide, trajectoire quasi-plate).
 	// On laisse la courbe par défaut (quasi nulle).
+}
+
+void UHP_PrecisionRifleAmmo::FireAmmunition_Implementation()
+{
+	// L'origine du tir posée par l'arme n'est PAS garantie être la caméra
+	// (mFiringTransform vient du socket du canon). Or tout l'alignement de la
+	// lunette promet « réticule au centre = point d'impact » : on recale donc
+	// l'origine sur la VUE du tireur juste avant que le parent ne spawne le
+	// projectile. Valable en visée comme à la hanche (la dispersion s'applique
+	// toujours autour de cette transform), et côté serveur aussi :
+	// GetPawnViewLocation/GetViewRotation y sont disponibles.
+	APawn* Shooter = mInstigator;
+	if (!Shooter && mWeapon)
+	{
+		Shooter = mWeapon->GetInstigator();
+	}
+
+	if (Shooter)
+	{
+		const FVector ViewLocation = Shooter->GetPawnViewLocation();
+		const FRotator ViewRotation = Shooter->GetViewRotation();
+		const FVector ViewDirection = ViewRotation.Vector();
+
+		// 60 cm devant l'œil : hors de la capsule du tireur, pas d'auto-collision.
+		SetFiringTransform(FTransform(ViewRotation, ViewLocation + ViewDirection * 60.0f));
+		SetFiringDirection(ViewDirection);
+	}
+
+	Super::FireAmmunition_Implementation();
 }
 
 void UHP_PrecisionRifleAmmo::PostInitProperties()

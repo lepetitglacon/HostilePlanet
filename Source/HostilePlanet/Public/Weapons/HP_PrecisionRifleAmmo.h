@@ -26,6 +26,12 @@ public:
 	virtual void PostInitProperties() override;
 	// End UObject interface
 
+	// Begin UFGAmmoType interface
+	/** Recale l'origine du tir sur la VUE du tireur avant le spawn du projectile :
+	 *  ce qui est sous le réticule est ce qui est touché (voir le .cpp). */
+	virtual void FireAmmunition_Implementation() override;
+	// End UFGAmmoType interface
+
 	/** Meme probleme de cache de taille de pile que pour le fusil.
 	 *  Voir UHP_PrecisionRifleDescriptor::EnsureStackSizeCached(). */
 	static void EnsureStackSizeCached();

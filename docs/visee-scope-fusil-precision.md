@@ -87,8 +87,13 @@ snipers l'overlay 2D (technique A) supprime le problème entièrement.
 
 ## Qu'est-ce que je dois modéliser ?
 
-**La lunette** — un placeholder fonctionnel suffit en v1, le fusil peut rester le mesh du
-Rifle vanilla. Ce qu'il faut dans le mesh (Blender) :
+**En v1 : rien du tout.** Importer un FBX demande l'éditeur Unreal ; pour rester dans la
+boucle « éditer le .cpp → Ship → relancer », la lunette v1 est **assemblée en C++ à partir de
+meshes vanilla du jeu** (un segment de tuyau pour le tube, deux barres fines pour le
+réticule), avec des offsets réglables en jeu. Le fusil reste le mesh du Rifle vanilla.
+
+**Plus tard, la vraie lunette custom** (quand le gameplay est validé). Ce qu'il faudra dans
+le mesh Blender :
 
 - un **tube cylindrique creux, ouvert aux deux bouts**, intérieur sombre et mat : c'est le
   tube lui-même qui fait le vignettage naturel quand l'œil est dans l'axe ;
@@ -157,63 +162,79 @@ cd /home/esteban/SatisfactoryModding/hp-worktrees/defense-v04 && ./alpakit.sh
 **Résultat attendu** : ship OK ; en jeu, `/hp rifle` donne le fusil, clic droit maintenu →
 zoom (FOV 30°), dispersion réduite en visée.
 
-### Étape 5 — Modéliser la lunette placeholder (Blender)
+### Étape 5 — Assembler la lunette en C++ depuis des meshes vanilla
 
-Suivre la section [Qu'est-ce que je dois modéliser ?](#quest-ce-que-je-dois-modéliser-) :
-tube creux + plan de réticule + pied (origine au pied) + Empty `SOCKET_Aim` (X+ le long de
-l'axe optique), en mètres, Unit Scale 1.0. Export FBX via les scripts de `docs/`
-([blender_export_fbx.py](blender_export_fbx.py)), import dans le projet sous
-`/HostilePlanet/Weapons/`.
+Dans `AHP_PrecisionRifle`, créer au constructeur (`CreateDefaultSubobject`) et attacher à
+`RifleMeshComponent` :
 
-**Résultat attendu** : en éditeur, le static mesh a bien le socket `Aim` (onglet Sockets), et
-en plaçant la caméra du viewport derrière l'oculaire on voit la croix du réticule à travers
-le tube.
+- `ScopeTubeComponent` (`UStaticMeshComponent`) : un segment de tuyau vanilla scalé aux
+  dimensions d'une lunette, matériau sombre ;
+- deux `UStaticMeshComponent` fins croisés à l'intérieur du tube (barres vanilla scalées) :
+  le réticule, matériau émissif ;
+- `AimPointComponent` (`USceneComponent`) au centre de l'oculaire, **X+ le long de l'axe
+  optique** — c'est l'équivalent C++ du `SOCKET_Aim`, tout l'alignement repose dessus.
 
-### Étape 6 — Attacher la lunette au fusil
+Assets retenus (exploration du 2026-08-09, tous **vérifiés présents dans le pak du jeu
+installé**) :
 
-Dans `AHP_PrecisionRifle` : créer en C++ un `UStaticMeshComponent` (`ScopeMeshComponent`),
-attaché à `RifleMeshComponent`, positionné sur le dessus du Rifle vanilla via un offset réglé
-par `UPROPERTY(EditDefaultsOnly)` (pas de socket rail exploitable garanti sur le mesh
-vanilla). Charger le mesh de l'étape 5 au `BeginPlay` (jamais de `ConstructorHelpers` hors
-constructeur).
+| Pièce | Asset | Note |
+|---|---|---|
+| Tube | `/Game/FactoryGame/Resource/Parts/SteelPipe/SM_SteelPipe_01.SM_SteelPipe_01` | creux, ouvert aux 2 bouts, échelle main, 1 slot matériau déjà bon |
+| Barres réticule | `/Engine/BasicShapes/Cylinder.Cylinder` | Ø100×100 uu, pivot centre ; référencé par le `DefaultGame.ini` vanilla → sûr en Shipping |
+| Émissif réticule | MID sur `/Game/FactoryGame/Buildable/Factory/CeilingLight/Material/MI_CeilingLight_01.MI_CeilingLight_01` | paramètres `Emissive Color` + `Emissive Strenght` (la faute de frappe est le vrai nom) |
 
-**Résultat attendu** : en jeu, la lunette est posée sur le fusil, visible en tir de hanche.
+Les assets sont chargés au `BeginPlay` (`FSoftObjectPath` posé au constructeur,
+`LoadSynchronous` au BeginPlay), jamais via `ConstructorHelpers` hors constructeur. Les
+dimensions réelles des meshes étant illisibles depuis le disque, le BeginPlay mesure
+`GetBoundingBox()` et calcule les échelles depuis les vraies valeurs. Position/échelle du
+montage réglables par `UPROPERTY` **et par une sous-commande de réglage live**
+(`/hp rifle scope ...`, philosophie « les cheats d'abord ») pour caler les offsets en jeu
+sans recompiler, puis les figer dans le code.
 
-### Étape 7 — Alignement ADS par socket (le cœur du système)
+**Résultat attendu** : en jeu, une lunette (tube sombre) posée sur le fusil, visible en tir
+de hanche, avec une croix lumineuse à l'intérieur du tube.
 
-Dans `EnterScope()` :
-1. calculer la transform du socket `Aim` **relative à la racine de l'arme** ;
-2. attacher le mesh 1P de l'arme à la caméra du joueur, avec pour transform relative :
-   `Offset_œil × (transform du socket Aim)⁻¹` — où `Offset_œil` place l'oculaire ~15-20 cm
-   devant la caméra, dans son axe. L'œil est alors mathématiquement sur l'axe optique ;
+### Étape 6 — Alignement ADS par point de visée (le cœur du système)
+
+Pendant la visée, à chaque frame **après l'animation** (tick en `TG_PostUpdateWork`, pour
+que l'anim des bras ne réécrase pas la pose) :
+
+1. lire la transform monde de la caméra du joueur ;
+2. poser la transform monde du mesh de l'arme à :
+   `Caméra × Offset_œil × (transform de AimPoint relative à la racine de l'arme)⁻¹` — où
+   `Offset_œil` place l'oculaire ~15-20 cm devant la caméra, dans son axe. L'œil est alors
+   mathématiquement sur l'axe optique, réticule au centre de l'écran ;
 3. interpoler le FOV vers `ScopeFOV` (~0,15 s pour un épaulé propre).
 
-Dans `ExitScope()` : rattacher l'arme à son socket d'origine (bras/mains), et
-`PlayerCameraManager->UnlockFOV()` (voir [Pièges](#pièges--précisions)).
+À l'entrée en visée, sauvegarder la transform relative d'origine du mesh ; dans
+`ExitScope()`, la restaurer et rendre le FOV avec `PlayerCameraManager->UnlockFOV()`
+(voir [Pièges](#pièges--précisions)).
 
 Le tir partant de la caméra, l'impact est **au centre du réticule par construction** — c'est
 exactement le mécanisme d'alignement des jeux modernes, et il marchera tel quel pour toute
-future lunette munie d'un `SOCKET_Aim`.
+future lunette munie d'un point de visée (`AimPoint` en C++ ou `SOCKET_Aim` dans un mesh).
 
 **Résultat attendu** : clic droit → l'œil vient dans l'axe du tube, réticule au centre de
 l'écran, monde zoomé ; un tir touche le point sous la croix.
 
-### Étape 8 — Adapter la sensibilité souris au zoom
+### Étape 7 — Adapter la sensibilité souris au zoom
 
-À fort zoom, une sensibilité non corrigée rend la visée injouable (la souris balaye trop vite).
+À fort zoom, une sensibilité non corrigée rend la visée injouable (la souris balaye trop
+vite). L'API existe côté jeu et elle est publique :
+`AFGPlayerControllerBase::SetMouseSensitivity(float)` / `GetMouseSensitivityX/Y()`
+(`FGPlayerControllerBase.h:84-114`). À l'entrée en visée : sauvegarder la valeur courante,
+appliquer `sauvée × ScopeFOV / FOV_avant_visée` ; restaurer à la sortie **et** dans
+`UnEquip`/`EndPlay`. Limite connue : le setter est mono-axe (écrase une éventuelle
+sensibilité X ≠ Y) — acceptable en v1.
 
-> ❓ **À confirmer** : Satisfactory réduit-il déjà la sensibilité quand le FOV baisse ?
-> À tester en jeu à l'étape 4 en balayant une cible en visée. Hypothèse retenue : non.
+### Étape 8 — (plus tard) Vraie lunette Blender, optiques interchangeables, fusil custom
 
-Si non : pendant la visée, multiplier l'input de rotation par `ScopeFOV / FOV_par_défaut`
-(≈ 0,33 pour 30°/90°) et restaurer à la sortie.
-
-### Étape 9 — (plus tard) Lunettes interchangeables et fusil custom
-
-Chaque nouvelle optique = un mesh avec son `SOCKET_Aim` + sa data (FOV, réticule) — le code
-d'alignement de l'étape 7 ne change pas. Fusil custom complet : s'appuyer sur
-[reference_equipement_en_main.md](reference_equipement_en_main.md) pour le câblage du mesh
-d'équipement.
+Modéliser la lunette custom selon la section
+[Qu'est-ce que je dois modéliser ?](#quest-ce-que-je-dois-modéliser-) (tube + plan de
+réticule + `SOCKET_Aim`, export FBX via [blender_export_fbx.py](blender_export_fbx.py),
+import éditeur). Chaque nouvelle optique = un mesh avec son `SOCKET_Aim` + sa data (FOV,
+réticule) — le code d'alignement de l'étape 6 ne change pas. Fusil custom complet :
+s'appuyer sur [reference_equipement_en_main.md](reference_equipement_en_main.md).
 
 ## Vérification finale
 
@@ -235,17 +256,37 @@ d'équipement.
   au-delà de ~6× ça se déforme. ACOG ≈ 4× → FOV ~28° ; sniper v1 ≈ 6× → FOV ~19°. Vouloir
   plus, c'est rouvrir la décision PiP.
 - **Near clip** : UE coupe la géométrie à ~10 cm de la caméra. Garder l'oculaire à ≥ 15 cm de
-  l'œil (l'`Offset_œil` de l'étape 7), sinon le tube est tranché à l'écran.
+  l'œil (l'`Offset_œil` de l'étape 6), sinon le tube est tranché à l'écran.
 - Si l'arme « saute » ou revient toute seule pendant la visée → l'animation des bras
   Satisfactory reprend la main sur la transform.
-  > ❓ **À confirmer** en jeu à l'étape 7. Hypothèse retenue : l'attach à la caméra suffit ;
-  > sinon, détacher l'arme du socket des bras pendant la visée et re-attacher à la sortie.
+  > ❓ **À confirmer** en jeu à l'étape 6. Hypothèse retenue : écrire la transform monde en
+  > `TG_PostUpdateWork` (après l'anim) suffit ; sinon, détacher l'arme du socket des bras
+  > pendant la visée et re-attacher à la sortie.
 - **Pas de sway d'arme en v1** : le recul s'applique à la rotation de contrôle (caméra), pas au
   mesh — sinon le point d'impact quitte le réticule et l'alignement « toujours juste » est perdu.
 - `PlayerCameraManager->SetFOV()` **verrouille** le FOV. Restaurer avec un `SetFOV(90)` codé en
-  dur écrase le FOV que le joueur a choisi dans ses options → à la sortie de visée, préférer
-  `UnlockFOV()` qui rend la main au réglage du joueur. (Le code actuel restaure `mDefaultFOV
-  = 90` en dur → à corriger au portage.)
+  dur écrase le FOV que le joueur a choisi dans ses options → à la sortie de visée,
+  `UnlockFOV()` rend la main au réglage du joueur. Encore mieux : le jeu fournit
+  `UFGCameraModifierLimitFOV` (`SetTargetFOV`/`ResetTargetFOV`, fade natif, respecte le FOV
+  joueur — c'est ce qu'utilise le pod de départ). (Le code d'origine restaurait
+  `mDefaultFOV = 90` en dur → corrigé à l'étape 6.)
+- **L'origine du tir n'est PAS garantie caméra** : les corps des fonctions FactoryGame sont
+  stubés, impossible de savoir si le projectile part de la caméra ou du canon. La voie
+  robuste : surcharger `FireAmmunition_Implementation` dans `UHP_PrecisionRifleAmmo` et poser
+  `SetFiringTransform()` depuis la vue du pawn (~60 cm devant, pour éviter l'auto-collision).
+  Réticule = impact devient alors vrai par construction, en visée comme à la hanche.
+- `HandleDefaultEquipmentActionEvent` **tourne aussi côté serveur** → tout ce qui touche
+  caméra/FOV/sensibilité doit être gardé derrière `IsLocalInstigator()`.
+- Le tick des équipements est `TG_PrePhysics` et **désactivé par défaut** (CDO
+  `AFGEquipment`). Ne pas changer le tick de l'acteur (risque sur la logique `AFGWeapon`) :
+  l'alignement vit dans un **composant dédié** tické en `TG_PostUpdateWork`.
+- **Backface culling du tube** : les parois d'un mesh vanilla sont simple-face vers
+  l'extérieur → si l'œil ENTRE dans le tube, les parois disparaissent. L'œil doit rester
+  derrière l'ouverture arrière (distance œil-oculaire ≥ 15-20 cm) ; on regarde à travers,
+  jamais dedans. (Ça se cumule avec le near clip ci-dessus.)
+- Le paramètre d'émissif des matériaux d'usine s'appelle littéralement **`Emissive
+  Strenght`** (faute de frappe dans le jeu) — `SetScalarParameterValue` avec le nom corrigé
+  échoue en silence.
 - `USceneCaptureComponent2D` pour un « vrai » scope : tentant, mais c'est un second rendu
   complet de la scène à chaque frame — interdit ici, les scènes Satisfactory sont énormes.
 - Mesh Blender : modéliser en **mètres** (Unit Scale 1.0), jamais 0.01 — sinon mesh ~100× trop
@@ -270,3 +311,6 @@ d'équipement.
 
 - 2026-08-09 — création : état de l'art (overlay / socket / dual-render), décision technique A, plan de portage vers la 0.4
 - 2026-08-09 — changement de direction : overlay « CoD MW2 » écarté, passage au semi-réaliste type ACOG (technique B : optique 3D + `SOCKET_Aim` + zoom FOV, sniper compris) ; étapes 5-9 et section modélisation réécrites, pièges near-clip / plafond 6× / anim ajoutés
+- 2026-08-09 — étapes 1-3 exécutées (commit `6d1af95` sur `feat/weapon-scope`, merge `2360c2d` dans `feat/v0.4-defense`, conflits `HP_PingCommand` résolus en gardant faune + rifle) ; v1 de la lunette re-décidée **sans Blender** (assemblage C++ de meshes vanilla — l'import FBX exigerait l'éditeur), étapes renumérotées 5-8
+- 2026-08-09 — exploration headers + assets : assets retenus consignés (étape 5), ❓ sensibilité levé (`SetMouseSensitivity` public, étape 7), pièges ajoutés (origine du tir à forcer via `SetFiringTransform`, `IsLocalInstigator`, tick `TG_PostUpdateWork` dans un composant dédié, backface culling du tube, `Emissive Strenght`, `UFGCameraModifierLimitFOV`)
+- 2026-08-09 — étapes 5-7 implémentées en C++ : lunette assemblée depuis `SM_SteelPipe_01` (tube ~32 cm, Ø 5 cm, échelle calculée depuis la boîte englobante mesurée et loggée au BeginPlay) + deux cylindres moteur en croix aux 2/3 avant (MID émissif rouge-orangé sur `MI_CeilingLight_01`) ; alignement œil-lunette par `UHP_ScopeAlignComponent` (tick `TG_PostUpdateWork` après l'anim, `Mesh_monde = AimRel⁻¹ · Œil · Caméra`, pose relative restaurée à la sortie) ; FOV via `UFGCameraModifierLimitFOV` (`SetTargetFOV`/`ResetTargetFOV`, fondu natif — le `SetFOV(90)` en dur a disparu, repli `SetFOV`/`UnlockFOV` seulement si le modificateur échoue) ; sensibilité souris × `ScopeFOV/FOV_avant`, restaurée à la sortie/UnEquip/EndPlay ; origine du tir recalée sur la vue du tireur dans `UHP_PrecisionRifleAmmo::FireAmmunition` (réticule = impact, en visée comme à la hanche) ; réglage live `/hp rifle scope [offset X Y Z | rot P Y R | fov N | eye N]` — **reste à faire en jeu** : caler le montage visuellement puis figer les valeurs dans les défauts C++ de `AHP_PrecisionRifle`

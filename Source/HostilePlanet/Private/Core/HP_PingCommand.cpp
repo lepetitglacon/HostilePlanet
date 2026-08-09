@@ -9,10 +9,38 @@
 #include "FGCharacterPlayer.h"
 #include "FGPlayerController.h"
 
+namespace
+{
+	/** Retrouve le fusil de precision actuellement equipe par le joueur (ou nullptr). */
+	AHP_PrecisionRifle* FindEquippedRifle(AFGCharacterPlayer* Player)
+	{
+		for (AFGEquipment* Equipment : Player->GetActiveEquipments())
+		{
+			if (AHP_PrecisionRifle* Rifle = Cast<AHP_PrecisionRifle>(Equipment))
+			{
+				return Rifle;
+			}
+		}
+		return nullptr;
+	}
+
+	/** Atof « strict » : IsNumeric d'abord, pour un message d'erreur clair au lieu
+	 *  d'un 0.0 silencieux sur une faute de frappe. */
+	bool ParseFloatArg(const FString& Text, float& OutValue)
+	{
+		if (!Text.IsNumeric())
+		{
+			return false;
+		}
+		OutValue = FCString::Atof(*Text);
+		return true;
+	}
+}
+
 AHP_PingCommand::AHP_PingCommand()
 {
 	CommandName = TEXT("hp");
-	Usage = FText::FromString(TEXT("/hp [on|off|rifle] - etat du mod ; on|off allume/eteint TOUTE la faune ; rifle donne le fusil de precision"));
+	Usage = FText::FromString(TEXT("/hp [on|off|rifle] - etat du mod ; on|off allume/eteint TOUTE la faune ; rifle donne le fusil de precision (rifle scope : reglage de la lunette)"));
 	MinNumberOfArguments = 0;
 	bOnlyUsableByPlayer = false;
 }
@@ -99,20 +127,17 @@ EExecutionStatus AHP_PingCommand::HandleRifle(UCommandSender* Sender, const TArr
 		return EExecutionStatus::UNCOMPLETED;
 	}
 
+	// /hp rifle scope ... : reglage live du montage de la lunette.
+	if (Arguments.Num() >= 2 && Arguments[1].Equals(TEXT("scope"), ESearchCase::IgnoreCase))
+	{
+		return HandleRifleScope(Sender, Arguments, Player);
+	}
+
 	// /hp rifle status : diagnostic. Sert a savoir POURQUOI le tir ne part pas,
 	// plutot que de deviner : CanFire() echoue en silence, sans le moindre log.
 	if (Arguments.Num() >= 2 && Arguments[1].Equals(TEXT("status"), ESearchCase::IgnoreCase))
 	{
-		AHP_PrecisionRifle* Rifle = nullptr;
-		for (AFGEquipment* Equipment : Player->GetActiveEquipments())
-		{
-			if (AHP_PrecisionRifle* Candidate = Cast<AHP_PrecisionRifle>(Equipment))
-			{
-				Rifle = Candidate;
-				break;
-			}
-		}
-
+		AHP_PrecisionRifle* Rifle = FindEquippedRifle(Player);
 		if (!Rifle)
 		{
 			Sender->SendChatMessage(
@@ -148,4 +173,112 @@ EExecutionStatus AHP_PingCommand::HandleRifle(UCommandSender* Sender, const TArr
 	);
 
 	return EExecutionStatus::COMPLETED;
+}
+
+EExecutionStatus AHP_PingCommand::HandleRifleScope(UCommandSender* Sender, const TArray<FString>& Arguments,
+	AFGCharacterPlayer* Player)
+{
+	// Le reglage s'applique sur l'arme EQUIPEE : c'est elle qu'on a sous les yeux.
+	AHP_PrecisionRifle* Rifle = FindEquippedRifle(Player);
+	if (!Rifle)
+	{
+		Sender->SendChatMessage(
+			TEXT("Aucun fusil de precision equipe (glisse-le dans un slot de main)."),
+			FLinearColor::Yellow);
+		return EExecutionStatus::UNCOMPLETED;
+	}
+
+	// /hp rifle scope : les valeurs courantes. C'est la reference pendant le
+	// calage : on ajuste, on relit ici, et on figera ces valeurs dans les
+	// defauts C++ de AHP_PrecisionRifle une fois le montage bon.
+	if (Arguments.Num() == 2)
+	{
+		const FVector Offset = Rifle->GetScopeMountOffset();
+		const FRotator Rotation = Rifle->GetScopeMountRotation();
+		Sender->SendChatMessage(FString::Printf(
+			TEXT("scope: offset %.1f %.1f %.1f (cm) | rot %.1f %.1f %.1f (deg) | fov %.1f | eye %.1f cm"),
+			Offset.X, Offset.Y, Offset.Z,
+			Rotation.Pitch, Rotation.Yaw, Rotation.Roll,
+			Rifle->GetScopeFOV(), Rifle->GetScopeEyeDistance()), FLinearColor::White);
+		Sender->SendChatMessage(
+			TEXT("Reglage : scope offset X Y Z | scope rot P Y R | scope fov N | scope eye N"),
+			FLinearColor::White);
+		return EExecutionStatus::COMPLETED;
+	}
+
+	const FString Setting = Arguments[2].ToLower();
+
+	// Les deux reglages a trois nombres : offset (cm) et rot (degres).
+	if (Setting == TEXT("offset") || Setting == TEXT("rot"))
+	{
+		if (Arguments.Num() < 6)
+		{
+			Sender->SendChatMessage(FString::Printf(
+				TEXT("Usage : /hp rifle scope %s A B C (trois nombres)."), *Setting), FLinearColor::Yellow);
+			return EExecutionStatus::BAD_ARGUMENTS;
+		}
+
+		float A = 0.0f, B = 0.0f, C = 0.0f;
+		if (!ParseFloatArg(Arguments[3], A) || !ParseFloatArg(Arguments[4], B) || !ParseFloatArg(Arguments[5], C))
+		{
+			Sender->SendChatMessage(FString::Printf(
+				TEXT("Valeurs invalides pour %s : trois nombres attendus (ex : 0 -3.5 12)."), *Setting),
+				FLinearColor::Red);
+			return EExecutionStatus::BAD_ARGUMENTS;
+		}
+
+		if (Setting == TEXT("offset"))
+		{
+			Rifle->SetScopeMountOffset(FVector(A, B, C));
+			Sender->SendChatMessage(FString::Printf(
+				TEXT("scope offset -> %.1f %.1f %.1f (cm)"), A, B, C), FLinearColor::Green);
+		}
+		else
+		{
+			Rifle->SetScopeMountRotation(FRotator(A, B, C));
+			Sender->SendChatMessage(FString::Printf(
+				TEXT("scope rot -> pitch %.1f yaw %.1f roll %.1f (deg)"), A, B, C), FLinearColor::Green);
+		}
+		return EExecutionStatus::COMPLETED;
+	}
+
+	// Les deux reglages a un nombre : fov (degres) et eye (cm).
+	if (Setting == TEXT("fov") || Setting == TEXT("eye"))
+	{
+		float Value = 0.0f;
+		if (Arguments.Num() < 4 || !ParseFloatArg(Arguments[3], Value))
+		{
+			Sender->SendChatMessage(FString::Printf(
+				TEXT("Usage : /hp rifle scope %s N (un nombre)."), *Setting), FLinearColor::Yellow);
+			return EExecutionStatus::BAD_ARGUMENTS;
+		}
+
+		if (Setting == TEXT("fov"))
+		{
+			Rifle->SetScopeFOV(Value);
+			// On relit la valeur : le setter borne (5-120) et applique le zoom
+			// immediatement si on est deja en visee. Grossissement ressenti
+			// depuis un FOV de base de 90 : tan(45) / tan(fov/2).
+			const float AppliedFOV = Rifle->GetScopeFOV();
+			const float Magnification =
+				FMath::Tan(FMath::DegreesToRadians(45.0f)) /
+				FMath::Tan(FMath::DegreesToRadians(AppliedFOV * 0.5f));
+			Sender->SendChatMessage(FString::Printf(
+				TEXT("scope fov -> %.1f deg (zoom ressenti ~%.1fx depuis 90)"),
+				AppliedFOV, Magnification), FLinearColor::Green);
+		}
+		else
+		{
+			Rifle->SetScopeEyeDistance(Value);
+			Sender->SendChatMessage(FString::Printf(
+				TEXT("scope eye -> %.1f cm (borne 12-60 : near clip + parois du tube)"),
+				Rifle->GetScopeEyeDistance()), FLinearColor::Green);
+		}
+		return EExecutionStatus::COMPLETED;
+	}
+
+	Sender->SendChatMessage(
+		TEXT("Usage : /hp rifle scope [offset X Y Z | rot P Y R | fov N | eye N]"),
+		FLinearColor::Yellow);
+	return EExecutionStatus::BAD_ARGUMENTS;
 }

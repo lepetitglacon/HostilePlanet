@@ -386,6 +386,27 @@ public:
 
 	bool IsNoInterMobCollision() const { return bNoInterMobCollision; }
 
+	// --- LE MOUVEMENT DIRECT (#83) : appliquer la position au lieu de la demander
+	//
+	// MESURÉ sur trois sessions : un mob `Visual` en mouvement coûte 130-175 µs, quand le budget du
+	// director le compte à 0,0035 — un facteur 38. Ni les boids (0,9 % de la seconde), ni les
+	// tourelles (2 %), ni la collision inter-mobs (~0 à effectif égal), ni les cadavres (réglés par
+	// `/fauna corpses`) n'expliquent l'écart. Il ne reste que l'APPLICATION du déplacement.
+	//
+	// Or les boids calculent déjà la position voulue. Passer par `AddMovementInput` fait tourner un
+	// `CharacterMovementComponent` complet — balayages de collision, tests de sol, physique, modes
+	// de mouvement — pour poser un point qu'on connaît. Le mouvement direct l'écrit lui-même :
+	// intégration de la vitesse, `SetActorLocation` sans sweep, et une trace de sol à 1 Hz étalée
+	// entre les mobs au lieu d'un test par frame.
+	//
+	// ⚠️ RÉSERVÉ À LA FORME `Visual`. Un mob `Vanilla` appartient à l'IA du jeu : lui retirer son
+	// composant de mouvement casserait ses attaques et son pathfinding.
+
+	/** Bascule le mouvement direct. À chaud, pour pouvoir mesurer l'écart dans la même session. */
+	void SetDirectVisualMovement(bool bEnabled);
+
+	bool IsDirectVisualMovement() const { return bDirectVisualMovement; }
+
 	// --- Ce que le CSV du banc a besoin de mesurer (#81) --------------------
 
 	/**
@@ -451,9 +472,19 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HostilePlanet|Fauna|Window")
 	float VanillaCostMs = 0.232f;
 
-	/** Poids (ms) d'un mob dessiné sans animation (#70). */
+	/**
+	 * Poids (ms) d'un mob dessiné sans animation.
+	 *
+	 * ⚠️ 0,0035 était la mesure de #70 — sur des mobs IMMOBILES. En MOUVEMENT, trois sessions de
+	 * banc (#81) donnent 130-175 µs : un facteur 38. Le budget garantit la frame ; un budget qui
+	 * ment de 38× ne garantit rien, et c'est ce qui a laissé passer ~100 ms.
+	 *
+	 * La valeur ci-dessous est celle du mouvement DIRECT (`bDirectVisualMovement`), à re-mesurer
+	 * au banc et à corriger ici — pas à deviner. Rendre le mouvement moins cher est le vrai
+	 * chantier (#83) ; ce chiffre n'est que la sincérité en attendant.
+	 */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HostilePlanet|Fauna|Window")
-	float VisualCostMs = 0.0035f;
+	float VisualCostMs = 0.05f;
 
 	/** Spawns par frame, jamais tout d'un coup : 1000 spawns dans une frame figent le jeu ~10 s (mesuré). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HostilePlanet|Fauna|Window")
@@ -669,6 +700,34 @@ private:
 
 	/** Pose (ou retire) l'ignorance du canal Pawn sur la capsule d'une créature. */
 	void ApplyInterMobCollision(class AFGCreature* Creature) const;
+
+	/** Voir SetDirectVisualMovement. */
+	bool bDirectVisualMovement = true;
+
+	/**
+	 * Ce qu'un mob piloté en direct a besoin de retenir d'une frame à l'autre. RUNTIME PUR : rien
+	 * ici n'est `SaveGame` — un mob qui recharge repart de sa position, pas de son élan.
+	 */
+	struct FHP_VisualMotion
+	{
+		/** Vitesse réelle (cm/s). Sert aussi d'entrée d'alignement aux boids : sans composant de
+		 *  mouvement, `AFGCreature::GetVelocity()` rend zéro et le troupeau perd sa cohésion. */
+		FVector Velocity = FVector::ZeroVector;
+
+		/** Altitude du sol sous le mob, rafraîchie à ~1 Hz. */
+		float GroundZ = 0.f;
+		bool bGroundValid = false;
+		float NextGroundTraceAt = 0.f;
+	};
+
+	TMap<uint64, FHP_VisualMotion> VisualMotion;
+
+	/** Allume/éteint le composant de mouvement d'une créature selon sa forme et le réglage. */
+	void ApplyMovementComponentForForm(class AFGCreature* Creature, EHP_MobForm Form) const;
+
+	/** Intègre la vitesse voulue et pose la position. Renvoie la vitesse retenue (pour les boids). */
+	FVector StepDirectMotion(class AFGCreature* Creature, uint64 MobId,
+		const FVector& DesiredVelocity, float DeltaSeconds);
 
 	/** Balayage 1 Hz : détruit les cadavres plus vieux que CorpseLifetimeS. Ne fait rien si 0. */
 	void CorpseSweep();

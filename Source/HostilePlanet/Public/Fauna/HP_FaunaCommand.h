@@ -40,8 +40,13 @@ class UCommandSender;
  *                            Sans argument : etat + taille/densite du troupeau + cadavres.
  *                            A basculer EN PLEIN COMBAT — la frame repond dans la seconde.
  *   /fauna corpses [<s>|off|clean]
- *                            les cadavres restent des acteurs (jusqu'a ~273 mesures au banc) :
- *                            duree de vie custom, retour au jeu, ou effacement immediat
+ *                            les cadavres restent des acteurs (jusqu'a ~337 mesures au banc,
+ *                            ~400 us piece) : duree de vie custom, retour au jeu, ou effacement
+ *   /fauna directmove [on|off]
+ *                            LE correctif de #83 (actif par defaut) : les mobs `Visual` sont POSES
+ *                            par le director (SetActorLocation sans sweep, sol trace a 1 Hz) au
+ *                            lieu de passer par le CharacterMovementComponent. `off` rend le
+ *                            comportement d'origine — c'est l'A/B qui chiffre le gain
  *   /fauna on | off          allume l'inventaire des spawners (delegues + balayage 5 s)
  *   /fauna sweep             UN balayage d'inventaire, tout de suite
  *   /fauna pop [on|off]      filet : met la population des spawners a 0 (secondaire, voir #69)
@@ -88,6 +93,7 @@ private:
 	EExecutionStatus HandleSweep(UCommandSender* Sender);
 	EExecutionStatus HandleNoCollide(UCommandSender* Sender, const TArray<FString>& Arguments);
 	EExecutionStatus HandleCorpses(UCommandSender* Sender, const TArray<FString>& Arguments);
+	EExecutionStatus HandleDirectMove(UCommandSender* Sender, const TArray<FString>& Arguments);
 	EExecutionStatus HandleKill(UCommandSender* Sender, const TArray<FString>& Arguments);
 	EExecutionStatus HandleLoot(UCommandSender* Sender, const TArray<FString>& Arguments);
 	EExecutionStatus HandleBench(UCommandSender* Sender, const TArray<FString>& Arguments);

@@ -917,6 +917,130 @@ void AHP_FaunaDirector::ApplyInterMobCollision(AFGCreature* Creature) const
 	}
 }
 
+void AHP_FaunaDirector::ApplyMovementComponentForForm(AFGCreature* Creature, EHP_MobForm Form) const
+{
+	if (!IsValid(Creature))
+	{
+		return;
+	}
+
+	UCharacterMovementComponent* Move = Creature->GetCharacterMovement();
+	if (!Move)
+	{
+		return;
+	}
+
+	// ⚠️ SEULE la forme Visual passe en direct. Un mob Vanilla appartient à l'IA du jeu — sans
+	// composant de mouvement il ne saurait plus ni marcher ni attaquer.
+	if (Form == EHP_MobForm::Visual && bDirectVisualMovement)
+	{
+		Move->StopMovementImmediately();
+		Move->SetMovementMode(MOVE_None);
+		Move->SetComponentTickEnabled(false); // c'est CE tick qui coûte les ~150 µs par mob
+	}
+	else
+	{
+		Move->SetComponentTickEnabled(true);
+		if (Move->MovementMode == MOVE_None)
+		{
+			Move->SetMovementMode(MOVE_Walking);
+		}
+	}
+}
+
+FVector AHP_FaunaDirector::StepDirectMotion(AFGCreature* Creature, uint64 MobId,
+	const FVector& DesiredVelocity, float DeltaSeconds)
+{
+	UWorld* World = GetWorld();
+	if (!World || !IsValid(Creature))
+	{
+		return FVector::ZeroVector;
+	}
+
+	FHP_VisualMotion& Motion = VisualMotion.FindOrAdd(MobId);
+
+	// Inertie douce plutôt qu'une vitesse posée sèchement : sans elle, un troupeau qui change
+	// d'avis se téléporte en zigzag. C'est le seul reste d'« accélération » qu'on garde.
+	Motion.Velocity = FMath::VInterpTo(Motion.Velocity, DesiredVelocity, DeltaSeconds, 6.f);
+
+	FVector Position = Creature->GetActorLocation() + Motion.Velocity * DeltaSeconds;
+
+	// LE SOL, À ~1 Hz ET ÉTALÉ. Une trace par mob et par frame, c'est précisément ce que faisait le
+	// composant de mouvement et ce qu'on vient de retirer. Le décalage par l'id évite que les 500
+	// tracent la même frame.
+	const float Now = World->GetTimeSeconds();
+	if (!Motion.bGroundValid || Now >= Motion.NextGroundTraceAt)
+	{
+		FCollisionQueryParams QueryParams;
+		QueryParams.AddIgnoredActor(Creature);
+
+		FHitResult Hit;
+		if (World->LineTraceSingleByChannel(Hit,
+			Position + FVector(0.f, 0.f, 300.f), Position - FVector(0.f, 0.f, 2000.f),
+			ECC_Visibility, QueryParams))
+		{
+			Motion.GroundZ = Hit.ImpactPoint.Z;
+			Motion.bGroundValid = true;
+		}
+		Motion.NextGroundTraceAt = Now + 1.f + static_cast<float>(MobId % 20) * 0.05f;
+	}
+
+	if (Motion.bGroundValid)
+	{
+		// On REJOINT l'altitude du sol au lieu de l'imposer : une marche franchie d'un coup se
+		// verrait, et la trace n'est fraîche qu'à la seconde près.
+		float HalfHeight = 0.f;
+		if (const UCapsuleComponent* Capsule = Creature->GetCapsuleComponent())
+		{
+			HalfHeight = Capsule->GetScaledCapsuleHalfHeight();
+		}
+		Position.Z = FMath::FInterpTo(Position.Z, Motion.GroundZ + HalfHeight, DeltaSeconds, 8.f);
+	}
+
+	// Sans sweep : aucune requête de collision. C'est TOUT l'intérêt — la séparation est déjà
+	// assurée par les boids, et le mob reste touchable (sa capsule bouge avec lui).
+	Creature->SetActorLocation(Position, /*bSweep=*/false, nullptr, ETeleportType::TeleportPhysics);
+
+	// Le mob regarde où il va (yaw seul : un quadrupède ne se penche pas).
+	const FVector Flat(Motion.Velocity.X, Motion.Velocity.Y, 0.f);
+	if (!Flat.IsNearlyZero())
+	{
+		const FRotator Current = Creature->GetActorRotation();
+		const FRotator Wanted(0.f, Flat.Rotation().Yaw, 0.f);
+		Creature->SetActorRotation(FMath::RInterpTo(Current, Wanted, DeltaSeconds, 6.f));
+	}
+
+	return Motion.Velocity;
+}
+
+void AHP_FaunaDirector::SetDirectVisualMovement(bool bEnabled)
+{
+	bDirectVisualMovement = bEnabled;
+
+	// Application immédiate : le levier doit se mesurer dans la même session que son contraire.
+	int32 Touched = 0;
+	for (const TPair<FName, FHP_CreatureGroup>& Pair : Groups)
+	{
+		for (const FHP_MobRecord& Record : Pair.Value.Mobs)
+		{
+			const TWeakObjectPtr<AFGCreature>* Weak = InstancedMobs.Find(Record.Id);
+			if (AFGCreature* Creature = Weak ? Weak->Get() : nullptr)
+			{
+				ApplyMovementComponentForForm(Creature, Record.Form);
+				++Touched;
+			}
+		}
+	}
+
+	if (!bEnabled)
+	{
+		VisualMotion.Empty(); // on rend la main au moteur : notre élan n'a plus de sens
+	}
+
+	UE_LOG(LogHPFauna, Log, TEXT("[HP] Fauna: mouvement direct %s sur %d creature(s)."),
+		bEnabled ? TEXT("ACTIF") : TEXT("rendu au CharacterMovement"), Touched);
+}
+
 void AHP_FaunaDirector::SetNoInterMobCollision(bool bEnabled)
 {
 	bNoInterMobCollision = bEnabled;
@@ -2592,9 +2716,10 @@ void AHP_FaunaDirector::ApplyFormToActor(const FHP_CreatureGroup& Group, AFGCrea
 		return;
 	}
 
-	// Le levier de #83 s'applique aussi aux mobs qui viennent de naître, sinon chaque vague
-	// remettrait la bousculade en place derrière nous.
+	// Les leviers de #83 s'appliquent aussi aux mobs qui viennent de naître, sinon chaque vague
+	// remettrait la bousculade — et le composant de mouvement — en place derrière nous.
 	ApplyInterMobCollision(Creature);
+	ApplyMovementComponentForForm(Creature, Form);
 
 	// --- L'animation : coupée en Visual, d'usine autrement.
 	if (USkeletalMeshComponent* Mesh = Creature->GetMesh())
@@ -3077,7 +3202,12 @@ void AHP_FaunaDirector::SteerTick(float DeltaSeconds)
 
 				FHP_SteeringAgent Agent;
 				Agent.Position = Creature->GetActorLocation();
-				Agent.Velocity = Creature->GetVelocity();
+
+				// ⚠️ SANS composant de mouvement, `GetVelocity()` rend ZÉRO — l'alignement des boids
+				// s'effondrerait et le troupeau perdrait sa cohésion. On lui rend la vitesse qu'on
+				// tient nous-mêmes.
+				const FHP_VisualMotion* Motion = VisualMotion.Find(Record.Id);
+				Agent.Velocity = Motion ? Motion->Velocity : Creature->GetVelocity();
 
 				// Un résident ne fait pas la queue au même point : chaque mob a SON orbite autour
 				// de l'ancre — rayon, sens, vitesse et phase tirés de son id. C'est ce qui
@@ -3128,9 +3258,21 @@ void AHP_FaunaDirector::SteerTick(float DeltaSeconds)
 					continue;
 				}
 
+				const float PaceScale = 0.7f + 0.6f * RandSpeed; // chacun son pas
+
+				// LE MOUVEMENT DIRECT (#83) : pour un mob `Visual`, on POSE la position que les
+				// boids viennent de calculer, au lieu de la demander au CharacterMovementComponent.
+				// Les autres formes gardent le chemin du moteur.
+				if (bDirectVisualMovement && AgentRecords[Index]->Form == EHP_MobForm::Visual)
+				{
+					StepDirectMotion(Creatures[Index], AgentRecords[Index]->Id,
+						Agents[Index].DesiredVelocity * PaceScale, DeltaSeconds);
+					continue;
+				}
+
 				FVector Input = Agents[Index].DesiredVelocity / FMath::Max(Params.MaxSpeed, 1.f);
 				Input.Z = 0.f;
-				Input *= 0.7f + 0.6f * RandSpeed; // chacun son pas
+				Input *= PaceScale;
 				Creatures[Index]->AddMovementInput(Input);
 			}
 		}

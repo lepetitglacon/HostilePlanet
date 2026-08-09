@@ -16,6 +16,9 @@
  *   /hp rifle        met le fusil de precision et ses munitions dans l'inventaire
  *   /hp rifle status diagnostic de l'arme equipee (etat, munitions, attache)
  *
+ *   /hp rifle grip                  place l'arme DANS la main (offset X Y Z | rot P Y R) :
+ *                                   la pose de main vient de AE_Rifle, calibree pour le
+ *                                   fusil vanilla, pas pour notre poignee
  *   /hp rifle scope                 valeurs courantes du montage de la lunette
  *   /hp rifle scope offset X Y Z    deplace le montage (cm, relatif au mesh de l'arme)
  *   /hp rifle scope rot P Y R       oriente le montage (degres : pitch yaw roll)

@@ -3,6 +3,7 @@
 #include "Weapons/HP_PrecisionRifleDescriptor.h"
 #include "Weapons/HP_ScopeAlignComponent.h"
 
+#include "CharacterAnimationTypes.h"
 #include "FGCameraModifierLimitFOV.h"
 #include "FGCharacterPlayer.h"
 #include "FGPlayerControllerBase.h"
@@ -145,6 +146,20 @@ AHP_PrecisionRifle::AHP_PrecisionRifle()
 	// partent du centre de l'arme au lieu du canon.
 	mAttachSocket = TEXT("hand_rSocket");
 	mMuzzleSocketName = TEXT("MuzzleSocket");
+
+	// ⚠️ LA LIGNE QUI FAIT TENIR L'ARME. Sans elle, mArmAnimation vaut AE_None :
+	// le personnage n'a AUCUNE pose de tenue d'arme, ses bras restent en pose par
+	// défaut, et comme l'arme est juste attachée au socket de la main elle part à
+	// la verticale hors de l'écran (symptôme observé debout ; accroupi, l'anim de
+	// base tombait par hasard sur quelque chose de plausible).
+	//
+	// COMMENT LE JEU FAIT — il n'y a PAS de poses à écrire arme par arme. Le
+	// Blueprint d'animation du personnage contient un jeu COMPLET de poses par
+	// CATÉGORIE d'équipement (repos, marche, course, accroupi, saut, glissade), et
+	// cet enum choisit la catégorie. AE_Rifle = celle du fusil vanilla : on hérite
+	// donc gratuitement de la tenue à deux mains et de la course avec arme.
+	// (Même mécanisme que HP_RepairTool, qui prend AE_Generic1Hand.)
+	mArmAnimation = EArmEquipment::AE_Rifle;
 
 	// Arme de bras (slot ARMS), comme le Rifle/Rebar Gun vanilla.
 	mEquipmentSlot = EEquipmentSlot::ES_ARMS;
@@ -534,6 +549,33 @@ void AHP_PrecisionRifle::Equip(AFGCharacterPlayer* character)
 			AttachToComponent(Mesh1P, FAttachmentTransformRules::SnapToTargetIncludingScale, mAttachSocket);
 		}
 	}
+
+	ApplyGripTransform();
+}
+
+void AHP_PrecisionRifle::ApplyGripTransform()
+{
+	// AE_Rifle pose la main du personnage pour la géométrie du fusil VANILLA.
+	// Notre mesh custom n'a ni la même poignée ni le même équilibre : il faut donc
+	// pouvoir décaler l'arme dans la main. Réglable en jeu (/hp rifle grip ...)
+	// puis à figer ici — on ne devine pas un placement à la main, on le voit.
+	if (RifleMeshComponent)
+	{
+		RifleMeshComponent->SetRelativeLocation(GripOffset);
+		RifleMeshComponent->SetRelativeRotation(GripRotation);
+	}
+}
+
+void AHP_PrecisionRifle::SetGripOffset(const FVector& NewOffset)
+{
+	GripOffset = NewOffset;
+	ApplyGripTransform();
+}
+
+void AHP_PrecisionRifle::SetGripRotation(const FRotator& NewRotation)
+{
+	GripRotation = NewRotation;
+	ApplyGripTransform();
 }
 
 void AHP_PrecisionRifle::UnEquip()

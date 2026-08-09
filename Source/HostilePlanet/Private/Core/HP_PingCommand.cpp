@@ -241,6 +241,65 @@ EExecutionStatus AHP_PingCommand::HandleRifle(UCommandSender* Sender, const TArr
 		return HandleRifleScope(Sender, Arguments, Player);
 	}
 
+	// /hp rifle grip [offset X Y Z | rot P Y R] : place l'arme DANS la main.
+	// La pose de main vient de AE_Rifle, calibree pour le fusil vanilla ; notre
+	// mesh a sa propre poignee, donc on cale a l'oeil en jeu.
+	if (Arguments.Num() >= 2 && Arguments[1].Equals(TEXT("grip"), ESearchCase::IgnoreCase))
+	{
+		AHP_PrecisionRifle* Rifle = FindEquippedRifle(Player);
+		if (!Rifle)
+		{
+			Sender->SendChatMessage(
+				TEXT("Aucun fusil de precision equipe (glisse-le dans un slot de main)."),
+				FLinearColor::Yellow);
+			return EExecutionStatus::UNCOMPLETED;
+		}
+
+		if (Arguments.Num() == 2)
+		{
+			const FVector O = Rifle->GetGripOffset();
+			const FRotator R = Rifle->GetGripRotation();
+			Sender->SendChatMessage(FString::Printf(
+				TEXT("grip: offset %.1f %.1f %.1f (cm) | rot %.1f %.1f %.1f (deg)"),
+				O.X, O.Y, O.Z, R.Pitch, R.Yaw, R.Roll), FLinearColor::White);
+			Sender->SendChatMessage(
+				TEXT("Reglage : /hp rifle grip offset X Y Z | /hp rifle grip rot P Y R"),
+				FLinearColor::White);
+			return EExecutionStatus::COMPLETED;
+		}
+
+		const FString What = Arguments[2].ToLower();
+		if ((What != TEXT("offset") && What != TEXT("rot")) || Arguments.Num() < 6)
+		{
+			Sender->SendChatMessage(
+				TEXT("Usage : /hp rifle grip offset X Y Z | /hp rifle grip rot P Y R"),
+				FLinearColor::Yellow);
+			return EExecutionStatus::BAD_ARGUMENTS;
+		}
+
+		float A = 0.0f, B = 0.0f, C = 0.0f;
+		if (!ParseFloatArg(Arguments[3], A) || !ParseFloatArg(Arguments[4], B) || !ParseFloatArg(Arguments[5], C))
+		{
+			Sender->SendChatMessage(
+				TEXT("Valeurs invalides : trois nombres attendus (ex : 0 -2.5 1)."), FLinearColor::Red);
+			return EExecutionStatus::BAD_ARGUMENTS;
+		}
+
+		if (What == TEXT("offset"))
+		{
+			Rifle->SetGripOffset(FVector(A, B, C));
+			Sender->SendChatMessage(FString::Printf(
+				TEXT("grip offset -> %.1f %.1f %.1f (cm)"), A, B, C), FLinearColor::Green);
+		}
+		else
+		{
+			Rifle->SetGripRotation(FRotator(A, B, C));
+			Sender->SendChatMessage(FString::Printf(
+				TEXT("grip rot -> pitch %.1f yaw %.1f roll %.1f (deg)"), A, B, C), FLinearColor::Green);
+		}
+		return EExecutionStatus::COMPLETED;
+	}
+
 	// /hp rifle status : diagnostic. Sert a savoir POURQUOI le tir ne part pas,
 	// plutot que de deviner : CanFire() echoue en silence, sans le moindre log.
 	if (Arguments.Num() >= 2 && Arguments[1].Equals(TEXT("status"), ESearchCase::IgnoreCase))

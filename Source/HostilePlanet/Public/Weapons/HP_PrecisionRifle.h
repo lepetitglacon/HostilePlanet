@@ -88,6 +88,16 @@ public:
 	 *  FOV au joueur, pas à l'instant du relâchement du clic droit. */
 	void OnScopeBlendFinished();
 
+	// --- Prise en main (/hp rifle grip ...) ------------------------------
+	// AE_Rifle pose la main du personnage pour la géométrie du fusil VANILLA :
+	// notre mesh n'ayant pas la même poignée, il faut pouvoir le décaler dans la
+	// main. Même logique que le montage de lunette : on cale en jeu, puis on fige.
+	FVector GetGripOffset() const { return GripOffset; }
+	void SetGripOffset(const FVector& NewOffset);
+
+	FRotator GetGripRotation() const { return GripRotation; }
+	void SetGripRotation(const FRotator& NewRotation);
+
 	/** Réglage live des durées de transition (/hp rifle scope in|out N). */
 	float GetScopeBlendInTime() const;
 	float GetScopeBlendOutTime() const;
@@ -232,6 +242,14 @@ protected:
 	UPROPERTY(EditDefaultsOnly, Category = "Scope")
 	bool bScopeIsPartOfWeaponMesh = true;
 
+	/** Décalage du mesh de l'arme DANS la main (cm et degrés), relatif au socket
+	 *  hand_rSocket. À caler en jeu via /hp rifle grip, puis à figer ici. */
+	UPROPERTY(EditDefaultsOnly, Category = "Mesh")
+	FVector GripOffset = FVector::ZeroVector;
+
+	UPROPERTY(EditDefaultsOnly, Category = "Mesh")
+	FRotator GripRotation = FRotator::ZeroRotator;
+
 	/** Matériaux du corps de l'arme (slot 0), empruntés au Rifle vanilla — 3P et
 	 *  sa variante 1P (celle qui a le switch panini pour la vue première personne). */
 	UPROPERTY(EditDefaultsOnly, Category = "Mesh")
@@ -275,6 +293,10 @@ private:
 	/** Charge les meshes vanilla, mesure le tube et pose toute la géométrie
 	 *  de la lunette dans le repère du montage. Appelé au BeginPlay. */
 	void BuildScopeAssembly();
+
+	/** Applique GripOffset / GripRotation au mesh de l'arme. Appelé à l'Equip et
+	 *  à chaque réglage live. */
+	void ApplyGripTransform();
 
 	/** Le MID émissif du réticule (rouge-orangé). Utilisé soit sur les barres de
 	 *  l'assemblage de secours, soit sur le slot 1 du mesh custom. */

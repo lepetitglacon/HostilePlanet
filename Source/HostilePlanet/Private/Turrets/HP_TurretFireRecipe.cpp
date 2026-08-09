@@ -1,21 +1,15 @@
 #include "Turrets/HP_TurretFireRecipe.h"
 
+#include "Turrets/HP_AmmoDescriptor.h"
 #include "Turrets/HP_CasingDescriptor.h"
-#include "Resources/FGItemDescriptor.h"
-#include "UObject/ConstructorHelpers.h"
 
 UHP_TurretFireRecipe::UHP_TurretFireRecipe()
 {
 	mDisplayNameOverride = true;
 	mDisplayName = FText::FromString(TEXT("Tir de tourelle"));
 
-	// Ingrédient : 1 cartouche standard (Rifle Ammo), item réel du jeu.
-	static ConstructorHelpers::FClassFinder<UFGItemDescriptor> Cartridge(
-		TEXT("/Game/FactoryGame/Resource/Parts/CartridgeStandard/Desc_CartridgeStandard.Desc_CartridgeStandard_C"));
-	if (Cartridge.Succeeded())
-	{
-		mIngredients.Add(FItemAmount(Cartridge.Class, 1));
-	}
+	// Ingrédient : 1 munition du mod (#58 — la cartouche vanilla n'était qu'un bouche-trou).
+	mIngredients.Add(FItemAmount(UHP_AmmoDescriptor::StaticClass(), 1));
 
 	// Produit : 1 douille vide (notre descripteur maison).
 	mProduct.Add(FItemAmount(UHP_CasingDescriptor::StaticClass(), 1));

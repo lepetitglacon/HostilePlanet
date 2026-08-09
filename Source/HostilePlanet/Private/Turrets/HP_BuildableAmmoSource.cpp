@@ -1,5 +1,6 @@
 #include "Turrets/HP_BuildableAmmoSource.h"
 
+#include "Turrets/HP_AmmoDescriptor.h"
 #include "FGInventoryComponent.h"
 #include "FGFactoryConnectionComponent.h"
 #include "Hologram/FGBuildableHologram.h"
@@ -51,13 +52,8 @@ AHP_BuildableAmmoSource::AHP_BuildableAmmoSource()
 	mDescription = FText::FromString(
 		TEXT("Bâtiment de test : produit des munitions a l'infini (~100/min) sur sa sortie tapis."));
 
-	// Munition produite : cartouche standard. Résolue ICI (ConstructorHelpers interdit ailleurs = crash).
-	static ConstructorHelpers::FClassFinder<UFGItemDescriptor> Cartridge(
-		TEXT("/Game/FactoryGame/Resource/Parts/CartridgeStandard/Desc_CartridgeStandard.Desc_CartridgeStandard_C"));
-	if (Cartridge.Succeeded())
-	{
-		AmmoItemClass = Cartridge.Class;
-	}
+	// Munition produite : celle du mod (#58), la même que la tourelle consomme.
+	AmmoItemClass = UHP_AmmoDescriptor::StaticClass();
 
 	OutputInventory = CreateDefaultSubobject<UFGInventoryComponent>(TEXT("OutputInventory"));
 

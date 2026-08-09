@@ -400,6 +400,13 @@ seule ne transmet pas.
 
 ## Journal
 
+- 2026-08-09 — ajout de la section « Deux natures d'événement » (Jalon vs État) ; 24 répliques
+  nouvelles couvrant le loot (`ADO_Loot_FirstHarvest`, `ADO_Core_FirstHarvest`,
+  `ADO_Loot_Automated`), les vagues (`ADO_Wave_FirstIncoming`, `ADO_Wave_FirstRepelled`,
+  `ADO_Wave_Repelled`, `ADO_Wave_Costly`, `ADO_Wall_Bypassed`), les déblocages d'armes et d'armures
+  (`ADO_Unlock_Blowgun|Blade|Armor|Rifle|TurretVariants|Radar|ArmorMk3|NestCharge|Artillery|Shield|ExoFrame`)
+  et le joueur (`ADO_Armor_Saved`, `ADO_Player_Death`). Tableaux de déblocage complétés par phase.
+  L'arsenal détaillé part dans [plan_arsenal_et_defenses.md](plan_arsenal_et_defenses.md).
 - 2026-08-08 — réécriture : la colonne vertébrale devient la progression réelle du jeu (phases de
   Project Assembly relevées dans `Content/FactoryGame/GamePhases/`, tiers de milestones), à la place
   des phases propres au mod de la première version. Répliques ré-accrochées aux jalons industriels

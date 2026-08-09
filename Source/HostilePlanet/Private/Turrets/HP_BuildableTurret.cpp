@@ -2,6 +2,7 @@
 
 #include "Turrets/HP_TurretComponent.h"
 #include "Turrets/HP_TurretFireRecipe.h"
+#include "Turrets/HP_AmmoDescriptor.h"
 #include "Turrets/HP_CasingDescriptor.h"
 #include "Turrets/HP_TurretLegs.h"
 #include "FGInventoryComponent.h"
@@ -115,13 +116,9 @@ AHP_BuildableTurret::AHP_BuildableTurret()
 	// Sécurité : sans vitesse de fabrication, aucun cycle ne tourne.
 	mManufacturingSpeed = 1.f;
 
-	// Munition consommée : la cartouche standard du jeu. Résolue ICI (ConstructorHelpers interdit ailleurs).
-	static ConstructorHelpers::FClassFinder<UFGItemDescriptor> Cartridge(
-		TEXT("/Game/FactoryGame/Resource/Parts/CartridgeStandard/Desc_CartridgeStandard.Desc_CartridgeStandard_C"));
-	if (Cartridge.Succeeded())
-	{
-		AmmoItemClass = Cartridge.Class;
-	}
+	// Munition consommée : celle du mod (#58 — la cartouche vanilla n'était qu'un bouche-trou).
+	// Classe C++ : pas de ConstructorHelpers, pas d'asset à résoudre.
+	AmmoItemClass = UHP_AmmoDescriptor::StaticClass();
 
 	// Recette interne « munition -> douille » (classe C++, pas d'asset à trouver). Imposée via SetRecipe
 	// au BeginPlay (la consommation d'entrée marche déjà ainsi ; c'est la TAILLE du slot de sortie qui

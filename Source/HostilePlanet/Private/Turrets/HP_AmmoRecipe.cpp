@@ -1,22 +1,32 @@
 #include "Turrets/HP_AmmoRecipe.h"
 
 #include "Turrets/HP_AmmoDescriptor.h"
-#include "Turrets/HP_PowderDescriptor.h"
+#include "Turrets/HP_CasingDescriptor.h"
+#include "Resources/FGItemDescriptor.h"
+#include "UObject/ConstructorHelpers.h"
 
 UHP_AmmoRecipe::UHP_AmmoRecipe()
 {
 	mDisplayNameOverride = true;
 	mDisplayName = FText::FromString(TEXT("Munition de tourelle"));
 
-	// 1 poudre -> 2 munitions en 2 s : 60 munitions/min. Une tourelle à 1 tir/s consomme 60/min —
-	// UN constructeur nourrit UNE tourelle en continu, le surplus se stocke pour les pics.
-	mIngredients.Add(FItemAmount(UHP_PowderDescriptor::StaticClass(), 1));
+	// 2 douilles + 1 poudre -> 2 munitions en 2 s = 60 munitions/min : UN assembleur nourrit UNE
+	// tourelle qui tire en continu (1 tir/s). Le ratio 1 poudre pour 2 munitions fait de la poudre
+	// — donc du soufre — le vrai coût d'un tir.
+	mIngredients.Add(FItemAmount(UHP_CasingDescriptor::StaticClass(), 2));
+
+	// Poudre noire VANILLA : l'item du jeu, pas un doublon maison.
+	static ConstructorHelpers::FClassFinder<UFGItemDescriptor> BlackPowder(
+		TEXT("/Game/FactoryGame/Resource/Parts/GunPowder/Desc_Gunpowder.Desc_Gunpowder_C"));
+	if (BlackPowder.Succeeded())
+	{
+		mIngredients.Add(FItemAmount(BlackPowder.Class, 1));
+	}
+
 	mProduct.Add(FItemAmount(UHP_AmmoDescriptor::StaticClass(), 2));
 	mManufactoringDuration = 2.f;
 
-	// Constructeur pour l'échelle, établi pour le dépannage en plein assaut.
+	// Assembleur : deux entrées, c'est la machine du mélange douille + poudre.
 	mProducedIn.Add(TSoftClassPtr<UObject>(
-		FSoftObjectPath(TEXT("/Game/FactoryGame/Buildable/Factory/ConstructorMk1/Build_ConstructorMk1.Build_ConstructorMk1_C"))));
-	mProducedIn.Add(TSoftClassPtr<UObject>(
-		FSoftObjectPath(TEXT("/Game/FactoryGame/Buildable/-Shared/WorkBench/BP_WorkBenchComponent.BP_WorkBenchComponent_C"))));
+		FSoftObjectPath(TEXT("/Game/FactoryGame/Buildable/Factory/AssemblerMk1/Build_AssemblerMk1.Build_AssemblerMk1_C"))));
 }

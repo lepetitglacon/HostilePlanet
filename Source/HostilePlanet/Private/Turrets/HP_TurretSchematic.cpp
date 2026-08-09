@@ -17,7 +17,8 @@ UHP_TurretSchematic::UHP_TurretSchematic()
 	mDisplayName = FText::FromString(TEXT("Defenses : tourelle"));
 	mDescription = FText::FromString(
 		TEXT("La chaine de defense complete : tourelle mitrailleuse, canons usines depuis l'acier, ")
-		TEXT("munitions tirees du cuivre, et recyclage des douilles ejectees."));
+		TEXT("douilles en cuivre et munitions assemblees a la poudre noire. Les douilles ejectees ")
+		TEXT("se rechargent : seule la poudre se consomme vraiment."));
 	mTimeToComplete = 60.f;
 
 	// Le coût du milestone force les deux branches de la chaîne : l'acier (canons) et le cuivre

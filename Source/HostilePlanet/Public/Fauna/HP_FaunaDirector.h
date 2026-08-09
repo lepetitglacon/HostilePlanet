@@ -423,6 +423,24 @@ public:
 
 	bool IsDirectVisualMovement() const { return bDirectVisualMovement; }
 
+	// --- L'animation des Visual : ce qu'on peut RACHETER avec la place libérée
+	//
+	// #70 concluait « le controller domine, pas l'animation » — mais cette mesure a été prise sur
+	// des mobs IMMOBILES, exactement le protocole qui s'est révélé faux d'un facteur 38 pour le
+	// mouvement (#83). La conclusion sur l'animation hérite donc du même doute : **à re-mesurer**.
+	//
+	// L'idée reste juste : purger les cadavres libère jusqu'à ~130 ms de frame (337 × 0,4 ms),
+	// et une horde de mobs qui glissent sans bouger les pattes se voit. Ce levier permet de
+	// dépenser la place gagnée là où elle s'entend, et de CHIFFRER ce qu'elle coûte.
+	//
+	// « Sans tout le reste » : l'animation seule revient. Ni controller, ni behavior tree, ni
+	// CharacterMovementComponent, ni collision entre mobs — tout ce qui a été retiré le reste.
+
+	/** Rend (ou retire) l'animation aux mobs `Visual`, immédiatement. */
+	void SetVisualAnimation(bool bEnabled);
+
+	bool IsVisualAnimation() const { return bVisualAnimation; }
+
 	// --- Ce que le CSV du banc a besoin de mesurer (#81) --------------------
 
 	/**
@@ -719,6 +737,9 @@ private:
 
 	/** Voir SetDirectVisualMovement. */
 	bool bDirectVisualMovement = true;
+
+	/** Voir SetVisualAnimation. Défaut OFF : c'est le comportement mesuré de la v0.3. */
+	bool bVisualAnimation = false;
 
 	/**
 	 * Ce qu'un mob piloté en direct a besoin de retenir d'une frame à l'autre. RUNTIME PUR : rien

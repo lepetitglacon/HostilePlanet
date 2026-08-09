@@ -1063,6 +1063,33 @@ void AHP_FaunaDirector::SetDirectVisualMovement(bool bEnabled)
 		bEnabled ? TEXT("ACTIF") : TEXT("rendu au CharacterMovement"), Touched);
 }
 
+void AHP_FaunaDirector::SetVisualAnimation(bool bEnabled)
+{
+	bVisualAnimation = bEnabled;
+
+	// Ré-application immédiate : c'est la forme qui décide, on la repasse telle quelle.
+	int32 Touched = 0;
+	for (const TPair<FName, FHP_CreatureGroup>& Pair : Groups)
+	{
+		for (const FHP_MobRecord& Record : Pair.Value.Mobs)
+		{
+			if (Record.Form != EHP_MobForm::Visual)
+			{
+				continue;
+			}
+			const TWeakObjectPtr<AFGCreature>* Weak = InstancedMobs.Find(Record.Id);
+			if (AFGCreature* Creature = Weak ? Weak->Get() : nullptr)
+			{
+				ApplyFormToActor(Pair.Value, Creature, Record.Form);
+				++Touched;
+			}
+		}
+	}
+
+	UE_LOG(LogHPFauna, Log, TEXT("[HP] Fauna: animation des Visual %s sur %d creature(s)."),
+		bEnabled ? TEXT("RENDUE") : TEXT("coupee"), Touched);
+}
+
 void AHP_FaunaDirector::SetNoInterMobCollision(bool bEnabled)
 {
 	bNoInterMobCollision = bEnabled;
@@ -2746,13 +2773,21 @@ void AHP_FaunaDirector::ApplyFormToActor(const FHP_CreatureGroup& Group, AFGCrea
 	// --- L'animation : coupée en Visual, d'usine autrement.
 	if (USkeletalMeshComponent* Mesh = Creature->GetMesh())
 	{
-		if (Form == EHP_MobForm::Visual)
+		if (Form == EHP_MobForm::Visual && !bVisualAnimation)
 		{
 			// On retire l'ANIMATION, pas le rendu : le mesh reste dessiné, et c'est quasi gratuit
 			// (#70). Les trois drapeaux ensemble, sinon le rendu réveille la pose par un autre chemin.
 			Mesh->bNoSkeletonUpdate = true;
 			Mesh->VisibilityBasedAnimTickOption = EVisibilityBasedAnimTickOption::OnlyTickPoseWhenRendered;
 			Mesh->SetComponentTickEnabled(false);
+		}
+		else if (Form == EHP_MobForm::Visual)
+		{
+			// L'animation RENDUE, mais seulement pour ce qui est à l'écran : un mob dans le dos du
+			// joueur ne coûte toujours rien. C'est la moitié du gain de #70 qu'on garde.
+			Mesh->bNoSkeletonUpdate = false;
+			Mesh->VisibilityBasedAnimTickOption = EVisibilityBasedAnimTickOption::OnlyTickPoseWhenRendered;
+			Mesh->SetComponentTickEnabled(true);
 		}
 		else
 		{

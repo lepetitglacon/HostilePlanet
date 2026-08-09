@@ -34,6 +34,7 @@ EExecutionStatus AHP_FaunaCommand::ExecuteCommand_Implementation(UCommandSender*
 	if (SubCommand == TEXT("corpses")) return HandleCorpses(Sender, Arguments);
 	if (SubCommand == TEXT("directmove")) return HandleDirectMove(Sender, Arguments);
 	if (SubCommand == TEXT("budget")) return HandleBudget(Sender, Arguments);
+	if (SubCommand == TEXT("anim")) return HandleAnim(Sender, Arguments);
 
 	Sender->SendChatMessage(TEXT("Usage : /fauna bench <n> [r_m] [noai|nomove|noanim|nocollision|notick|static ...] | kill [rayon_m] | loot clean [rayon_m] | vanilla [on|off] | list | groups [on|off|cull <n>] | window [on|off] | steer [off] | nocollide [on|off] | corpses [<s>|off|clean] | on | off | sweep | pop [on|off] | diag"), FLinearColor::Yellow);
 	return EExecutionStatus::BAD_ARGUMENTS;
@@ -67,6 +68,31 @@ EExecutionStatus AHP_FaunaCommand::HandleNoCollide(UCommandSender* Sender, const
 	Sender->SendChatMessage(bOff
 		? TEXT("Collision mob<->mob COUPEE : ils se traversent, les tirs les touchent toujours. Regarde les fps.")
 		: TEXT("Collision mob<->mob retablie."), FLinearColor::Green);
+	return EExecutionStatus::COMPLETED;
+}
+
+EExecutionStatus AHP_FaunaCommand::HandleAnim(UCommandSender* Sender, const TArray<FString>& Arguments)
+{
+	AHP_FaunaDirector* Fauna = AHP_FaunaDirector::Get(this);
+	if (!Fauna)
+	{
+		Sender->SendChatMessage(TEXT("Director de faune introuvable."), FLinearColor::Red);
+		return EExecutionStatus::UNCOMPLETED;
+	}
+
+	if (Arguments.Num() < 2)
+	{
+		Sender->SendChatMessage(FString::Printf(TEXT("animation des Visual : %s"),
+			Fauna->IsVisualAnimation() ? TEXT("RENDUE") : TEXT("coupee")), FLinearColor::White);
+		return EExecutionStatus::COMPLETED;
+	}
+
+	const bool bOn = Arguments[1].Equals(TEXT("on"), ESearchCase::IgnoreCase);
+	Fauna->SetVisualAnimation(bOn);
+
+	Sender->SendChatMessage(bOn
+		? TEXT("Animation RENDUE aux Visual (a l'ecran seulement). Compare la frame — puis /fauna budget.")
+		: TEXT("Animation des Visual coupee."), FLinearColor::Green);
 	return EExecutionStatus::COMPLETED;
 }
 

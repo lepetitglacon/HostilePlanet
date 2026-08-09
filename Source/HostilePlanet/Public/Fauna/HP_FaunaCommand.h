@@ -53,6 +53,10 @@ class UCommandSender;
  *                            le plafond qui en decoule. `auto` recale le cout Visual sur la mesure
  *                            — la reponse au piege de #83 (un budget devine ment tot ou tard).
  *                            ⚠️ Ce reglage FIXE LA TAILLE DES HORDES : plafond = budget / cout.
+ *   /fauna anim [on|off]     rend l'animation aux mobs `Visual` — et RIEN d'autre (ni controller,
+ *                            ni CharacterMovement, ni collision). A l'ecran seulement. C'est ce
+ *                            qu'on peut racheter avec la place liberee par la purge des cadavres,
+ *                            et le levier qui permet d'en CHIFFRER le prix.
  *   /fauna on | off          allume l'inventaire des spawners (delegues + balayage 5 s)
  *   /fauna sweep             UN balayage d'inventaire, tout de suite
  *   /fauna pop [on|off]      filet : met la population des spawners a 0 (secondaire, voir #69)
@@ -101,6 +105,7 @@ private:
 	EExecutionStatus HandleCorpses(UCommandSender* Sender, const TArray<FString>& Arguments);
 	EExecutionStatus HandleDirectMove(UCommandSender* Sender, const TArray<FString>& Arguments);
 	EExecutionStatus HandleBudget(UCommandSender* Sender, const TArray<FString>& Arguments);
+	EExecutionStatus HandleAnim(UCommandSender* Sender, const TArray<FString>& Arguments);
 	EExecutionStatus HandleKill(UCommandSender* Sender, const TArray<FString>& Arguments);
 	EExecutionStatus HandleLoot(UCommandSender* Sender, const TArray<FString>& Arguments);
 	EExecutionStatus HandleBench(UCommandSender* Sender, const TArray<FString>& Arguments);

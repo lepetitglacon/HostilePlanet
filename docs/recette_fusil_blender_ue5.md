@@ -216,6 +216,46 @@ toucher `/hp rifle scope rot`**, puisque le mesh est modélisé à la bonne conv
   sombre dans le tube. Pour un intérieur opaque : ajouter un **Solidify** de 1-2 mm sur les
   faces du tube.
 
+## Comment le personnage TIENT l'arme (et court avec)
+
+**On n'écrit aucune pose de main.** Le Blueprint d'animation du personnage porte un jeu
+**complet** de poses par **catégorie d'équipement** — repos, marche, course, accroupi, saut,
+glissade — et l'équipement choisit sa catégorie via un simple enum :
+
+```cpp
+mArmAnimation = EArmEquipment::AE_Rifle;   // dans le constructeur de l'équipement
+```
+
+C'est exactement ce que fait le fusil vanilla, et c'est tout ce qu'il fait : `AE_Rifle` donne
+la tenue à deux mains **et** la course avec arme, sans écrire ni importer une seule animation.
+`mArmAnimation` est `protected` dans `AFGEquipment` → accessible par héritage, **aucun
+AccessTransformer**, et **aucune** des propriétés de pose privées (`mIdlePoseAnimation` & co)
+n'est nécessaire.
+
+Les catégories disponibles (`Source/FactoryGame/Public/CharacterAnimationTypes.h`) :
+`AE_None`, `AE_ChainSaw`, `AE_RebarGun`, `AE_BuildGun`, `AE_Nobelisk`, `AE_ResourceScanner`,
+**`AE_Rifle`**, `AE_ColorGun`, `AE_OneHandEquipment`, `AE_Consumables`, `AE_ObjectScanner`,
+`AE_PortableMiner`, `AE_StunSpear`, `AE_ShockShank`, `AE_ResourceCollector`,
+`AE_Generic1Hand`, `AE_Generic2Hand`, `AE_BoomBox`.
+
+> 💡 Pour un équipement qui ne ressemble à rien d'existant, `AE_Generic1Hand` /
+> `AE_Generic2Hand` sont les gabarits neutres (c'est ce que prend `HP_RepairTool`). Créer une
+> pose **vraiment nouvelle** voudrait dire animer le squelette des bras du personnage et passer
+> par les propriétés de pose privées — donc `AccessTransformers.ini`. Hors de proportion tant
+> qu'une des 18 catégories convient.
+
+### Corollaire : caler l'arme dans la main
+
+`AE_Rifle` pose la main pour la géométrie du **fusil vanilla**, pas pour la nôtre. D'où
+`GripOffset` / `GripRotation`, appliqués à l'`Equip` et réglables en jeu :
+
+```bash
+/hp rifle grip
+```
+
+puis `/hp rifle grip offset X Y Z` (cm) et `/hp rifle grip rot P Y R` (degrés). On cale à
+l'œil, on relit les valeurs, on les fige dans les défauts C++.
+
 ## Boucle de retouche du modèle
 
 1. Ouvrir [fbx/fusil_hp_precision.blend](fbx/fusil_hp_precision.blend), modifier.
@@ -232,3 +272,5 @@ toucher `/hp rifle scope rot`**, puisque le mesh est modélisé à la bonne conv
 
 - 2026-08-09 — création : modèle Blender construit (fusil 1,23 m, lunette intégrée, tube creux ouvert, réticule sur slot 1), armature aux noms vanilla + os `MuzzleSocket` et `scope_aim`, FBX exporté ; procédure d'import et de bascule C++ rédigée
 - 2026-08-09 — import confirmé par l'utilisateur (2 assets : mesh + squelette, pas de Physics Asset — avertissement « bone size too small », sans conséquence pour une arme tenue en main). Bascule C++ faite et shippée : mesh custom, `ScopeMountOffset` (6, 0, 11.5) cm, rotation nulle, assemblage de secours coupé, slot 0 = matériau du Rifle vanilla, slot 1 = MID émissif, table 1P remplie, chargeur vanilla retiré. Mesh vérifié présent dans le pak livré. Reste : contrôler en jeu la taille, l'orientation et la visée
+- 2026-08-09 — **l'arme ne se tenait pas** (verticale hors de l'écran debout, correcte accroupie) : `mArmAnimation` valait `AE_None`. Passé à `AE_Rifle` → tenue et course avec arme héritées du fusil vanilla, sans écrire d'animation. Ajout de `GripOffset`/`GripRotation` + `/hp rifle grip` pour caler l'arme dans la main, la pose venant d'une calibration faite pour le mesh vanilla. Shippé 17:55
+- 2026-08-09 — os « offsetés » à l'import : **sans conséquence**. Le skinning est rigide (poids 1.0 par pièce), donc la position d'un os ne déforme rien ; seules comptent fonctionnellement celles de `MuzzleSocket` (origine des effets de tir) et `scope_aim` (repère de visée), qui sont recalées à chaque retouche

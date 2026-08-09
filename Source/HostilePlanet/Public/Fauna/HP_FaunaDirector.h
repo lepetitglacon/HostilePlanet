@@ -461,9 +461,11 @@ public:
 	/**
 	 * Durée de vie (s) d'un cadavre avant destruction par le mod. 0 = on laisse faire le jeu
 	 * (comportement d'origine). Réglable à chaud par `/fauna corpses <s|off>`.
+	 * Défaut 1 s : un cadavre coûte ~4x un mob vivant (ragdoll, mesuré #83) — les laisser
+	 * s'accumuler est le premier poste de lag d'un siège.
 	 */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HostilePlanet|Fauna|Corpses")
-	float CorpseLifetimeS = 0.f;
+	float CorpseLifetimeS = 1.f;
 
 	/** Détruit tout de suite les cadavres hostiles chargés. Renvoie le nombre effacé. */
 	int32 ClearCorpses();

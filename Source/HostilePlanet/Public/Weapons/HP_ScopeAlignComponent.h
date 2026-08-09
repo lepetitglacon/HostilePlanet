@@ -32,12 +32,12 @@ public:
 		FActorComponentTickFunction* ThisTickFunction) override;
 	// End UActorComponent interface
 
-	/** Entre en alignement : sauvegarde la pose RELATIVE d'origine du mesh de
-	 *  l'arme (celle de l'animation) et active le tick. */
+	/** Lance la MONTÉE en visée : sauvegarde la pose RELATIVE d'origine du mesh
+	 *  (celle de l'animation) et vise l'alpha 1. Le tick fait le reste. */
 	void StartAlign();
 
-	/** Sort de l'alignement : coupe le tick et restaure la pose d'origine,
-	 *  l'animation des bras reprend la main. */
+	/** Lance la DESCENTE. Le tick continue jusqu'à l'alpha 0 : c'est lui qui
+	 *  restaure la pose d'origine et se coupe, sinon l'arme reviendrait d'un coup. */
 	void StopAlign();
 
 	float GetEyeDistance() const { return EyeDistance; }
@@ -47,14 +47,43 @@ public:
 	 *  (on regarde À TRAVERS le tube, jamais DEDANS). */
 	void SetEyeDistance(float NewDistance);
 
+	/** Durées de la transition (s). L'épaulé est plus lent que le retour : c'est
+	 *  ce que font les FPS modernes — on prend son temps pour viser, on relâche
+	 *  vite. Réglables en jeu (/hp rifle scope in|out N). */
+	float GetBlendInTime() const { return BlendInTime; }
+	float GetBlendOutTime() const { return BlendOutTime; }
+	void SetBlendInTime(float NewTime);
+	void SetBlendOutTime(float NewTime);
+
+	/** Avancement de la transition, 0 = mains, 1 = œil dans la lunette.
+	 *  C'est lui qui pilote AUSSI le FOV (voir AHP_PrecisionRifle). */
+	float GetBlendAlpha() const { return mAlpha; }
+
 protected:
 	/** Distance (cm) entre la caméra et l'oculaire (ouverture arrière du tube). */
 	UPROPERTY(EditDefaultsOnly, Category = "Scope")
 	float EyeDistance = 20.0f;
 
+	UPROPERTY(EditDefaultsOnly, Category = "Scope")
+	float BlendInTime = 0.30f;
+
+	UPROPERTY(EditDefaultsOnly, Category = "Scope")
+	float BlendOutTime = 0.14f;
+
 private:
 	/** Pose relative du mesh de l'arme avant la visée, restaurée à la sortie. */
 	FTransform mSavedRelativeTransform;
+
+	/** Pose de HANCHE en monde : la pose relative sauvegardée, replacée dans le
+	 *  repère du socket de la main. On ne peut PAS la relire sur le composant :
+	 *  dès la première frame de visée on a écrit sa transform, donc elle ne
+	 *  contient plus la pose de l'animation. */
+	FTransform ComputeHipWorldTransform(const class USkeletalMeshComponent* RifleMesh) const;
+
+	/** 0 = mains, 1 = visée. Avance vers mTargetAlpha à la vitesse de la durée
+	 *  correspondante (montée ou descente). */
+	float mAlpha = 0.0f;
+	float mTargetAlpha = 0.0f;
 
 	bool bAligning = false;
 };

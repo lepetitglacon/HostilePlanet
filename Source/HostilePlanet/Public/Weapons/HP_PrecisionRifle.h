@@ -73,6 +73,27 @@ public:
 	USkeletalMeshComponent* GetRifleMesh() const { return RifleMeshComponent; }
 	USceneComponent* GetAimPoint() const { return AimPointComponent; }
 
+	/**
+	 * Applique l'avancement de la transition de visée (0 = mains, 1 = œil dans la
+	 * lunette). Appelé CHAQUE FRAME par UHP_ScopeAlignComponent, qui possède
+	 * l'alpha : la pose de l'arme et le FOV avancent ainsi ensemble.
+	 *
+	 * POURQUOI LE FOV PASSE PAR ICI — UFGCameraModifierLimitFOV::SetTargetFOV()
+	 * engage le zoom INSTANTANÉMENT (seul ResetTargetFOV a un fondu). On lui
+	 * fournit donc un FOV déjà interpolé à chaque frame.
+	 */
+	void ApplyScopeBlend(float Alpha);
+
+	/** Fin de la descente (alpha revenu à 0) : c'est là qu'on rend vraiment le
+	 *  FOV au joueur, pas à l'instant du relâchement du clic droit. */
+	void OnScopeBlendFinished();
+
+	/** Réglage live des durées de transition (/hp rifle scope in|out N). */
+	float GetScopeBlendInTime() const;
+	float GetScopeBlendOutTime() const;
+	void SetScopeBlendInTime(float NewTime);
+	void SetScopeBlendOutTime(float NewTime);
+
 	// --- Réglage live du montage (/hp rifle scope ..., « les cheats d'abord ») ---
 	// Le but : caler le montage visuellement en jeu, noter les valeurs, puis les
 	// figer en dur ici (défauts des UPROPERTY) une fois le rendu bon.
@@ -227,6 +248,12 @@ private:
 	/** Charge les meshes vanilla, mesure le tube et pose toute la géométrie
 	 *  de la lunette dans le repère du montage. Appelé au BeginPlay. */
 	void BuildScopeAssembly();
+
+	/** Rend le FOV au joueur (fondu du modificateur, ou déverrouillage du repli).
+	 *  Séparé d'ExitScope : la sortie de visée est désormais PROGRESSIVE, le FOV
+	 *  ne doit être rendu qu'à la fin de la descente — sauf arrachage
+	 *  (déséquipement, mort), où il faut le rendre sur-le-champ. */
+	void ReleaseScopeCamera();
 
 	bool mIsScoped = false;
 

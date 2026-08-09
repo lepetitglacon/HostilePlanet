@@ -240,10 +240,27 @@ void AHP_PrecisionRifle::BuildScopeAssembly()
 			TEXT("Tube de lunette %s : boite %s, centre %s"),
 			*TubeMesh->GetName(), *Size.ToString(), *Box.GetCenter().ToString());
 
-		// L'axe long du tuyau = le plus grand des trois côtés de la boîte.
+		// L'axe du tube = celui qui N'EST PAS un des deux côtés de la section.
+		// Un tube a une section circulaire : deux dimensions égales (le diamètre)
+		// et une troisième qui est la longueur. On cherche donc l'INTRUS, pas le
+		// plus grand — les mesures en jeu ont démenti l'heuristique « plus grand
+		// côté » : SM_Pipe fait 100 x 150 x 150, son axe est X, soit le PLUS PETIT
+		// (150 est son diamètre). SM_SteelPipe_01 fait 74 x 70 x 99, axe Z.
+		const float DiffX = FMath::Abs(Size.Y - Size.Z); // X intrus si Y ≈ Z
+		const float DiffY = FMath::Abs(Size.X - Size.Z);
+		const float DiffZ = FMath::Abs(Size.X - Size.Y);
+
 		int32 LongAxis = 0;
-		if (Size.Y > Size[LongAxis]) { LongAxis = 1; }
-		if (Size.Z > Size[LongAxis]) { LongAxis = 2; }
+		if (DiffY < DiffX) { LongAxis = 1; }
+		if (DiffZ < FMath::Min(DiffX, DiffY)) { LongAxis = 2; }
+
+		// Cylindre parfait (les trois côtés égaux, ex. SM_VFX_Cylinder_01 en
+		// 200x200x200) : l'intrus est indécidable, on prend Z — les cylindres
+		// d'UE et des VFX sont modélisés debout.
+		if (DiffX <= KINDA_SMALL_NUMBER && DiffY <= KINDA_SMALL_NUMBER && DiffZ <= KINDA_SMALL_NUMBER)
+		{
+			LongAxis = 2;
+		}
 
 		// Échelle calculée depuis les dimensions mesurées : ~32 cm de long, Ø ~5 cm.
 		FVector Scale(1.0f);
@@ -532,15 +549,13 @@ void AHP_PrecisionRifle::EnterScope()
 			mPreScopeFOV = 90.0f; // repli si on n'a jamais rien mesuré
 		}
 
-		if (Modifier)
+		// PAS de SetTargetFOV(ScopeFOV) ici : ce serait un zoom instantané.
+		// C'est ApplyScopeBlend(), appelé chaque frame par le composant
+		// d'alignement, qui fait monter le FOV en même temps que l'arme.
+		if (!Modifier)
 		{
-			Modifier->SetTargetFOV(ScopeFOV);
-		}
-		else
-		{
-			// Repli si le modificateur n'a pas pu être créé : verrou direct.
-			// La sortie propre est alors UnlockFOV(), jamais un SetFOV en dur.
-			CamManager->SetFOV(ScopeFOV);
+			// Repli si le modificateur n'a pas pu être créé : verrou direct,
+			// piloté lui aussi frame par frame. La sortie propre est UnlockFOV().
 			mUsedDirectFOVLock = true;
 		}
 	}
@@ -575,24 +590,20 @@ void AHP_PrecisionRifle::ExitScope()
 	// Tout ce qui suit ne concerne que le joueur local — et n'a rien posé
 	// ailleurs : les refs faibles sont nulles chez les autres.
 
-	// Rend la pose du mesh à l'animation des bras.
+	// Lance la DESCENTE (pose + FOV). Le composant redescend l'alpha puis appelle
+	// OnScopeBlendFinished() : c'est là que le FOV est vraiment rendu.
+	const bool bWillBlendOut = ScopeAlignComponent && ScopeAlignComponent->IsComponentTickEnabled();
 	if (ScopeAlignComponent)
 	{
 		ScopeAlignComponent->StopAlign();
 	}
 
-	// Rend le FOV au joueur (fondu du modificateur, ou déverrouillage du repli).
-	if (APlayerCameraManager* CamManager = mScopeCameraManager.Get())
+	// Si le composant ne tickera pas (arme déséquipée, acteur détruit, jamais
+	// entré en alignement), personne ne finira la descente : on rend la caméra
+	// tout de suite, sinon le joueur reste zoomé pour de bon.
+	if (!bWillBlendOut)
 	{
-		if (UFGCameraModifierLimitFOV* Modifier = mScopeFOVModifier.Get())
-		{
-			Modifier->ResetTargetFOV();
-		}
-		if (mUsedDirectFOVLock)
-		{
-			CamManager->UnlockFOV();
-			mUsedDirectFOVLock = false;
-		}
+		ReleaseScopeCamera();
 	}
 
 	// Rend sa sensibilité au joueur.
@@ -603,6 +614,75 @@ void AHP_PrecisionRifle::ExitScope()
 			PCBase->SetMouseSensitivity(mSavedSensitivityX);
 		}
 		mSensitivityScaled = false;
+	}
+}
+
+void AHP_PrecisionRifle::ApplyScopeBlend(float Alpha)
+{
+	// Le FOV suit l'alpha de la pose : zoom et geste d'épaulé arrivent ensemble.
+	// SetTargetFOV engage instantanément, donc c'est à NOUS de lui donner une
+	// valeur déjà interpolée à chaque frame.
+	const float BlendedFOV = FMath::Lerp(mPreScopeFOV, ScopeFOV, FMath::Clamp(Alpha, 0.0f, 1.0f));
+
+	if (APlayerCameraManager* CamManager = mScopeCameraManager.Get())
+	{
+		if (UFGCameraModifierLimitFOV* Modifier = mScopeFOVModifier.Get())
+		{
+			Modifier->SetTargetFOV(BlendedFOV);
+		}
+		else if (mUsedDirectFOVLock)
+		{
+			CamManager->SetFOV(BlendedFOV);
+		}
+	}
+}
+
+void AHP_PrecisionRifle::OnScopeBlendFinished()
+{
+	// La descente est terminée : le FOV est revenu à mPreScopeFOV, on peut rendre
+	// la main au joueur pour de bon (sinon son réglage d'options resterait figé).
+	ReleaseScopeCamera();
+}
+
+void AHP_PrecisionRifle::ReleaseScopeCamera()
+{
+	if (APlayerCameraManager* CamManager = mScopeCameraManager.Get())
+	{
+		if (UFGCameraModifierLimitFOV* Modifier = mScopeFOVModifier.Get())
+		{
+			Modifier->ResetTargetFOV();
+		}
+		if (mUsedDirectFOVLock)
+		{
+			CamManager->UnlockFOV();
+		}
+	}
+	mUsedDirectFOVLock = false;
+}
+
+float AHP_PrecisionRifle::GetScopeBlendInTime() const
+{
+	return ScopeAlignComponent ? ScopeAlignComponent->GetBlendInTime() : 0.0f;
+}
+
+float AHP_PrecisionRifle::GetScopeBlendOutTime() const
+{
+	return ScopeAlignComponent ? ScopeAlignComponent->GetBlendOutTime() : 0.0f;
+}
+
+void AHP_PrecisionRifle::SetScopeBlendInTime(float NewTime)
+{
+	if (ScopeAlignComponent)
+	{
+		ScopeAlignComponent->SetBlendInTime(NewTime);
+	}
+}
+
+void AHP_PrecisionRifle::SetScopeBlendOutTime(float NewTime)
+{
+	if (ScopeAlignComponent)
+	{
+		ScopeAlignComponent->SetBlendOutTime(NewTime);
 	}
 }
 

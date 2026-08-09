@@ -4,6 +4,7 @@
 #include "Equipment/FGWeapon.h"
 #include "FGProjectile.h"
 #include "DamageTypes/FGDamageType.h"
+#include "DamageTypes/FGPointDamageType.h"
 #include "GameFramework/Pawn.h"
 #include "UObject/UnrealType.h"
 
@@ -23,12 +24,19 @@ UHP_PrecisionRifleAmmo::UHP_PrecisionRifleAmmo()
 	// Dégâts à l'impact. Le champ est `Instanced` : le jeu attend une instance de
 	// UFGDamageType, pas une classe. Sans ça le tir part mais ne fait rien.
 	//
+	// ⚠️ LA CLASSE COMPTE : UFGDamageType est la classe de BASE, dont
+	// ProcessDamage() est virtuel — c'est UFGPointDamageType (ou
+	// UFGRadialDamageType) qui l'implémente et applique réellement les dégâts.
+	// Une instance de la base se comportait en trou noir : le projectile touchait
+	// bien la créature, appelait ProcessDamage, et il ne se passait rien. C'est
+	// aussi pour ça que tout le vanilla utilise BP_PointDamageType_Physical.
+	//
 	// UFGAmmoType::mDamageTypesOnImpact est *privé* : normalement seul un Blueprint
 	// dérivé peut le remplir. On y accède par l'offset de la propriété réfléchie —
 	// c'est une UPROPERTY, donc l'offset est exact et le type est garanti. Si le
 	// jeu renomme ou retire le champ, on ne trouve rien et on ne fait rien (l'arme
 	// tirera sans dégâts) plutôt que de planter.
-	UFGDamageType* ImpactDamage = CreateDefaultSubobject<UFGDamageType>(TEXT("PrecisionImpactDamage"));
+	UFGDamageType* ImpactDamage = CreateDefaultSubobject<UFGPointDamageType>(TEXT("PrecisionImpactDamage"));
 	ImpactDamage->mDamageAmount = 150.0f;
 	ImpactDamage->mShouldDamageDestructible = true;
 

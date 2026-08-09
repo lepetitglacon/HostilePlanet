@@ -45,7 +45,7 @@ namespace
 AHP_PingCommand::AHP_PingCommand()
 {
 	CommandName = TEXT("hp");
-	Usage = FText::FromString(TEXT("/hp [on|off|rifle] - etat du mod ; on|off allume/eteint TOUTE la faune ; rifle donne le fusil de precision (rifle scope : reglage de la lunette)"));
+	Usage = FText::FromString(TEXT("/hp [on|off|rifle|config] - etat du mod ; on|off allume/eteint TOUTE la faune ; rifle donne le fusil de precision (rifle scope : reglage de la lunette) ; config compare la config du menu Mods aux valeurs en vigueur"));
 	MinNumberOfArguments = 0;
 	bOnlyUsableByPlayer = false;
 }
@@ -309,10 +309,11 @@ EExecutionStatus AHP_PingCommand::HandleRifleScope(UCommandSender* Sender, const
 			Rotation.Pitch, Rotation.Yaw, Rotation.Roll,
 			Rifle->GetScopeFOV(), Rifle->GetScopeEyeDistance()), FLinearColor::White);
 		Sender->SendChatMessage(FString::Printf(
-			TEXT("       tube %d/%d"),
-			Rifle->GetScopeTubeVariant(), Rifle->GetScopeTubeVariantCount() - 1), FLinearColor::White);
+			TEXT("       tube %d/%d | epaule %.2f s | retour %.2f s"),
+			Rifle->GetScopeTubeVariant(), Rifle->GetScopeTubeVariantCount() - 1,
+			Rifle->GetScopeBlendInTime(), Rifle->GetScopeBlendOutTime()), FLinearColor::White);
 		Sender->SendChatMessage(
-			TEXT("Reglage : scope offset X Y Z | scope rot P Y R | scope fov N | scope eye N | scope tube N"),
+			TEXT("Reglage : scope offset X Y Z | rot P Y R | fov N | eye N | tube N | in N | out N"),
 			FLinearColor::White);
 		return EExecutionStatus::COMPLETED;
 	}
@@ -384,8 +385,9 @@ EExecutionStatus AHP_PingCommand::HandleRifleScope(UCommandSender* Sender, const
 		return EExecutionStatus::COMPLETED;
 	}
 
-	// Les deux reglages a un nombre : fov (degres) et eye (cm).
-	if (Setting == TEXT("fov") || Setting == TEXT("eye"))
+	// Les reglages a un nombre : fov (degres), eye (cm), in/out (secondes).
+	if (Setting == TEXT("fov") || Setting == TEXT("eye")
+		|| Setting == TEXT("in") || Setting == TEXT("out"))
 	{
 		float Value = 0.0f;
 		if (Arguments.Num() < 4 || !ParseFloatArg(Arguments[3], Value))
@@ -393,6 +395,25 @@ EExecutionStatus AHP_PingCommand::HandleRifleScope(UCommandSender* Sender, const
 			Sender->SendChatMessage(FString::Printf(
 				TEXT("Usage : /hp rifle scope %s N (un nombre)."), *Setting), FLinearColor::Yellow);
 			return EExecutionStatus::BAD_ARGUMENTS;
+		}
+
+		// in|out : duree de l'epaule et du retour. Reglage de RESSENTI, donc
+		// typiquement a tatonner en jeu — d'ou la commande.
+		if (Setting == TEXT("in") || Setting == TEXT("out"))
+		{
+			if (Setting == TEXT("in"))
+			{
+				Rifle->SetScopeBlendInTime(Value);
+			}
+			else
+			{
+				Rifle->SetScopeBlendOutTime(Value);
+			}
+			Sender->SendChatMessage(FString::Printf(
+				TEXT("scope %s -> %.2f s (epaule %.2f s / retour %.2f s, borne 0.02-2)"),
+				*Setting, Setting == TEXT("in") ? Rifle->GetScopeBlendInTime() : Rifle->GetScopeBlendOutTime(),
+				Rifle->GetScopeBlendInTime(), Rifle->GetScopeBlendOutTime()), FLinearColor::Green);
+			return EExecutionStatus::COMPLETED;
 		}
 
 		if (Setting == TEXT("fov"))
@@ -420,7 +441,7 @@ EExecutionStatus AHP_PingCommand::HandleRifleScope(UCommandSender* Sender, const
 	}
 
 	Sender->SendChatMessage(
-		TEXT("Usage : /hp rifle scope [offset X Y Z | rot P Y R | fov N | eye N]"),
+		TEXT("Usage : /hp rifle scope [offset X Y Z | rot P Y R | fov N | eye N | tube N | in N | out N]"),
 		FLinearColor::Yellow);
 	return EExecutionStatus::BAD_ARGUMENTS;
 }

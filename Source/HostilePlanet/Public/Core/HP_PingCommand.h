@@ -24,6 +24,8 @@
  *   /hp rifle scope tube N          change le mesh du corps de lunette (candidats
  *                                   vanilla : la geometrie n'est pas lisible depuis
  *                                   le disque, on essaie en jeu)
+ *   /hp rifle scope in N            duree de l'epaule (s) — pose ET zoom ensemble
+ *   /hp rifle scope out N           duree du retour en position de hanche (s)
  *   Reglage live « les cheats d'abord » : caler le montage visuellement en jeu
  *   sur l'arme EQUIPEE, noter les valeurs (/hp rifle scope), puis les figer dans
  *   les defauts C++ de AHP_PrecisionRifle.

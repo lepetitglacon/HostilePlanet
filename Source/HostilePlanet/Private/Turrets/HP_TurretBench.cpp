@@ -342,8 +342,22 @@ void AHP_TurretBench::BenchTick()
 		if (Now >= NextPeriodicLogAt)
 		{
 			const FSnapshot Snap = TakeSnapshot();
-			UE_LOG(LogHPTurretBench, Log, TEXT("[HP][bench] mesure | vague=%d T=%d vivants=%d | %s"),
-				CurrentWave, Stands.Num(), Alive, *FormatDelta(PeriodicStart, Snap));
+
+			// En mode assaut, LES FORMES sont la donnée qui explique la frame : combien de mobs le
+			// director a-t-il matérialisés, et en quoi. C'est ce qui a permis de prendre le poids
+			// VisualCostMs en flagrant délit (session du 2026-08-09 : ~475 Visual « à 0,0035 ms »
+			// pour une frame réelle de 100 ms). Parcours des records : acceptable à 0,1 Hz.
+			FString Forms;
+			if (bAssaultMode)
+			{
+				int32 Numeric = 0, Visual = 0, Instantiated = 0, Vanilla = 0;
+				Fauna->GetFormCounts(Numeric, Visual, Instantiated, Vanilla);
+				Forms = FString::Printf(TEXT(" | formes num=%d vis=%d inst=%d van=%d"),
+					Numeric, Visual, Instantiated, Vanilla);
+			}
+
+			UE_LOG(LogHPTurretBench, Log, TEXT("[HP][bench] mesure | vague=%d T=%d vivants=%d%s | %s"),
+				CurrentWave, Stands.Num(), Alive, *Forms, *FormatDelta(PeriodicStart, Snap));
 			PeriodicStart = Snap;
 			NextPeriodicLogAt = Now + 10.f;
 		}

@@ -60,11 +60,16 @@ AHP_PrecisionRifle::AHP_PrecisionRifle()
 	// sert au rechargement) mais sans asset.
 	MagazineMeshAsset.Reset();
 
-	// Corps de l'arme : le matériau du Rifle vanilla, qui a sa variante 1P.
+	// Corps de l'arme : du CAOUTCHOUC vanilla, noir et mat par nature. Le matériau
+	// du Rifle vanilla portait la livrée FICSIT (orange et bleu, très brillante),
+	// qui ne convient pas à une arme de précision. Pas de variante 1P pour le
+	// caoutchouc : on réutilise le même en première personne, on perd juste la
+	// correction panini sur les bords.
+	// Alternatives sombres si celui-ci est trop lisse : MI_ConveyorBelt_Mk1_01
+	// (caoutchouc à crampons) ou MI_Beams_01 (métal sombre).
 	BodyMaterialAsset = TSoftObjectPtr<UMaterialInterface>(FSoftObjectPath(
-		TEXT("/Game/FactoryGame/Equipment/Rifle/Material/MI_RifleMk1_RegularAmmo_01.MI_RifleMk1_RegularAmmo_01")));
-	BodyMaterial1pAsset = TSoftObjectPtr<UMaterialInterface>(FSoftObjectPath(
-		TEXT("/Game/FactoryGame/Equipment/Rifle/Material/MI_RifleMk1_RegularAmmo_01_1p.MI_RifleMk1_RegularAmmo_01_1p")));
+		TEXT("/Game/FactoryGame/Resource/Parts/Rubber/Material/MI_Rubber_01.MI_Rubber_01")));
+	BodyMaterial1pAsset = BodyMaterialAsset;
 
 	// --- Lunette 3D (assemblage de meshes vanilla, voir BuildScopeAssembly) --
 	// Le montage : son origine est l'OCULAIRE (ouverture arrière du tube), son

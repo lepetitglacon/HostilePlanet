@@ -64,6 +64,20 @@ void UHP_PrecisionRifleDescriptor::PostInitProperties()
 {
 	Super::PostInitProperties();
 	UpdateCachedStackSize();
+
+	// ⚠️ LE FILET QUI REND L'OBJET RAMASSABLE. UFGItemDescriptor calcule
+	// mCachedStackSize depuis PostLoad(), qui n'est JAMAIS appelée sur un CDO
+	// natif. Sans valeur valide, GetStackSize() rend -1 et le jeu refuse l'item
+	// dans TOUT inventaire, sans un mot dans les logs.
+	//
+	// C'est ce qui rendait le fusil posé au sol impossible à ramasser : /hp rifle
+	// s'en sortait parce qu'il appelle EnsureStackSizeCached() juste avant
+	// d'ajouter, mais le ramassage passe par le chemin du JEU, qui ne connaît pas
+	// notre helper. Le filet vaut donc pour tous les chemins.
+	if (mCachedStackSize <= 0)
+	{
+		mCachedStackSize = 1; // SS_ONE : une arme ne s'empile pas
+	}
 }
 
 void UHP_PrecisionRifleDescriptor::EnsureStackSizeCached()

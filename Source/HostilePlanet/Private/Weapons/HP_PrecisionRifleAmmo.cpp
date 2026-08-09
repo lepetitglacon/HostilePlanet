@@ -167,6 +167,14 @@ void UHP_PrecisionRifleAmmo::PostInitProperties()
 {
 	Super::PostInitProperties();
 	UpdateCachedStackSize();
+
+	// Même filet que sur le descriptor de l'arme : sans mCachedStackSize valide,
+	// GetStackSize() rend -1 et le jeu refuse l'item dans tout inventaire — donc
+	// impossible de ramasser des munitions tombées au sol.
+	if (mCachedStackSize <= 0)
+	{
+		mCachedStackSize = 100; // SS_MEDIUM
+	}
 }
 
 void UHP_PrecisionRifleAmmo::EnsureStackSizeCached()

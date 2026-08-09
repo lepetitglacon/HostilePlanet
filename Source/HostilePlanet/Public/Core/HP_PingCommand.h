@@ -5,13 +5,22 @@
 #include "HP_PingCommand.generated.h"
 
 /**
- * Commande de test (POC v0) : /hp
+ * Commande racine du mod : /hp [sous-commande]
  *
- * Ne fait rien d'autre que repondre dans le chat. Sert de "hello world" pour
+ * Sans argument, repond simplement dans le chat. Sert de "hello world" pour
  * verifier que tout le pipeline fonctionne : C++ compile -> SML charge le mod
  * -> le module racine enregistre la commande -> elle repond in-game.
  *
- * Aucune dependance a un asset Blueprint, donc testable immediatement.
+ * Sous-commandes :
+ *   /hp              -> ping
+ *   /hp rifle        -> met le fusil de precision et ses munitions dans l'inventaire
+ *   /hp rifle status -> diagnostic de l'arme equipee (etat, munitions, attache)
+ *
+ * IMPORTANT : c'est la SEULE commande qui doit s'appeler "hp". SML enregistre
+ * le premier venu et ignore silencieusement les suivants
+ * (AChatCommandSubsystem::RegisterCommand) : deux classes nommees "hp" et l'une
+ * des deux disparait sans le moindre message d'erreur. Toute nouvelle feature
+ * pilotee par /hp passe donc par une sous-commande ajoutee ici.
  */
 UCLASS()
 class HOSTILEPLANET_API AHP_PingCommand : public AChatCommandInstance
@@ -22,4 +31,8 @@ public:
 	AHP_PingCommand();
 
 	virtual EExecutionStatus ExecuteCommand_Implementation(UCommandSender* Sender, const TArray<FString>& Arguments, const FString& Label) override;
+
+private:
+	/** /hp rifle [status] : donne le fusil de precision, ou diagnostique l'arme equipee. */
+	EExecutionStatus HandleRifle(UCommandSender* Sender, const TArray<FString>& Arguments);
 };

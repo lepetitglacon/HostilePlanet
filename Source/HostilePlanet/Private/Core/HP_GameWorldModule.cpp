@@ -15,7 +15,7 @@ UHP_GameWorldModule::UHP_GameWorldModule()
 	bRootModule = true;
 
 	// Enregistre nos commandes de chat au chargement du monde de jeu.
-	mChatCommands.Add(AHP_PingCommand::StaticClass());  // /hp  -> test pipeline
+	mChatCommands.Add(AHP_PingCommand::StaticClass()); // /hp -> test pipeline, /hp rifle -> fusil de précision
 	mChatCommands.Add(AHP_SpawnCommand::StaticClass()); // /spawn -> POC créatures
 	mChatCommands.Add(AHP_ThreatCommand::StaticClass()); // /threat -> lire/forcer le Threat Level (module A)
 	mChatCommands.Add(AHP_DamageCommand::StaticClass()); // /dmg -> boucle de siège étape 1 : HP + destruction bâtiment

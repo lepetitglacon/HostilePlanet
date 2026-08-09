@@ -45,11 +45,24 @@ AHP_PrecisionRifle::AHP_PrecisionRifle()
 	MagazineMeshComponent->SetupAttachment(RifleMeshComponent);
 	mCurrentMagazineMesh = MagazineMeshComponent;
 
-	// On emprunte les meshes du Rifle vanilla en attendant un modèle dédié.
+	// Le mesh custom (modélisé sous Blender, voir docs/recette_fusil_blender_ue5.md).
+	// Il est modélisé aux conventions dont ce code a besoin : canon vers +X (donc
+	// aucune rotation de montage à compenser) et ORIGINE À LA POIGNÉE (c'est ce
+	// point qui se pose sur hand_rSocket). La lunette y est intégrée.
 	WeaponMeshAsset = TSoftObjectPtr<USkeletalMesh>(
-		FSoftObjectPath(TEXT("/Game/FactoryGame/Equipment/Rifle/Mesh/SK_Rifle_01.SK_Rifle_01")));
-	MagazineMeshAsset = TSoftObjectPtr<USkeletalMesh>(
-		FSoftObjectPath(TEXT("/Game/FactoryGame/Equipment/Rifle/Mesh/SK_RifleMag.SK_RifleMag")));
+		FSoftObjectPath(TEXT("/HostilePlanet/Weapons/SK_HP_PrecisionRifle.SK_HP_PrecisionRifle")));
+
+	// Le chargeur fait partie du mesh custom : lui donner en plus le chargeur
+	// vanilla collerait un second magasin flottant sur l'arme. On laisse le
+	// COMPOSANT en place (mCurrentMagazineMesh ne doit pas être nul, le jeu s'en
+	// sert au rechargement) mais sans asset.
+	MagazineMeshAsset.Reset();
+
+	// Corps de l'arme : le matériau du Rifle vanilla, qui a sa variante 1P.
+	BodyMaterialAsset = TSoftObjectPtr<UMaterialInterface>(FSoftObjectPath(
+		TEXT("/Game/FactoryGame/Equipment/Rifle/Material/MI_RifleMk1_RegularAmmo_01.MI_RifleMk1_RegularAmmo_01")));
+	BodyMaterial1pAsset = TSoftObjectPtr<UMaterialInterface>(FSoftObjectPath(
+		TEXT("/Game/FactoryGame/Equipment/Rifle/Material/MI_RifleMk1_RegularAmmo_01_1p.MI_RifleMk1_RegularAmmo_01_1p")));
 
 	// --- Lunette 3D (assemblage de meshes vanilla, voir BuildScopeAssembly) --
 	// Le montage : son origine est l'OCULAIRE (ouverture arrière du tube), son
@@ -215,6 +228,67 @@ void AHP_PrecisionRifle::EndPlay(const EEndPlayReason::Type EndPlayReason)
 	Super::EndPlay(EndPlayReason);
 }
 
+UMaterialInterface* AHP_PrecisionRifle::CreateReticleMaterial()
+{
+	// MID émissif rouge-orangé sur le plafonnier vanilla. Le paramètre s'appelle
+	// vraiment « Emissive Strenght » — la faute de frappe est dans l'asset du jeu,
+	// ne pas la « corriger » : un nom inconnu échoue en silence.
+	if (UMaterialInterface* BaseMaterial = ReticleMaterialAsset.LoadSynchronous())
+	{
+		if (UMaterialInstanceDynamic* MID = UMaterialInstanceDynamic::Create(BaseMaterial, this))
+		{
+			MID->SetVectorParameterValue(TEXT("Emissive Color"), FLinearColor(1.0f, 0.22f, 0.05f));
+			MID->SetScalarParameterValue(TEXT("Emissive Strenght"), 20.0f);
+			return MID;
+		}
+	}
+
+	// Repli : le rouge fixe du signal de train.
+	return ReticleMaterialFallbackAsset.LoadSynchronous();
+}
+
+void AHP_PrecisionRifle::ApplyCustomMeshMaterials()
+{
+	if (!RifleMeshComponent)
+	{
+		return;
+	}
+
+	// Slot 0 = corps, slot 1 = réticule : l'ordre vient du mesh Blender. Un slot
+	// laissé vide rend le mesh invisible ou magenta, donc on pose les deux.
+	UMaterialInterface* BodyMaterial = BodyMaterialAsset.LoadSynchronous();
+	UMaterialInterface* ReticleMaterial = CreateReticleMaterial();
+
+	if (BodyMaterial)
+	{
+		RifleMeshComponent->SetMaterial(0, BodyMaterial);
+	}
+	if (ReticleMaterial)
+	{
+		RifleMeshComponent->SetMaterial(1, ReticleMaterial);
+	}
+
+	UE_LOG(LogHPRifleScope, Log,
+		TEXT("Mesh custom : %d slot(s), corps %s, reticule %s"),
+		RifleMeshComponent->GetNumMaterials(),
+		BodyMaterial ? TEXT("ok") : TEXT("INTROUVABLE"),
+		ReticleMaterial ? TEXT("ok") : TEXT("INTROUVABLE"));
+
+	// --- Vue première personne -------------------------------------------
+	// mComponentNameToFirstPersonMaterials remappe, PAR NOM DE COMPOSANT, les
+	// matériaux vers leur variante 1P (celle qui a le switch panini). La table
+	// doit avoir AUTANT D'ENTRÉES QUE LE MESH A DE SLOTS : un remap incomplet ne
+	// s'applique pas du tout.
+	UMaterialInterface* Body1p = BodyMaterial1pAsset.LoadSynchronous();
+	if (Body1p || ReticleMaterial)
+	{
+		FFirstPersonMaterialArray Materials1p;
+		Materials1p.FirstPersonMaterials.Add(Body1p ? Body1p : BodyMaterial);
+		Materials1p.FirstPersonMaterials.Add(ReticleMaterial);
+		mComponentNameToFirstPersonMaterials.Add(RifleMeshComponent->GetFName(), Materials1p);
+	}
+}
+
 void AHP_PrecisionRifle::BuildScopeAssembly()
 {
 	// Position du montage sur l'arme — réglable en jeu (/hp rifle scope offset|rot)
@@ -223,6 +297,25 @@ void AHP_PrecisionRifle::BuildScopeAssembly()
 	{
 		ScopeMountComponent->SetRelativeLocation(ScopeMountOffset);
 		ScopeMountComponent->SetRelativeRotation(ScopeMountRotation);
+	}
+
+	// --- Mesh custom : la lunette est DANS le mesh ------------------------
+	// Plus rien à assembler : le montage ci-dessus a placé AimPointComponent à
+	// l'oculaire, et c'est tout ce dont l'alignement a besoin. On coupe les
+	// pièces de l'assemblage de secours pour ne pas doubler l'optique.
+	if (bScopeIsPartOfWeaponMesh)
+	{
+		for (UStaticMeshComponent* Part : { ScopeTubeComponent.Get(), ReticleHComponent.Get(), ReticleVComponent.Get() })
+		{
+			if (Part)
+			{
+				Part->SetStaticMesh(nullptr);
+				Part->SetVisibility(false);
+			}
+		}
+
+		ApplyCustomMeshMaterials();
+		return;
 	}
 
 	// --- Le tube --------------------------------------------------------
@@ -290,23 +383,7 @@ void AHP_PrecisionRifle::BuildScopeAssembly()
 	}
 
 	// --- Le réticule ------------------------------------------------------
-	// Matériau : MID émissif rouge-orangé sur le plafonnier vanilla. Le paramètre
-	// s'appelle vraiment « Emissive Strenght » — la faute de frappe est dans
-	// l'asset du jeu, ne pas la « corriger ».
-	UMaterialInterface* ReticleMaterial = nullptr;
-	if (UMaterialInterface* BaseMaterial = ReticleMaterialAsset.LoadSynchronous())
-	{
-		if (UMaterialInstanceDynamic* MID = UMaterialInstanceDynamic::Create(BaseMaterial, this))
-		{
-			MID->SetVectorParameterValue(TEXT("Emissive Color"), FLinearColor(1.0f, 0.22f, 0.05f));
-			MID->SetScalarParameterValue(TEXT("Emissive Strenght"), 20.0f);
-			ReticleMaterial = MID;
-		}
-	}
-	if (!ReticleMaterial)
-	{
-		ReticleMaterial = ReticleMaterialFallbackAsset.LoadSynchronous();
-	}
+	UMaterialInterface* ReticleMaterial = CreateReticleMaterial();
 
 	if (UStaticMesh* BarMesh = ReticleBarMeshAsset.LoadSynchronous())
 	{
@@ -688,6 +765,15 @@ void AHP_PrecisionRifle::SetScopeBlendOutTime(float NewTime)
 
 bool AHP_PrecisionRifle::SetScopeTubeVariant(int32 Index, FString& OutLabel)
 {
+	// Le sélecteur ne servait qu'à trouver un tube potable parmi les meshes
+	// vanilla, faute de pouvoir lire leur géométrie depuis le disque. Le mesh
+	// custom rend la question sans objet.
+	if (bScopeIsPartOfWeaponMesh)
+	{
+		OutLabel = TEXT("sans effet : la lunette fait partie du mesh de l'arme");
+		return false;
+	}
+
 	if (!ScopeTubeMeshCandidates.IsValidIndex(Index))
 	{
 		OutLabel = FString::Printf(TEXT("index hors bornes (0 a %d)"),

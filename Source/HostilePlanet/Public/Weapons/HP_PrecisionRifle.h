@@ -206,12 +206,34 @@ protected:
 	/** Position du montage sur le mesh de l'arme (cm). Les axes de SK_Rifle_01
 	 *  sont inconnus : valeur de départ « au-dessus du récepteur », à caler en
 	 *  jeu via /hp rifle scope offset puis à figer ici. */
+	// Centre de l'OCULAIRE du mesh custom, mesuré sous Blender (l'os `scope_aim`
+	// est au même endroit). Le mesh étant modélisé canon vers +X, la rotation
+	// reste nulle : c'est tout l'intérêt d'avoir modélisé aux bonnes conventions.
 	UPROPERTY(EditDefaultsOnly, Category = "Scope")
-	FVector ScopeMountOffset = FVector(0.0f, 0.0f, 15.0f);
+	FVector ScopeMountOffset = FVector(6.0f, 0.0f, 11.5f);
 
 	/** Orientation du montage (degrés), même logique de calage en jeu. */
 	UPROPERTY(EditDefaultsOnly, Category = "Scope")
 	FRotator ScopeMountRotation = FRotator::ZeroRotator;
+
+	/**
+	 * true quand la lunette fait PARTIE du mesh de l'arme (cas du mesh custom).
+	 *
+	 * On saute alors tout l'assemblage de secours (tube + réticule + anneaux en
+	 * meshes vanilla) : il ne servait qu'à avoir une optique sans passer par
+	 * l'éditeur. Seuls restent le montage et le point de visée, qui positionnent
+	 * l'œil. Le réticule est un SLOT DE MATÉRIAU du mesh, pas un objet séparé.
+	 */
+	UPROPERTY(EditDefaultsOnly, Category = "Scope")
+	bool bScopeIsPartOfWeaponMesh = true;
+
+	/** Matériaux du corps de l'arme (slot 0), empruntés au Rifle vanilla — 3P et
+	 *  sa variante 1P (celle qui a le switch panini pour la vue première personne). */
+	UPROPERTY(EditDefaultsOnly, Category = "Mesh")
+	TSoftObjectPtr<class UMaterialInterface> BodyMaterialAsset;
+
+	UPROPERTY(EditDefaultsOnly, Category = "Mesh")
+	TSoftObjectPtr<class UMaterialInterface> BodyMaterial1pAsset;
 
 	/** Longueur du tube (cm) et diamètre extérieur visés après scale. */
 	UPROPERTY(EditDefaultsOnly, Category = "Scope")
@@ -248,6 +270,15 @@ private:
 	/** Charge les meshes vanilla, mesure le tube et pose toute la géométrie
 	 *  de la lunette dans le repère du montage. Appelé au BeginPlay. */
 	void BuildScopeAssembly();
+
+	/** Le MID émissif du réticule (rouge-orangé). Utilisé soit sur les barres de
+	 *  l'assemblage de secours, soit sur le slot 1 du mesh custom. */
+	class UMaterialInterface* CreateReticleMaterial();
+
+	/** Pose les matériaux du mesh custom : slot 0 le corps, slot 1 le réticule
+	 *  émissif — plus la table 1P, qui doit avoir AUTANT D'ENTRÉES QUE DE SLOTS,
+	 *  sinon le remap première personne ne s'applique pas du tout. */
+	void ApplyCustomMeshMaterials();
 
 	/** Rend le FOV au joueur (fondu du modificateur, ou déverrouillage du repli).
 	 *  Séparé d'ExitScope : la sortie de visée est désormais PROGRESSIVE, le FOV

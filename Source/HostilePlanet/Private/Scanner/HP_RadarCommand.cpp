@@ -10,7 +10,8 @@ namespace
 		switch (Mode)
 		{
 		case EHP_RadarMode::Probe: return TEXT("probe (sonde, aucun dessin)");
-		case EHP_RadarMode::Mire:  return TEXT("mire (dessin + verification du temoin)");
+		case EHP_RadarMode::Mire:  return TEXT("mire (cadran dans le bandeau du jeu)");
+		case EHP_RadarMode::Full:  return TEXT("full (cadran sur tout l'ecran)");
 		default:                   return TEXT("off (l'ecran appartient au jeu)");
 		}
 	}
@@ -19,7 +20,7 @@ namespace
 AHP_RadarCommand::AHP_RadarCommand()
 {
 	CommandName = TEXT("radar");
-	Usage = FText::FromString(TEXT("/radar [probe|mire|mats|off] - ecran du scanner d'objets"));
+	Usage = FText::FromString(TEXT("/radar [probe|mire|full|mats|off] - ecran du scanner d'objets"));
 	MinNumberOfArguments = 0;
 
 	// L'écran est LOCAL : il n'a de sens que pour un joueur qui tient le scanner devant un écran.
@@ -60,10 +61,11 @@ EExecutionStatus AHP_RadarCommand::ExecuteCommand_Implementation(UCommandSender*
 	EHP_RadarMode Mode;
 	if (First == TEXT("probe"))     { Mode = EHP_RadarMode::Probe; }
 	else if (First == TEXT("mire")) { Mode = EHP_RadarMode::Mire; }
+	else if (First == TEXT("full")) { Mode = EHP_RadarMode::Full; }
 	else if (First == TEXT("off"))  { Mode = EHP_RadarMode::Off; }
 	else
 	{
-		Sender->SendChatMessage(TEXT("Usage : /radar [probe|mire|mats|off]"), FLinearColor::Red);
+		Sender->SendChatMessage(TEXT("Usage : /radar [probe|mire|full|mats|off]"), FLinearColor::Red);
 		return EExecutionStatus::BAD_ARGUMENTS;
 	}
 

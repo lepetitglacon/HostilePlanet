@@ -8,8 +8,10 @@
 #include "Engine/CanvasRenderTarget2D.h"
 #include "Engine/Engine.h"
 #include "Kismet/KismetRenderingLibrary.h"
+#include "Materials/MaterialInstanceDynamic.h"
 #include "Materials/MaterialInterface.h"
 #include "Patching/NativeHookManager.h"
+#include "UObject/StrongObjectPtr.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogHPScanner, Log, All);
 
@@ -31,6 +33,34 @@ namespace
 	/** Inventaire des matériaux demandé par `/radar mats`, servi au prochain tick. */
 	bool GWantMaterialDump = false;
 
+	// --- Prise de contrôle de l'écran entier (mode Full) --------------------------
+	//
+	// `TStrongObjectPtr` et pas des pointeurs nus : ces objets ne sont référencés par rien d'autre
+	// que ces variables globales, le ramasse-miettes les emporterait au premier passage.
+
+	TStrongObjectPtr<UCanvasRenderTarget2D> GOwnRT;
+	TStrongObjectPtr<UMaterialInstanceDynamic> GOwnMaterial;
+
+	/** Le mesh dont on a détourné un slot, et de quoi le lui rendre intact. */
+	TWeakObjectPtr<USkeletalMeshComponent> GOverriddenMesh;
+	TWeakObjectPtr<UMaterialInterface> GOriginalMaterial;
+	int32 GOverriddenSlot = INDEX_NONE;
+
+	/** Notre écran est carré : un cadran rond y tient, ce qu'un bandeau 256x64 ne permet pas. */
+	constexpr int32 OwnScreenSize = 256;
+
+	/**
+	 * Le matériau du moteur qui affiche une texture, sans éclairage : celui des widgets 3D. Il
+	 * évite d'avoir à créer un asset dans l'éditeur — à condition qu'il ait été empaqueté avec le
+	 * jeu, ce que seule l'exécution dira. Son paramètre de texture s'appelle `SlateUI`.
+	 */
+	const TCHAR* PassThroughMaterialPaths[] = {
+		TEXT("/Engine/EngineMaterials/Widget3DPassThrough_Opaque_OneSided"),
+		TEXT("/Engine/EngineMaterials/Widget3DPassThrough_Opaque"),
+		TEXT("/Engine/EngineMaterials/Widget3DPassThrough_Masked"),
+		TEXT("/Engine/EngineMaterials/Widget3DPassThrough_Translucent"),
+	};
+
 	// --- Palette du cadran -------------------------------------------------------
 	// Le vert phosphore d'un tube : c'est la convention du radar, et surtout ça ne se confond avec
 	// rien dans Satisfactory, où tout est orange.
@@ -43,6 +73,46 @@ namespace
 	FString DescribeDescriptor(TSubclassOf<UFGItemDescriptor> Descriptor)
 	{
 		return Descriptor ? Descriptor->GetName() : FString(TEXT("aucune"));
+	}
+
+	/**
+	 * Le slot d'écran du mesh. On le cherche par son NOM (`ScreenMaterialInstance`, relevé par
+	 * `/radar mats`) plutôt qu'en codant l'indice 2 en dur : une mise à jour du jeu qui ajoute un
+	 * slot au mesh décalerait l'indice sans rien casser de visible, et on peindrait sur le boîtier.
+	 */
+	int32 FindScreenSlot(const USkeletalMeshComponent* Mesh)
+	{
+		if (!Mesh)
+		{
+			return INDEX_NONE;
+		}
+
+		for (int32 Index = 0; Index < Mesh->GetNumMaterials(); ++Index)
+		{
+			const UMaterialInterface* Material = Mesh->GetMaterial(Index);
+			if (Material && Material->GetName().Contains(TEXT("Screen")))
+			{
+				return Index;
+			}
+		}
+		return INDEX_NONE;
+	}
+
+	/** Le premier matériau « affiche une texture » du moteur qui répond présent. */
+	UMaterialInterface* LoadPassThroughMaterial()
+	{
+		for (const TCHAR* Path : PassThroughMaterialPaths)
+		{
+			// ⚠️ `LoadObject` et pas `ConstructorHelpers` : hors constructeur, un FObjectFinder
+			// compile mais tue le chargement de la partie (piège déjà payé sur la tourelle).
+			if (UMaterialInterface* Material = LoadObject<UMaterialInterface>(nullptr, Path))
+			{
+				UE_LOG(LogHPScanner, Log, TEXT("[HP] materiau d'ecran : %s"), Path);
+				return Material;
+			}
+			UE_LOG(LogHPScanner, Verbose, TEXT("[HP] materiau absent du paquet : %s"), Path);
+		}
+		return nullptr;
 	}
 
 	/**
@@ -156,10 +226,18 @@ void FHP_ScannerRadar::RegisterHooks()
 
 void FHP_ScannerRadar::SetMode(EHP_RadarMode Mode)
 {
+	// Quitter `Full` doit TOUJOURS rendre son écran au scanner, y compris en passant à `Mire` ou
+	// `Probe` : sinon l'appareil garde notre matériau et le jeu n'a plus aucun moyen de le reprendre.
+	if (GMode == EHP_RadarMode::Full && Mode != EHP_RadarMode::Full)
+	{
+		RestoreScreen();
+	}
+
 	GMode = Mode;
 	GSinceReport = 0.f;
 	GTicks = 0;
 	GPaints = 0;
+	GBpPaints = 0;
 }
 
 EHP_RadarMode FHP_ScannerRadar::GetMode()
@@ -233,6 +311,89 @@ void FHP_ScannerRadar::DumpMaterials(AFGObjectScanner* Scanner)
 	UE_LOG(LogHPScanner, Log, TEXT("[HP] ---- fin inventaire ----"));
 }
 
+bool FHP_ScannerRadar::InstallFullScreen(AFGObjectScanner* Scanner)
+{
+	USkeletalMeshComponent* Mesh = Scanner->mScannerSkeletalMesh;
+	if (!Mesh)
+	{
+		return false;
+	}
+
+	// Déjà installé sur ce mesh : le jeu recrée son matériau d'écran à chaque équipement et à
+	// chaque changement de vue, donc on revérifie — mais on ne réinstalle que si on a perdu la place.
+	if (GOverriddenMesh.Get() == Mesh && GOwnMaterial.IsValid()
+		&& Mesh->GetMaterial(GOverriddenSlot) == GOwnMaterial.Get())
+	{
+		return true;
+	}
+
+	const int32 Slot = FindScreenSlot(Mesh);
+	if (Slot == INDEX_NONE)
+	{
+		UE_LOG(LogHPScanner, Warning, TEXT("[HP] pas de slot d'ecran sur le mesh du scanner."));
+		return false;
+	}
+
+	if (!GOwnRT.IsValid())
+	{
+		GOwnRT.Reset(UCanvasRenderTarget2D::CreateCanvasRenderTarget2D(
+			Scanner, UCanvasRenderTarget2D::StaticClass(), OwnScreenSize, OwnScreenSize));
+	}
+
+	if (!GOwnMaterial.IsValid())
+	{
+		UMaterialInterface* Parent = LoadPassThroughMaterial();
+		if (!Parent)
+		{
+			UE_LOG(LogHPScanner, Error,
+				TEXT("[HP] aucun materiau d'affichage de texture dans le paquet du jeu — il faudra le notre."));
+			return false;
+		}
+
+		GOwnMaterial.Reset(UMaterialInstanceDynamic::Create(Parent, Scanner));
+		if (!GOwnMaterial.IsValid())
+		{
+			return false;
+		}
+		// `SlateUI` est le nom qu'utilise le moteur pour la texture des widgets 3D. On pousse
+		// aussi `Text`, au cas où le matériau retenu serait celui du jeu : un paramètre inconnu
+		// est ignoré sans dégât, alors qu'un paramètre manquant laisse l'écran noir.
+		GOwnMaterial->SetTextureParameterValue(TEXT("SlateUI"), GOwnRT.Get());
+		GOwnMaterial->SetTextureParameterValue(TEXT("Text"), GOwnRT.Get());
+	}
+
+	// L'original, pour pouvoir le rendre. Sans ça, `/radar off` laisserait l'écran à nous jusqu'au
+	// rechargement de la partie.
+	if (GOverriddenMesh.Get() != Mesh)
+	{
+		GOriginalMaterial = Mesh->GetMaterial(Slot);
+	}
+	GOverriddenMesh = Mesh;
+	GOverriddenSlot = Slot;
+
+	Mesh->SetMaterial(Slot, GOwnMaterial.Get());
+	return true;
+}
+
+void FHP_ScannerRadar::RestoreScreen()
+{
+	if (USkeletalMeshComponent* Mesh = GOverriddenMesh.Get())
+	{
+		if (GOverriddenSlot != INDEX_NONE)
+		{
+			// Rendre `nullptr` remet le matériau du mesh d'origine : c'est le bon comportement même
+			// si l'original a été ramassé entre-temps.
+			Mesh->SetMaterial(GOverriddenSlot, GOriginalMaterial.Get());
+		}
+	}
+
+	GOverriddenMesh.Reset();
+	GOriginalMaterial.Reset();
+	GOverriddenSlot = INDEX_NONE;
+	GOwnMaterial.Reset();
+	GOwnRT.Reset();
+}
+
 void FHP_ScannerRadar::RequestMaterialDump()
 {
 	GWantMaterialDump = true;
@@ -284,13 +445,26 @@ void FHP_ScannerRadar::OnScannerTick(AFGObjectScanner* Scanner, float DeltaTime)
 	// LE DESSIN DE CHAQUE FRAME. C'est ici et pas dans OnPaintScreen : mesuré à 0 appel/s, le jeu
 	// ne repeint son bandeau qu'au changement de cible. Une image qui doit vivre (balayage, blips)
 	// se redessine donc depuis le tick, sur notre propre contexte de rendu.
-	if (GMode == EHP_RadarMode::Mire && RT)
+	//
+	// En mode `Full` on peint DANS NOTRE render target, celle que notre matériau affiche sur tout
+	// l'écran ; en mode `Mire`, dans celle du jeu, c'est-à-dire son bandeau de titre.
+	UCanvasRenderTarget2D* Target = nullptr;
+	if (GMode == EHP_RadarMode::Full && InstallFullScreen(Scanner))
+	{
+		Target = GOwnRT.Get();
+	}
+	else if (GMode == EHP_RadarMode::Mire)
+	{
+		Target = RT;
+	}
+
+	if (Target)
 	{
 		UCanvas* Canvas = nullptr;
 		FVector2D Size = FVector2D::ZeroVector;
 		FDrawToRenderTargetContext Context;
 
-		UKismetRenderingLibrary::BeginDrawCanvasToRenderTarget(Scanner, RT, Canvas, Size, Context);
+		UKismetRenderingLibrary::BeginDrawCanvasToRenderTarget(Scanner, Target, Canvas, Size, Context);
 		if (Canvas && Size.X > 0.f && Size.Y > 0.f)
 		{
 			PaintDial(Scanner, Canvas, Size.X, Size.Y);
@@ -304,11 +478,15 @@ void FHP_ScannerRadar::OnScannerTick(AFGObjectScanner* Scanner, float DeltaTime)
 		return;
 	}
 
+	const TCHAR* Surface = (GMode == EHP_RadarMode::Full)
+		? (GOwnMaterial.IsValid() ? TEXT("ecran entier (notre materiau)") : TEXT("ECHEC de la prise d'ecran"))
+		: TEXT("bandeau du jeu");
+
 	GLastProbe = RT
-		? FString::Printf(TEXT("RT %dx%d | cible: %s | %d tick/s | %d dessin/s | %d repeinte(s) du jeu/s"),
-			RT->SizeX, RT->SizeY, *DescribeDescriptor(Descriptor), GTicks, GPaints, GBpPaints)
-		: FString::Printf(TEXT("PAS DE RENDER TARGET | cible: %s | %d tick/s"),
-			*DescribeDescriptor(Descriptor), GTicks);
+		? FString::Printf(TEXT("%s | RT %dx%d | cible: %s | %d tick/s | %d dessin/s"),
+			Surface, RT->SizeX, RT->SizeY, *DescribeDescriptor(Descriptor), GTicks, GPaints)
+		: FString::Printf(TEXT("%s | PAS DE RENDER TARGET | cible: %s | %d tick/s"),
+			Surface, *DescribeDescriptor(Descriptor), GTicks);
 
 	UE_LOG(LogHPScanner, Log, TEXT("[HP] scanner: %s"), *GLastProbe);
 

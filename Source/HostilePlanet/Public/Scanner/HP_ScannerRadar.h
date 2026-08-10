@@ -14,8 +14,14 @@ enum class EHP_RadarMode : uint8
 	Off,
 	/** On ne dessine pas, on DÉCRIT : render target présente ? quelle taille ? quelle cible ? */
 	Probe,
-	/** On peint le cadran sur toute la surface de la render target du jeu. */
+	/** On peint le cadran dans la render target du jeu — c'est-à-dire dans son bandeau de titre. */
 	Mire,
+	/**
+	 * On prend TOUT l'écran : notre propre render target carrée, poussée dans un matériau à nous
+	 * posé sur le slot d'écran du mesh. Le bandeau, l'arc, la bande FICSIT du jeu disparaissent
+	 * avec le matériau qu'ils habitaient.
+	 */
+	Full,
 };
 
 /**
@@ -81,4 +87,10 @@ private:
 	 * les membres de la classe amie.
 	 */
 	static void DumpMaterials(AFGObjectScanner* Scanner);
+
+	/** Pose notre matériau et notre render target sur le slot d'écran. Faux si c'est impossible. */
+	static bool InstallFullScreen(AFGObjectScanner* Scanner);
+
+	/** Rend au scanner son matériau d'origine. Sans faute : sinon l'écran reste à nous. */
+	static void RestoreScreen();
 };

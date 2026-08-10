@@ -87,6 +87,11 @@ namespace
 		TEXT("/Game/FactoryGame/Buildable/Factory/BlueprintDesigner/Material/MI_BlueprintDesigner_Display_01.MI_BlueprintDesigner_Display_01"),
 		TEXT("/Game/FactoryGame/Buildable/Factory/SmartPowerSwitch/Material/MM_SmartPowerSwitch_Screens.MM_SmartPowerSwitch_Screens"),
 		TEXT("/Game/FactoryGame/Buildable/Factory/SignDigital/Material/MM_SignEmissive.MM_SignEmissive"),
+		// [6] L'ÉCRAN DU SCANNER LUI-MÊME. C'est le matériau que le jeu utilise pour TOUTES ses
+		// cibles : son fond, ses scanlines, son arc de distance. Le mettre sur notre quad, c'est
+		// afficher le radar dans exactement la même vitrine que les autres modes — à ceci près que
+		// son paramètre `Text` est mappé sur le bandeau de titre, pas sur toute la surface.
+		TEXT("/Game/FactoryGame/Equipment/ObjectScanner/Material/ObjectScannerScreenStatic.ObjectScannerScreenStatic"),
 	};
 
 	/**

@@ -84,40 +84,40 @@ munitions vient de partir.
 flowchart LR
     subgraph P0["Amorçage — tiers 0 à 2"]
         direction TB
-        U0["<b>Le mod</b><br/>· Threat en fond, invisible<br/>· Faune neutre<br/>· Aucune attaque"]
-        V0["<b>ADO</b><br/>Intro_Welcome<br/>Threat_FirstReading<br/>Fauna_FirstContact"]
+        U0["<b>Le mod</b> — <i>palier mécanique</i><br/>· Threat en fond, invisible<br/>· Faune neutre<br/>· Vacuum, sarbacane, lame<br/>· Tourelle à manivelle<br/>· Branche MAM ouverte"]
+        V0["<b>ADO</b><br/>Intro_Welcome<br/>Threat_FirstReading<br/>Fauna_FirstContact<br/>Loot_FirstHarvest<br/>MAM_BranchOpened<br/>Unlock_CrankTurret"]
         U0 --- V0
     end
 
     subgraph P1["Phase 1 — Smart Plating → tiers 3-4"]
         direction TB
         J1["<i>Jalon jeu</i><br/>Coal Power, acier,<br/>murs et fondations"]
-        U1["<b>Le mod</b><br/>· Intégrité des bâtiments<br/>· Harcèlement de scouts<br/>· Tourelle mitrailleuse<br/>· Munition + douille<br/>· Outil de réparation"]
-        V1["<b>ADO</b><br/>Threat_Rising<br/>Siege_FirstHarassment<br/>Integrity_FirstDamage<br/>Unlock_Turret<br/>Unlock_RepairTool"]
+        U1["<b>Le mod</b> — <i>palier poudre</i><br/>· Intégrité des bâtiments<br/>· Harcèlement de scouts<br/>· <b>Tourelle automatique</b><br/>· Munition + douille<br/>· Outil de réparation<br/>· Murs et portes"]
+        V1["<b>ADO</b><br/>Threat_Rising<br/>Siege_FirstHarassment<br/>Integrity_FirstDamage<br/>Unlock_AutoTurret<br/>Wave_FirstRepelled"]
         J1 --- U1 --- V1
     end
 
     subgraph P2["Phase 2 — Framework, Wiring → tiers 5-6"]
         direction TB
         J2["<i>Jalon jeu</i><br/>Oil Processing,<br/>Petroleum Power"]
-        U2["<b>Le mod</b><br/>· Nids visibles et actifs<br/>· Ciblage des générateurs<br/>· Poste de maintenance<br/>· Murs et portes<br/>· Recyclage des douilles"]
-        V2["<b>ADO</b><br/>Nest_Detected<br/>Nest_Growing<br/>Siege_GeneratorTargeted<br/>Power_Lost<br/>Unlock_Station"]
+        U2["<b>Le mod</b> — <i>palier intelligent</i><br/>· Nids visibles et actifs<br/>· <b>Mode défense des nids</b><br/>· Module de ciblage, radar<br/>· Poste de maintenance<br/>· Châssis d'armure + modules"]
+        V2["<b>ADO</b><br/>Nest_Detected<br/>Nest_DefenseMode<br/>Nerve_FirstHarvest<br/>Unlock_Targeting<br/>Armor_FirstModule"]
         J2 --- U2 --- V2
     end
 
     subgraph P3["Phase 3 — Engine, Control Unit → tiers 7-8"]
         direction TB
         J3["<i>Jalon jeu</i><br/>Aluminium, <b>Nuclear Power</b>,<br/>déchets nucléaires"]
-        U3["<b>Le mod</b><br/>· Rôles ennemis spécialisés<br/>· Tourelles T2<br/>· Munitions spécialisées<br/>· Logistique de munitions"]
-        V3["<b>ADO</b><br/>Threat_High<br/>Nuclear_Waste<br/>Role_Flying / Acid / EMP<br/>Ammo_Depleted<br/>Nest_Destroyed"]
+        U3["<b>Le mod</b><br/>· 3 rôles : Scout, Tank, Flying<br/>· <b>Tourelles spécialisées</b><br/>&nbsp;&nbsp;<i>(débloquées par les boss)</i><br/>· Roombas spécialisés<br/>· Logistique de munitions"]
+        V3["<b>ADO</b><br/>Threat_High<br/>Role_Tank / Role_Flying<br/>Core_FirstHarvest<br/>Unlock_Specialization<br/>Nest_Destroyed"]
         J3 --- U3 --- V3
     end
 
     subgraph P4["Phase 4 — Nuclear Pasta → tier 9"]
         direction TB
         J4["<i>Jalon jeu</i><br/>Quantum Encoding,<br/>Converter"]
-        U4["<b>Le mod</b><br/>· Ruches, structures alien<br/>· Raids coordonnés<br/>· Artillerie, railgun<br/>· Bouclier énergétique"]
-        V4["<b>ADO</b><br/>Threat_Critical<br/>Raid_Incoming<br/>Structure_Alien<br/>Base_Overrun<br/>Hive_Cleared"]
+        U4["<b>Le mod</b><br/>· Ruches, structures alien<br/>· Raids coordonnés<br/>· Bouclier énergétique<br/>· Armure entièrement fusionnée"]
+        V4["<b>ADO</b><br/>Threat_Critical<br/>Raid_Incoming<br/>Structure_Alien<br/>Armor_FullyMerged<br/>Hive_Cleared"]
         J4 --- U4 --- V4
     end
 
@@ -149,9 +149,12 @@ lui-même se débloque au tier 2. Aucune consommation électrique continue signi
 | Threat global + grille locale | ✅ codé (`Threat/`) | `/threat` — tourne mais rien ne l'affiche |
 | Faune neutre observable | ✅ codé (`Fauna/`, `Creatures/`) | `/fauna`, `/spawn` |
 | Lecture de la menace (HUD) | 🚧 partiel (`Debug/HP_DebugHud`) | HUD de dev, pas encore un objet in-game |
-| Couteau à dépecer → Chitin Plate | ❌ à faire | [arsenal](plan_arsenal_et_defenses.md) — la porte d'entrée de l'économie du loot |
+| Vacuum cleaner (loot des cadavres en zone) | ❌ à faire | [arsenal](plan_arsenal_et_defenses.md) — palier mécanique |
 | Sarbacane + dards (silencieuse) | ❌ à faire | arme d'exploration, n'ajoute rien à la menace locale |
-| Lame de chitine | ❌ à faire | mêlée sans énergie |
+| Lame en os | ❌ à faire | mêlée sans énergie |
+| **Tourelle à manivelle** | ❌ à faire | posable/déplaçable, le joueur monte dessus et vise, tire ses propres Spiked Rebar |
+| Armour Frame Mk.0 | ❌ à faire | le châssis nu, base de toute l'armure modulaire |
+| Branche MAM « Xeno-Armament » | ❌ à faire | ouverte par la 1re analyse de *Remains* |
 
 **Répliques ADO**
 
@@ -161,9 +164,13 @@ lui-même se débloque au tier 2. Aucune consommation électrique continue signi
 | `ADO_Threat_FirstReading` | Threat passe au-dessus de 0 | Your industrial signature is now measurable from orbit. Congratulations are, at this stage, premature. | Your industrial signature is now measurable from orbit. Congratulations are, at this stage, premature. |
 | `ADO_Fauna_FirstContact` | 1re créature entre dans le rayon de la base | Local fauna detected near your facility. It is watching. fixit policy is to consider this normal. | Local fauna detected near your facility. It is watching. FICSIT policy is to consider this normal. |
 | `ADO_Fauna_FirstKill` | 1re créature tuée par le joueur | First specimen removed. I have logged it as an accident. Both of us know otherwise. | First specimen removed. I have logged it as an accident. Both of us know otherwise. |
-| `ADO_Loot_FirstHarvest` | 1re carcasse dépecée — **le message clé de l'amorçage** | Chitin recovered. It is stronger than your steel, it costs you nothing but ammunition, and it only grows on things that are trying to kill you. | Chitin recovered. It is stronger than your steel, it costs you nothing but ammunition, and it only grows on things that are trying to kill you. |
+| `ADO_Loot_FirstHarvest` | 1er *Remains* ramassé — **le message clé de l'amorçage** | Organic remains collected. ada will tell you these make medicine. She is not wrong. She is not being imaginative either. | Organic remains collected. ADA will tell you these make medicine. She is not wrong. She is not being imaginative either. |
+| `ADO_MAM_BranchOpened` | 1re analyse de *Remains* au MAM (racine « Xeno-Armament ») | Analysis complete. Everything they are made of, you can build with. I have opened a research path that fixit did not authorize. | Analysis complete. Everything they are made of, you can build with. I have opened a research path that FICSIT did not authorize. |
+| `ADO_Unlock_Vacuum` | Vacuum cleaner fabriqué | Field salvage unit ready. Walk over what is left of them. I would rather you spent your evenings building than kneeling. | Field salvage unit ready. Walk over what is left of them. I would rather you spent your evenings building than kneeling. |
 | `ADO_Unlock_Blowgun` | Sarbacane fabriquée | Ranged tooling assembled. It is quiet. The planet measures noise, and I would like it to keep underestimating you. | Ranged tooling assembled. It is quiet. The planet measures noise, and I would like it to keep underestimating you. |
-| `ADO_Unlock_Blade` | Lame de chitine fabriquée | You have made a blade out of them, to use on them. fixit files this under resourcefulness. | You have made a blade out of them, to use on them. FICSIT files this under resourcefulness. |
+| `ADO_Unlock_Blade` | Lame en os fabriquée | You have made a blade out of them, to use on them. fixit files this under resourcefulness. | You have made a blade out of them, to use on them. FICSIT files this under resourcefulness. |
+| `ADO_Unlock_CrankTurret` | Tourelle à manivelle construite | Emplacement deployed. It does not aim, it does not reload, and it does not work while you are elsewhere. You are the automation. | Emplacement deployed. It does not aim, it does not reload, and it does not work while you are elsewhere. You are the automation. |
+| `ADO_Crank_FirstDefense` | 1re créature tuée depuis la manivelle | Confirmed, from the crank. Note that you produced nothing during those two minutes. Remember the feeling. | Confirmed, from the crank. Note that you produced nothing during those two minutes. Remember the feeling. |
 
 ## Phase 1 — Smart Plating (tiers 3-4)
 
@@ -182,9 +189,8 @@ a besoin.
 | Tourelle mitrailleuse | ✅ codé (`Turrets/`) | `/turret` — bâtiment de production, recette munition → douille |
 | Munition + douille | ✅ codé | `HP_AmmoSourceDescriptor`, `HP_CasingDescriptor` |
 | Outil de réparation + kit | ✅ codé (`Integrity/`) | `/repair` |
-| Armure de chitine Mk.1 | ❌ à faire | slot `ES_BODY`, exclusif avec la Hazmat Suit — voir [arsenal](plan_arsenal_et_defenses.md) |
-| Murs / portes | ❌ à faire | canalisent l'approche, n'arrêtent ni Flying ni Burrower |
-| Équarrissoir Mk.1 (cadavres → chitine + remains) | ❌ à faire | **le bâtiment qui ferme la boucle économique** ; doit arriver dans la même phase que la tourelle |
+| Murs / portes | ❌ à faire | canalisent l'approche, n'arrêtent pas les Flying |
+| Armes à feu du mod (« Xeno Firearms ») | ❌ à faire | ligne propre au mod, fabriquée avec du loot — complète le Rebar Gun sans le doubler |
 
 > 💡 Le schematic de la tourelle doit dépendre de `Coal Power`, pas d'un seuil de Threat : le joueur
 > doit pouvoir alimenter la tourelle au moment où il l'obtient. `UFGGamePhaseReachedDependency` ou
@@ -197,14 +203,14 @@ a besoin.
 | `ADO_Threat_Rising` | 1re centrale à charbon en service | Continuous power generation detected. Your facility now runs while you sleep. So does the attention it attracts. | Continuous power generation detected. Your facility now runs while you sleep. So does the attention it attracts. |
 | `ADO_Siege_FirstHarassment` | 1re attaque sur un bâtiment | Hostile signatures converging on your fixit facility. This is no longer a fauna study. | Hostile signatures converging on your FICSIT facility. This is no longer a fauna study. |
 | `ADO_Integrity_FirstDamage` | 1er bâtiment endommagé | Structural integrity compromised. fixit reminds you that buildings are an asset, not a shield. | Structural integrity compromised. FICSIT reminds you that buildings are an asset, not a shield. |
-| `ADO_Unlock_Turret` | Schematic tourelle débloqué | Defense schematics released. Note that a turret is a factory machine. It consumes, it produces, and it stops when you forget it. | Defense schematics released. Note that a turret is a factory machine. It consumes, it produces, and it stops when you forget it. |
+| `ADO_Unlock_AutoTurret` | Schematic tourelle automatique débloqué | Defense schematics released. Note that a turret is a factory machine. It consumes, it produces, and it stops when you forget it. | Defense schematics released. Note that a turret is a factory machine. It consumes, it produces, and it stops when you forget it. |
 | `ADO_Unlock_RepairTool` | Schematic outil de réparation débloqué | Repair tooling authorized. Damage is now your problem to solve, rather than mine to report. | Repair tooling authorized. Damage is now your problem to solve, rather than mine to report. |
 | `ADO_Wave_FirstIncoming` | 1re vague détectée en approche | A group has left the tree line and is not slowing down. You have roughly forty seconds to have an opinion about it. | A group has left the tree line and is not slowing down. You have roughly forty seconds to have an opinion about it. |
 | `ADO_Turret_FirstKill` | 1re créature tuée par une tourelle | Automated defense confirmed a kill. You were not required. That is the entire point of automation. | Automated defense confirmed a kill. You were not required. That is the entire point of automation. |
 | `ADO_Wave_FirstRepelled` | 1re vague repoussée sans perdre de bâtiment — **jalon majeur** | Assault repelled. Nothing you built is missing. Note the corpses outside your perimeter: that is inventory, not debris. | Assault repelled. Nothing you built is missing. Note the corpses outside your perimeter: that is inventory, not debris. |
 | `ADO_Building_FirstLost` | 1er bâtiment **détruit** (et non simplement endommagé) | A structure has been removed from your facility by something that did not consult the build menu. | A structure has been removed from your facility by something that did not consult the build menu. |
-| `ADO_Unlock_Armor` | Armure de chitine Mk.1 fabriquée | Personal plating equipped. It will not stop everything. It will stop the first thing, which historically is what matters. | Personal plating equipped. It will not stop everything. It will stop the first thing, which historically is what matters. |
-| `ADO_Loot_Automated` | 1er équarrissoir en service | Carcass processing online. Your defenses now have an output. I did not expect you to reach this conclusion so quickly. | Carcass processing online. Your defenses now have an output. I did not expect you to reach this conclusion so quickly. |
+| `ADO_AutoTurret_FirstBuilt` | 1re tourelle automatique posée et alimentée | It fires without you. Go back to your factory. That was the entire purpose of the crank: to make you want this. | It fires without you. Go back to your factory. That was the entire purpose of the crank: to make you want this. |
+| `ADO_Unlock_Armor` | Armour Frame équipé | Personal frame fitted. It will not stop everything. It will stop the first thing, which historically is what matters. | Personal frame fitted. It will not stop everything. It will stop the first thing, which historically is what matters. |
 | `ADO_Phase_1_Delivered` | Phase 1 livrée au Space Elevator | Phase one complete. You have told the planet you intend to stay. It has understood. | Phase one complete. You have told the planet you intend to stay. It has understood. |
 
 ## Phase 2 — Versatile Framework, Automated Wiring (tiers 5-6)
@@ -223,10 +229,10 @@ l'ancre naturelle du basculement : les nids cessent d'être décoratifs.
 | Poste de maintenance | ✅ codé (`Integrity/`) | réparation automatique de zone |
 | Recyclage des douilles | 🚧 recette à équilibrer | boucle économique du README |
 | Fusil de précision + lunette | 🚧 (`Weapons/`) | arme d'expédition : tuer un nid avant qu'il envoie |
-| Tourelle canon (anti-Tank) / lance-flammes (tuyau de carburant) | ❌ à faire | [arsenal](plan_arsenal_et_defenses.md) |
-| Munitions incendiaires / perforantes | ❌ à faire | une douille par type |
-| Armure composite Mk.2 | ❌ à faire | — |
-| Radar / détecteur | ❌ à faire | déclencheur de `ADO_Wave_Incoming` — annonce la vague avant l'arrivée |
+| Munitions perforantes / explosives | ❌ à faire | une douille par type ; réponse de secours au Tank |
+| **Module de ciblage** (Nerve Cluster de mini-boss) | ❌ à faire | le composant qui fait passer une machine de « tire » à « choisit » |
+| Radar / détecteur | ❌ à faire | déclencheur de `ADO_Wave_Incoming` ; relève la position des nids |
+| Powered Frame + 1ers modules d'armure | ❌ à faire | fusion des équipements vanilla (hazmat, jetpack…) — voir [arsenal](plan_arsenal_et_defenses.md) |
 
 **Répliques ADO**
 
@@ -239,9 +245,12 @@ l'ancre naturelle du basculement : les nids cessent d'être décoratifs.
 | `ADO_Power_Lost` | Coupure de courant pendant une attaque | Power grid down. Turrets are inert. fixit wishes you a productive reflection on redundancy. | Power grid down. Turrets are inert. FICSIT wishes you a productive reflection on redundancy. |
 | `ADO_Unlock_MaintenanceStation` | Schematic poste de maintenance débloqué | Maintenance station available. It repairs what you have stopped noticing. | Maintenance station available. It repairs what you have stopped noticing. |
 | `ADO_Unlock_Rifle` | Fusil de précision fabriqué | Long range weapon assembled. You can now end a problem before it becomes a wave. I encourage the habit. | Long range weapon assembled. You can now end a problem before it becomes a wave. I encourage the habit. |
-| `ADO_Unlock_TurretVariants` | 1re tourelle non-mitrailleuse construite | A second turret type. Different ammunition, different belt, different failure mode. Defense is now a factory problem. | A second turret type. Different ammunition, different belt, different failure mode. Defense is now a factory problem. |
+| `ADO_Nerve_FirstHarvest` | 1er Amas nerveux récupéré sur un mini-boss | Sensory tissue recovered. It is how they choose. It is now how your turrets will choose. | Sensory tissue recovered. It is how they choose. It is now how your turrets will choose. |
+| `ADO_Unlock_Targeting` | Module de ciblage débloqué au MAM | Targeting systems online. Until now your defenses shot at whatever moved. Selection is the entire difference between noise and defense. | Targeting systems online. Until now your defenses shot at whatever moved. Selection is the entire difference between noise and defense. |
 | `ADO_Unlock_Radar` | 1er radar en service | Early warning active. You will now know they are coming. Whether that improves your evening is your affair. | Early warning active. You will now know they are coming. Whether that improves your evening is your affair. |
-| `ADO_Wall_Bypassed` | 1re créature franchit le périmètre (Flying / Burrower) | Something went over your wall. Or under it. The wall performed exactly as designed, which is the problem. | Something went over your wall. Or under it. The wall performed exactly as designed, which is the problem. |
+| `ADO_Wall_Bypassed` | 1er Flying franchit le périmètre | Something went over your wall. The wall performed exactly as designed, which is the problem. | Something went over your wall. The wall performed exactly as designed, which is the problem. |
+| `ADO_Nest_DefenseMode` | 1re fois qu'un nid attaqué bascule en mode défense | You hit it, and it stopped producing for the future. It is producing for right now. Finish this, or leave. | You hit it, and it stopped producing for the future. It is producing for right now. Finish this, or leave. |
+| `ADO_Nest_Abandoned` | Le joueur décroche et le nid retombe au calme | You disengaged. The nest has returned to its previous state, including everything you had already destroyed. | You disengaged. The nest has returned to its previous state, including everything you had already destroyed. |
 
 ## Phase 3 — Modular Engine, Adaptive Control Unit (tiers 7-8)
 
@@ -253,11 +262,12 @@ du jeu vanilla que le joueur ne peut pas simplement stocker et oublier. C'est le
 
 | Élément | État du code | Note |
 |---|---|---|
-| Rôles ennemis (Flying, Acid, EMP, Burrower, Tank…) | 🚧 partiel (`HP_MobComponent`) | 3 rôles visés d'abord : Scout, Tank, Flying |
-| Tourelles T2 (canon, lance-flammes, laser) | ❌ à faire | progression du README |
-| Munitions spécialisées (Explosive, AP, EMP) | ❌ à faire | une douille par type |
+| Rôles ennemis — **3 en 1.0** : Scout, Tank, Flying | 🚧 partiel (`HP_CreatureComponent`) | les 7 autres rôles du README passent post-1.0 |
+| Tourelles spécialisées (Suppression / Anti-Armour / Anti-Air) | ❌ à faire | **une par rôle, chacune débloquée par son boss** |
+| Munitions spécialisées (AP, Explosive) | ❌ à faire | réponses de secours, une douille par type |
 | Stock + convoyeur de munitions | ❌ à faire | logistique de défense |
-| Factions par biome | ❌ à faire | — |
+| Roombas spécialisés (flore / douilles / réparation) | ❌ à faire | rattachés au poste de maintenance ; exigent ordinateurs + batteries |
+| Factions par biome | ❌ à faire | post-1.0 |
 
 **Répliques ADO**
 
@@ -266,14 +276,16 @@ du jeu vanilla que le joueur ne peut pas simplement stocker et oublier. C'est le
 | `ADO_Threat_High` | 1er réacteur nucléaire en service | Fission online. The planet is no longer reacting to you. It is adapting to you. | Fission online. The planet is no longer reacting to you. It is adapting to you. |
 | `ADO_Nuclear_Waste` | 1er fût de déchets nucléaires produit | Waste containment logged. Whatever grows near it will not be in my catalogue. | Waste containment logged. Whatever grows near it will not be in my catalogue. |
 | `ADO_Role_Flying` | 1er ennemi volant | Airborne hostiles inbound. Your walls are, from their perspective, decorative. | Airborne hostiles inbound. Your walls are, from their perspective, decorative. |
-| `ADO_Role_Acid` | 1er ennemi corrosif | Corrosive organisms detected. They do not attack you. They attack what you built. | Corrosive organisms detected. They do not attack you. They attack what you built. |
-| `ADO_Role_EMP` | 1er ennemi EMP | Electromagnetic discharge from hostile biomass. Turret systems offline in the affected sector. | Electromagnetic discharge from hostile biomass. Turret systems offline in the affected sector. |
+| `ADO_Role_Acid` | 1er ennemi corrosif — **post-1.0** | Corrosive organisms detected. They do not attack you. They attack what you built. | Corrosive organisms detected. They do not attack you. They attack what you built. |
+| `ADO_Role_EMP` | 1er ennemi EMP — **post-1.0** | Electromagnetic discharge from hostile biomass. Turret systems offline in the affected sector. | Electromagnetic discharge from hostile biomass. Turret systems offline in the affected sector. |
 | `ADO_Ammo_Depleted` | Une tourelle tombe à court de munitions | A turret has run dry. It is now a very expensive statue. | A turret has run dry. It is now a very expensive statue. |
 | `ADO_Nest_Destroyed` | Le joueur détruit un nid | Nest neutralized. Regional pressure reduced. This is the only method that has ever worked. | Nest neutralized. Regional pressure reduced. This is the only method that has ever worked. |
 | `ADO_Unlock_TurretT2` | Schematic tourelle T2 débloqué | Heavier ordnance approved. Note the ammunition is not interchangeable. Plan your belts accordingly. | Heavier ordnance approved. Note the ammunition is not interchangeable. Plan your belts accordingly. |
-| `ADO_Unlock_ArmorMk3` | Armure motorisée Mk.3 fabriquée | Powered plating online. You are now harder to kill than most of your buildings. Consider what that says about your priorities. | Powered plating online. You are now harder to kill than most of your buildings. Consider what that says about your priorities. |
-| `ADO_Unlock_NestCharge` | 1re charge de démolition fabriquée | Demolition charge ready. It requires you to stand next to a nest for ninety seconds. I have no further advice. | Demolition charge ready. It requires you to stand next to a nest for ninety seconds. I have no further advice. |
-| `ADO_Core_FirstHarvest` | 1er noyau alien récupéré sur un nid détruit | Alien core recovered. This does not exist anywhere else on the planet. Everything above this point in your tech tree runs on them. | Alien core recovered. This does not exist anywhere else on the planet. Everything above this point in your tech tree runs on them. |
+| `ADO_Unlock_PoweredFrame` | Châssis d'armure motorisé équipé | Powered frame online. You are now harder to kill than most of your buildings. Consider what that says about your priorities. | Powered frame online. You are now harder to kill than most of your buildings. Consider what that says about your priorities. |
+| `ADO_Armor_FirstModule` | 1er équipement fusionné dans le châssis (hazmat, jetpack…) | Module integrated. fixit issues one suit per pioneer and expects you to choose. You have declined to choose. | Module integrated. FICSIT issues one suit per pioneer and expects you to choose. You have declined to choose. |
+| `ADO_Core_FirstHarvest` | 1er Noyau alien récupéré sur un boss | Alien core recovered. Only the large ones carry these. Everything above this point in your research runs on them, which means it runs on you going out there. | Alien core recovered. Only the large ones carry these. Everything above this point in your research runs on them, which means it runs on you going out there. |
+| `ADO_Unlock_Specialization` | 1re tourelle spécialisée débloquée (anti-air / anti-blindé / suppression) | Specialized ordnance approved. One turret type is no longer an answer. Match the weapon to the thing that is walking at you. | Specialized ordnance approved. One turret type is no longer an answer. Match the weapon to the thing that is walking at you. |
+| `ADO_Role_Tank` | 1er Tank détecté | Heavy specimen inbound. Your rate of fire is irrelevant against it. You need weight per shot, and you do not have it yet. | Heavy specimen inbound. Your rate of fire is irrelevant against it. You need weight per shot, and you do not have it yet. |
 
 ## Phase 4 — Nuclear Pasta et compagnie (tier 9)
 
@@ -288,7 +300,7 @@ limite : il faut sortir et détruire la source.
 | Ruches (multi-entrées, mini-boss) | ❌ à faire | — |
 | Structures alien (labo, portail, tour) | ❌ à faire | mécanique propre à chacune |
 | Raids coordonnés multi-nids | ❌ à faire | `HP_NestDirector` |
-| Artillerie / railgun | ❌ à faire | haut de la progression tourelles |
+| Armure entièrement fusionnée (tous modules) | ❌ à faire | récompense de fin : les équipements vanilla cumulés en un seul châssis |
 | Bouclier énergétique | ❌ à faire | — |
 
 **Répliques ADO**
@@ -300,9 +312,8 @@ limite : il faut sortir et détruire la source.
 | `ADO_Structure_Alien_Detected` | 1re structure alien scannée | This structure was not grown. It was designed. By something. | This structure was not grown. It was designed. By something. |
 | `ADO_Base_Overrun` | Perte de plus de X % des bâtiments d'un secteur | Perimeter has failed. Recommend withdrawal. fixit will record this as a voluntary relocation. | Perimeter has failed. Recommend withdrawal. FICSIT will record this as a voluntary relocation. |
 | `ADO_Hive_Cleared` | Ruche détruite | Hive cleared. The region is quiet. Enjoy it. Your factory is still running. | Hive cleared. The region is quiet. Enjoy it. Your factory is still running. |
-| `ADO_Unlock_Artillery` | 1re pièce d'artillerie en service | Artillery calibrated. You can now destroy a nest you have never visited. This is the first weapon that scares me. | Artillery calibrated. You can now destroy a nest you have never visited. This is the first weapon that scares me. |
-| `ADO_Unlock_Shield` | 1er bouclier énergétique alimenté | Shield dome active. It draws more power than your first three factories combined, and it does not stop burrowers. | Shield dome active. It draws more power than your first three factories combined, and it does not stop burrowers. |
-| `ADO_Unlock_ExoFrame` | Exo-armature équipée | Exo frame engaged. You are no longer, strictly speaking, the most fragile thing in this facility. | Exo frame engaged. You are no longer, strictly speaking, the most fragile thing in this facility. |
+| `ADO_Unlock_Shield` | 1er bouclier énergétique alimenté | Shield dome active. It draws more power than your first three factories combined. | Shield dome active. It draws more power than your first three factories combined. |
+| `ADO_Armor_FullyMerged` | Tous les modules d'armure fusionnés dans le châssis | Frame complete. Radiation, flight, impact — one suit. You are no longer, strictly speaking, the most fragile thing in this facility. | Frame complete. Radiation, flight, impact — one suit. You are no longer, strictly speaking, the most fragile thing in this facility. |
 
 ## Phase 5 — livraison finale
 
@@ -337,7 +348,7 @@ seule ne transmet pas.
 | `ADO_Wave_Costly` | Vague repoussée mais bilan matériel négatif | Perimeter held. Repairs will cost more than the assault yielded. That is not a victory, that is a subscription. | Perimeter held. Repairs will cost more than the assault yielded. That is not a victory, that is a subscription. |
 | `ADO_Armor_Saved` | L'armure absorbe un coup qui aurait été fatal | Your plating absorbed that. Without it, this message would have been a death report. | Your plating absorbed that. Without it, this message would have been a death report. |
 | `ADO_Player_Death` | Le joueur meurt pendant une attaque | You have been reclassified as biomass. Temporarily. fixit has your inventory, and your dignity, on file. | You have been reclassified as biomass. Temporarily. FICSIT has your inventory, and your dignity, on file. |
-| `ADO_Chitin_Starved` | L'équarrissoir tourne à vide depuis longtemps | Carcass intake is empty. Your defenses are working, which means your economy is not being fed. Choose which you prefer. | Carcass intake is empty. Your defenses are working, which means your economy is not being fed. Choose which you prefer. |
+| `ADO_Loot_Uncollected` | Beaucoup de loot laissé au sol après une vague | There is research lying outside your perimeter, and it will not wait for you indefinitely. | There is research lying outside your perimeter, and it will not wait for you indefinitely. |
 | `ADO_Threat_Falling` | Threat redescend d'un palier | Threat level falling. The planet is losing interest in you. Do not take it personally. | Threat level falling. The planet is losing interest in you. Do not take it personally. |
 | `ADO_Casing_Recycling` | 1re douille recyclée | Spent casings recovered. Eighty percent of a round is the shell you already paid for. | Spent casings recovered. Eighty percent of a round is the shell you already paid for. |
 | `ADO_Casing_Overflow` | Le tapis de douilles est saturé | Casing output is backed up. Your turrets will jam long before your enemies tire. | Casing output is backed up. Your turrets will jam long before your enemies tire. |
@@ -359,7 +370,7 @@ seule ne transmet pas.
 > un seul message par déclencheur pour la v1, cooldown côté C++.
 
 > ❓ **À confirmer** : `ADO_Wave_Costly` suppose de savoir calculer le **bilan matériel d'une vague**
-> (chitine récupérée − munitions consommées − réparations). Rien ne l'agrège aujourd'hui. Hypothèse
+> (loot récupéré − munitions consommées − réparations). Rien ne l'agrège aujourd'hui. Hypothèse
 > retenue : un compteur ouvert à la détection de la vague et fermé 60 s après le dernier mort, porté
 > par `AHP_SiegeSubsystem`. Si c'est trop coûteux, la réplique se replie sur un critère plus simple
 > (« au moins un bâtiment détruit »).
@@ -400,11 +411,16 @@ seule ne transmet pas.
 
 ## Journal
 
+- 2026-08-09 — recalage sur les arbitrages d'arsenal : la chitine et l'équarrissoir disparaissent au
+  profit du **loot vanilla + branche MAM**, du **vacuum cleaner**, de la **tourelle à manivelle**
+  (première défense, le joueur monte dessus), de l'**armure modulaire** à fusion d'équipements et du
+  **mode défense des nids**. Rôles ramenés à 3 (Scout, Tank, Flying) — Acid et EMP marqués post-1.0.
+  Répliques concernées réécrites, `ADO_Unlock_Turret` renommé `ADO_Unlock_AutoTurret`.
 - 2026-08-09 — ajout de la section « Deux natures d'événement » (Jalon vs État) ; 24 répliques
   nouvelles couvrant le loot (`ADO_Loot_FirstHarvest`, `ADO_Core_FirstHarvest`,
   `ADO_Loot_Automated`), les vagues (`ADO_Wave_FirstIncoming`, `ADO_Wave_FirstRepelled`,
   `ADO_Wave_Repelled`, `ADO_Wave_Costly`, `ADO_Wall_Bypassed`), les déblocages d'armes et d'armures
-  (`ADO_Unlock_Blowgun|Blade|Armor|Rifle|TurretVariants|Radar|ArmorMk3|NestCharge|Artillery|Shield|ExoFrame`)
+  (`ADO_Unlock_*`)
   et le joueur (`ADO_Armor_Saved`, `ADO_Player_Death`). Tableaux de déblocage complétés par phase.
   L'arsenal détaillé part dans [plan_arsenal_et_defenses.md](plan_arsenal_et_defenses.md).
 - 2026-08-08 — réécriture : la colonne vertébrale devient la progression réelle du jeu (phases de

@@ -17,9 +17,8 @@ enum class EHP_RadarMode : uint8
 	/** On peint le cadran dans la render target du jeu — c'est-à-dire dans son bandeau de titre. */
 	Mire,
 	/**
-	 * On prend TOUT l'écran : notre propre render target carrée, poussée dans un matériau à nous
-	 * posé sur le slot d'écran du mesh. Le bandeau, l'arc, la bande FICSIT du jeu disparaissent
-	 * avec le matériau qu'ils habitaient.
+	 * On prend TOUT l'écran : un quad posé DEVANT lui, portant notre matériau et notre render
+	 * target. Il recouvre le bandeau, l'arc et la bande FICSIT du jeu sans y toucher.
 	 */
 	Full,
 };
@@ -35,15 +34,20 @@ enum class EHP_RadarMode : uint8
  * `friend class FHP_ScannerRadar;` dans le header du jeu, et un `struct` déclaré ami comme une
  * `class` casse le build (`-Wmismatched-tags`, traité en erreur ici).
  *
- * CE QUE LA SONDE A APPRIS (2026-08-10, en jeu) — l'écran du scanner N'EST PAS un canvas. Sa
- * render target ne fait que **256x64** : c'est le seul BANDEAU DE TITRE, celui qui affiche le nom
- * de la cible. L'arc, le point de distance et la bande FICSIT sont dessinés par le MATÉRIAU de
- * l'écran (`UpdateScreenMaterialData` pousse des paramètres), pas par du dessin 2D.
+ * CE QUE LES SONDES ONT APPRIS (2026-08-10, en jeu) :
  *
- * Conséquence : on peint dans le bandeau depuis `Tick`, et couvrir tout l'écran demandera notre
- * propre matériau posé sur le slot d'écran du mesh. `PaintScannerScreen` reste hooké mais ne se
- * déclenche presque jamais (0 appel/s mesuré) : le jeu ne repeint son bandeau qu'au changement de
- * cible. C'est pour ça que le dessin vit dans `Tick`.
+ * 1. L'écran du scanner N'EST PAS un canvas. Sa render target ne fait que **256x64** — le seul
+ *    BANDEAU DE TITRE, celui qui affiche le nom de la cible. L'arc, le point de distance et la
+ *    bande FICSIT sont dessinés par le MATÉRIAU de l'écran (`UpdateScreenMaterialData` pousse des
+ *    paramètres), pas par du dessin 2D. D'où le mode `Mire`, qui se contente du bandeau.
+ * 2. Le jeu ne repeint ce bandeau qu'au CHANGEMENT de cible (0 appel/s à `PaintScannerScreen` en
+ *    régime permanent) : une image qui doit vivre se redessine donc depuis `Tick`.
+ * 3. ⚠️ ON NE POSE PLUS AUCUN MATÉRIAU SUR LE MESH DU SCANNER. Trois crashes l'ont établi : le
+ *    cook d'alpakit ne produit de nos matériaux que la variante de shader pour mesh STATIQUE,
+ *    quoi que dise la case « Used with Skeletal Mesh ». Poser un tel matériau sur un mesh à os
+ *    fait refuser le pipeline graphique par D3D12, et Unreal traite ça comme une erreur FATALE.
+ *    Le mode `Full` passe donc par un QUAD STATIQUE posé devant l'écran — la seule variante dont
+ *    on ait la preuve qu'elle est cuite.
  */
 class HOSTILEPLANET_API FHP_ScannerRadar
 {
@@ -79,6 +83,20 @@ public:
 	 * n'a été tenu en main depuis le lancement — ce qui est déjà une information.
 	 */
 	static FString GetLastProbe();
+
+	/**
+	 * Réglage vivant du quad (`/radar nudge|rot|size`).
+	 *
+	 * Personne ne connaît la position de l'écran dans le repère du mesh : elle se trouve à l'œil,
+	 * en jeu, et les valeurs trouvées seront ensuite écrites en dur. C'est la méthode « les cheats
+	 * d'abord » appliquée à un placement.
+	 */
+	static void NudgeQuad(const FVector& DeltaCm);
+	static void RotateQuad(const FRotator& Delta);
+	static void ScaleQuad(float Factor);
+
+	/** Le placement courant, en une ligne copiable dans le code. */
+	static FString GetQuadPlacement();
 
 private:
 	/**

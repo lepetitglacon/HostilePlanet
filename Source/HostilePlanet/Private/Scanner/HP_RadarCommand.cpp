@@ -20,7 +20,7 @@ namespace
 AHP_RadarCommand::AHP_RadarCommand()
 {
 	CommandName = TEXT("radar");
-	Usage = FText::FromString(TEXT("/radar [probe|mire|full|mats|off] - ecran du scanner d'objets"));
+	Usage = FText::FromString(TEXT("/radar [probe|mire|full|mats|off|nudge x y z|rot p y r|size f]"));
 	MinNumberOfArguments = 0;
 
 	// L'écran est LOCAL : il n'a de sens que pour un joueur qui tient le scanner devant un écran.
@@ -58,6 +58,33 @@ EExecutionStatus AHP_RadarCommand::ExecuteCommand_Implementation(UCommandSender*
 		return EExecutionStatus::COMPLETED;
 	}
 
+	// Le placement du quad se règle EN JEU, à l'œil : personne ne connaît la position de l'écran
+	// dans le repère du mesh du scanner. Les valeurs trouvées seront ensuite écrites en dur.
+	if (First == TEXT("nudge") || First == TEXT("rot") || First == TEXT("size"))
+	{
+		const auto Arg = [&Arguments](int32 Index) -> float
+		{
+			return Arguments.IsValidIndex(Index) ? FCString::Atof(*Arguments[Index]) : 0.f;
+		};
+
+		if (First == TEXT("nudge"))
+		{
+			FHP_ScannerRadar::NudgeQuad(FVector(Arg(1), Arg(2), Arg(3)));
+		}
+		else if (First == TEXT("rot"))
+		{
+			FHP_ScannerRadar::RotateQuad(FRotator(Arg(1), Arg(2), Arg(3)));
+		}
+		else
+		{
+			const float Factor = Arguments.IsValidIndex(1) ? FCString::Atof(*Arguments[1]) : 1.f;
+			FHP_ScannerRadar::ScaleQuad(Factor > 0.f ? Factor : 1.f);
+		}
+
+		Sender->SendChatMessage(FHP_ScannerRadar::GetQuadPlacement(), FLinearColor::White);
+		return EExecutionStatus::COMPLETED;
+	}
+
 	EHP_RadarMode Mode;
 	if (First == TEXT("probe"))     { Mode = EHP_RadarMode::Probe; }
 	else if (First == TEXT("mire")) { Mode = EHP_RadarMode::Mire; }
@@ -65,7 +92,7 @@ EExecutionStatus AHP_RadarCommand::ExecuteCommand_Implementation(UCommandSender*
 	else if (First == TEXT("off"))  { Mode = EHP_RadarMode::Off; }
 	else
 	{
-		Sender->SendChatMessage(TEXT("Usage : /radar [probe|mire|full|mats|off]"), FLinearColor::Red);
+		Sender->SendChatMessage(TEXT("Usage : /radar [probe|mire|full|mats|off|nudge|rot|size]"), FLinearColor::Red);
 		return EExecutionStatus::BAD_ARGUMENTS;
 	}
 

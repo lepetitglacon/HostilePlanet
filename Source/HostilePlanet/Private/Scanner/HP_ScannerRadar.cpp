@@ -10,6 +10,8 @@
 #include "GameFramework/Pawn.h"
 
 #include "Components/SkeletalMeshComponent.h"
+#include "Components/StaticMeshComponent.h"
+#include "Engine/StaticMesh.h"
 #include "Engine/Canvas.h"
 #include "Engine/CanvasRenderTarget2D.h"
 #include "Engine/Engine.h"
@@ -47,27 +49,29 @@ namespace
 	TStrongObjectPtr<UCanvasRenderTarget2D> GOwnRT;
 	TStrongObjectPtr<UMaterialInstanceDynamic> GOwnMaterial;
 
-	/** Le mesh dont on a détourné un slot, et de quoi le lui rendre intact. */
-	TWeakObjectPtr<USkeletalMeshComponent> GOverriddenMesh;
-	TWeakObjectPtr<UMaterialInterface> GOriginalMaterial;
-	int32 GOverriddenSlot = INDEX_NONE;
+	/** Le quad posé devant l'écran. Détruit dès qu'on quitte le mode. */
+	TWeakObjectPtr<UStaticMeshComponent> GQuad;
+
+	// Placement du quad dans le repère du mesh du scanner. Valeurs de DÉPART, à affiner en jeu
+	// (`/radar nudge|rot|size`) puis à réécrire ici — personne ne connaît d'avance où est l'écran.
+	FVector GQuadOffset(0.f, 0.f, 0.f);
+	FRotator GQuadRotation(0.f, 0.f, 0.f);
+	float GQuadScale = 0.1f;
 
 	/** Notre écran est carré : un cadran rond y tient, ce qu'un bandeau 256x64 ne permet pas. */
 	constexpr int32 OwnScreenSize = 256;
 
+	/** Notre matériau d'écran (docs/recette_materiau_ecran_radar.md). */
+	const TCHAR* ScreenMaterialPath = TEXT("/HostilePlanet/UI/M_HP_ScannerScreen.M_HP_ScannerScreen");
+
 	/**
-	 * Les matériaux capables d'afficher notre image, du meilleur au pire.
-	 *
-	 * ⚠️ LE PREMIER EST LE SEUL QUI MARCHE VRAIMENT, et il faut le créer à la main une fois (voir
-	 * docs/recette_materiau_ecran_radar.md). Ceux du moteur sont gardés en repli mais échouent sur
-	 * l'écran du scanner : ils n'ont pas été cuits avec `bUsedWithSkeletalMesh`, et Unreal leur
-	 * substitue alors le matériau par défaut — le damier gris observé le 2026-08-10. Ce drapeau se
-	 * décide à l'empaquetage : aucun code ne peut l'ajouter après coup.
+	 * Le mesh du quad : un simple plan. Les formes de base du moteur ne sont pas garanties
+	 * présentes dans un jeu empaqueté — d'où la liste, et le repli sur une copie dans le mod.
 	 */
-	const TCHAR* ScreenMaterialPaths[] = {
-		TEXT("/HostilePlanet/UI/M_HP_ScannerScreen.M_HP_ScannerScreen"),
-		TEXT("/Engine/EngineMaterials/Widget3DPassThrough_Opaque_OneSided"),
-		TEXT("/Engine/EngineMaterials/Widget3DPassThrough_Opaque"),
+	const TCHAR* QuadMeshPaths[] = {
+		TEXT("/HostilePlanet/UI/SM_HP_ScreenQuad.SM_HP_ScreenQuad"),
+		TEXT("/Engine/BasicShapes/Plane.Plane"),
+		TEXT("/Engine/BasicShapes/Cube.Cube"),
 	};
 
 	/** Noms de paramètre de texture tentés : le nôtre, celui des widgets 3D, celui du jeu. */
@@ -106,62 +110,19 @@ namespace
 		return Descriptor ? Descriptor->GetName() : FString(TEXT("aucune"));
 	}
 
-	/**
-	 * Le slot d'écran du mesh. On le cherche par son NOM (`ScreenMaterialInstance`, relevé par
-	 * `/radar mats`) plutôt qu'en codant l'indice 2 en dur : une mise à jour du jeu qui ajoute un
-	 * slot au mesh décalerait l'indice sans rien casser de visible, et on peindrait sur le boîtier.
-	 */
-	int32 FindScreenSlot(const USkeletalMeshComponent* Mesh)
+	/** Le mesh du quad, premier chemin qui répond. */
+	UStaticMesh* LoadQuadMesh()
 	{
-		if (!Mesh)
-		{
-			return INDEX_NONE;
-		}
-
-		for (int32 Index = 0; Index < Mesh->GetNumMaterials(); ++Index)
-		{
-			const UMaterialInterface* Material = Mesh->GetMaterial(Index);
-			if (Material && Material->GetName().Contains(TEXT("Screen")))
-			{
-				return Index;
-			}
-		}
-		return INDEX_NONE;
-	}
-
-	/**
-	 * Le premier matériau de la liste qui répond présent ET qui accepte un mesh squelettique.
-	 *
-	 * ⚠️ LE SECOND TEST EST VITAL, il a été payé par un crash le 2026-08-10 : poser sur un mesh
-	 * squelettique un matériau cuit sans sa variante pour ce type de mesh fait échouer la création
-	 * du pipeline graphique (`error 80070057`, le vertex shader n'accepte pas le format de sommets),
-	 * et Unreal traite un shader manquant comme une ERREUR FATALE — le jeu ferme, sans dialogue.
-	 * Aucun repli n'existe en build cuit : un matériau qui ne passe pas ce test ne doit jamais
-	 * approcher le mesh.
-	 */
-	UMaterialInterface* LoadScreenMaterial()
-	{
-		for (const TCHAR* Path : ScreenMaterialPaths)
+		for (const TCHAR* Path : QuadMeshPaths)
 		{
 			// ⚠️ `LoadObject` et pas `ConstructorHelpers` : hors constructeur, un FObjectFinder
 			// compile mais tue le chargement de la partie (piège déjà payé sur la tourelle).
-			UMaterialInterface* Material = LoadObject<UMaterialInterface>(nullptr, Path);
-			if (!Material)
+			if (UStaticMesh* Mesh = LoadObject<UStaticMesh>(nullptr, Path))
 			{
-				UE_LOG(LogHPScanner, Verbose, TEXT("[HP] materiau absent du paquet : %s"), Path);
-				continue;
+				UE_LOG(LogHPScanner, Log, TEXT("[HP] mesh du quad : %s"), Path);
+				return Mesh;
 			}
-
-			if (!Material->CheckMaterialUsage_Concurrent(MATUSAGE_SkeletalMesh))
-			{
-				UE_LOG(LogHPScanner, Warning,
-					TEXT("[HP] %s refuse les mesh squelettiques (case « Used with Skeletal Mesh » non cochee) — ignore."),
-					Path);
-				continue;
-			}
-
-			UE_LOG(LogHPScanner, Log, TEXT("[HP] materiau d'ecran : %s"), Path);
-			return Material;
+			UE_LOG(LogHPScanner, Warning, TEXT("[HP] mesh absent du paquet : %s"), Path);
 		}
 		return nullptr;
 	}
@@ -433,6 +394,15 @@ void FHP_ScannerRadar::DumpMaterials(AFGObjectScanner* Scanner)
 	const int32 Count = Mesh->GetNumMaterials();
 	UE_LOG(LogHPScanner, Log, TEXT("[HP] mesh %s : %d slot(s)"), *Mesh->GetName(), Count);
 
+	// Les sockets et les os donnent des points d'ancrage NOMMÉS : s'il en existe un devant
+	// l'écran, le quad s'y attache et on s'épargne le réglage à l'aveugle.
+	for (const FName& Socket : Mesh->GetAllSocketNames())
+	{
+		const FVector Location = Mesh->GetSocketTransform(Socket, RTS_Component).GetLocation();
+		UE_LOG(LogHPScanner, Log, TEXT("[HP]   socket %s @ (%.1f, %.1f, %.1f)"),
+			*Socket.ToString(), Location.X, Location.Y, Location.Z);
+	}
+
 	for (int32 Index = 0; Index < Count; ++Index)
 	{
 		UMaterialInterface* Material = Mesh->GetMaterial(Index);
@@ -472,19 +442,16 @@ bool FHP_ScannerRadar::InstallFullScreen(AFGObjectScanner* Scanner)
 		return false;
 	}
 
-	// Déjà installé sur ce mesh : le jeu recrée son matériau d'écran à chaque équipement et à
-	// chaque changement de vue, donc on revérifie — mais on ne réinstalle que si on a perdu la place.
-	if (GOverriddenMesh.Get() == Mesh && GOwnMaterial.IsValid()
-		&& Mesh->GetMaterial(GOverriddenSlot) == GOwnMaterial.Get())
+	// Déjà en place : on ne fait que rafraîchir son placement, réglable en jeu.
+	if (UStaticMeshComponent* Existing = GQuad.Get())
 	{
-		return true;
-	}
-
-	const int32 Slot = FindScreenSlot(Mesh);
-	if (Slot == INDEX_NONE)
-	{
-		UE_LOG(LogHPScanner, Warning, TEXT("[HP] pas de slot d'ecran sur le mesh du scanner."));
-		return false;
+		if (Existing->GetAttachParent() == Mesh)
+		{
+			Existing->SetRelativeLocationAndRotation(GQuadOffset, GQuadRotation);
+			Existing->SetRelativeScale3D(FVector(GQuadScale));
+			return true;
+		}
+		RestoreScreen(); // le scanner a changé (rééquipement) : on repart proprement
 	}
 
 	if (!GOwnRT.IsValid())
@@ -497,8 +464,7 @@ bool FHP_ScannerRadar::InstallFullScreen(AFGObjectScanner* Scanner)
 			// sRGB EXPLICITE. Par défaut une render target naît en `RTF_RGBA16f`, donc LINÉAIRE,
 			// alors qu'un `TextureSampleParameter2D` d'éditeur est réglé sur `Color` (sRGB) — sa
 			// texture par défaut l'étant. Laisser les deux en désaccord donne soit un refus de
-			// compilation côté matériau, soit un cadran délavé. On s'aligne sur le matériau, et
-			// 8 bits suffisent largement pour un cadran de 256 pixels.
+			// compilation côté matériau, soit un cadran délavé.
 			Created->RenderTargetFormat = RTF_RGBA8_SRGB;
 			Created->UpdateResource();
 		}
@@ -508,11 +474,12 @@ bool FHP_ScannerRadar::InstallFullScreen(AFGObjectScanner* Scanner)
 
 	if (!GOwnMaterial.IsValid())
 	{
-		UMaterialInterface* Parent = LoadScreenMaterial();
+		UMaterialInterface* Parent = LoadObject<UMaterialInterface>(nullptr, ScreenMaterialPath);
 		if (!Parent)
 		{
 			UE_LOG(LogHPScanner, Error,
-				TEXT("[HP] aucun materiau d'ecran chargeable — voir docs/recette_materiau_ecran_radar.md."));
+				TEXT("[HP] materiau introuvable : %s — voir docs/recette_materiau_ecran_radar.md."),
+				ScreenMaterialPath);
 			return false;
 		}
 
@@ -522,7 +489,7 @@ bool FHP_ScannerRadar::InstallFullScreen(AFGObjectScanner* Scanner)
 			return false;
 		}
 
-		// On pousse la texture sous les TROIS noms possibles : un paramètre inconnu est ignoré sans
+		// On pousse la texture sous les noms possibles : un paramètre inconnu est ignoré sans
 		// dégât, alors qu'un nom manquant laisse un écran noir sans le moindre message.
 		for (const TCHAR* Param : ScreenTextureParams)
 		{
@@ -530,36 +497,65 @@ bool FHP_ScannerRadar::InstallFullScreen(AFGObjectScanner* Scanner)
 		}
 	}
 
-	// L'original, pour pouvoir le rendre. Sans ça, `/radar off` laisserait l'écran à nous jusqu'au
-	// rechargement de la partie.
-	if (GOverriddenMesh.Get() != Mesh)
+	UStaticMesh* QuadMesh = LoadQuadMesh();
+	if (!QuadMesh)
 	{
-		GOriginalMaterial = Mesh->GetMaterial(Slot);
+		UE_LOG(LogHPScanner, Error, TEXT("[HP] aucun mesh de quad disponible — copier un Plane dans /HostilePlanet/UI/."));
+		return false;
 	}
-	GOverriddenMesh = Mesh;
-	GOverriddenSlot = Slot;
 
-	Mesh->SetMaterial(Slot, GOwnMaterial.Get());
+	UStaticMeshComponent* Quad = NewObject<UStaticMeshComponent>(Scanner);
+	Quad->SetStaticMesh(QuadMesh);
+	Quad->SetMaterial(0, GOwnMaterial.Get());
+	Quad->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	Quad->SetCastShadow(false);
+
+	// Le quad doit suivre EXACTEMENT les règles de visibilité de l'écran qu'il recouvre : le mesh
+	// première personne n'est visible que par son porteur, et un quad qui l'ignorerait flotterait
+	// devant les autres joueurs, sans appareil derrière.
+	Quad->SetOnlyOwnerSee(Mesh->bOnlyOwnerSee);
+	Quad->SetOwnerNoSee(Mesh->bOwnerNoSee);
+
+	Quad->RegisterComponent();
+	Quad->AttachToComponent(Mesh, FAttachmentTransformRules::KeepRelativeTransform);
+	Quad->SetRelativeLocationAndRotation(GQuadOffset, GQuadRotation);
+	Quad->SetRelativeScale3D(FVector(GQuadScale));
+
+	GQuad = Quad;
 	return true;
 }
 
 void FHP_ScannerRadar::RestoreScreen()
 {
-	if (USkeletalMeshComponent* Mesh = GOverriddenMesh.Get())
+	if (UStaticMeshComponent* Quad = GQuad.Get())
 	{
-		if (GOverriddenSlot != INDEX_NONE)
-		{
-			// Rendre `nullptr` remet le matériau du mesh d'origine : c'est le bon comportement même
-			// si l'original a été ramassé entre-temps.
-			Mesh->SetMaterial(GOverriddenSlot, GOriginalMaterial.Get());
-		}
+		Quad->DestroyComponent();
 	}
-
-	GOverriddenMesh.Reset();
-	GOriginalMaterial.Reset();
-	GOverriddenSlot = INDEX_NONE;
+	GQuad.Reset();
 	GOwnMaterial.Reset();
 	GOwnRT.Reset();
+}
+
+void FHP_ScannerRadar::NudgeQuad(const FVector& DeltaCm)
+{
+	GQuadOffset += DeltaCm;
+}
+
+void FHP_ScannerRadar::RotateQuad(const FRotator& Delta)
+{
+	GQuadRotation += Delta;
+}
+
+void FHP_ScannerRadar::ScaleQuad(float Factor)
+{
+	GQuadScale = FMath::Clamp(GQuadScale * Factor, 0.001f, 10.f);
+}
+
+FString FHP_ScannerRadar::GetQuadPlacement()
+{
+	return FString::Printf(TEXT("offset (%.1f, %.1f, %.1f) | rot (%.1f, %.1f, %.1f) | echelle %.3f"),
+		GQuadOffset.X, GQuadOffset.Y, GQuadOffset.Z,
+		GQuadRotation.Pitch, GQuadRotation.Yaw, GQuadRotation.Roll, GQuadScale);
 }
 
 void FHP_ScannerRadar::RequestMaterialDump()

@@ -2,7 +2,7 @@
 
 > **Objectif** : afficher un radar 100 m des créatures autour du joueur sur l'écran du scanner
 > d'objets du jeu, avec trois cibles débloquées séparément dans la MAM (vagues, faune hostile, nids).
-> **Statut** : brouillon
+> **Statut** : étapes 1 à 6 livrées — restent les trois recherches MAM (étape 7)
 > **Dernière mise à jour** : 2026-08-10
 
 ## Contexte
@@ -24,6 +24,9 @@ et toute modification d'asset vanilla (interdite — voir [CLAUDE.md](../../CLAU
 | Choix | Retenu | Alternative écartée |
 |---|---|---|
 | Appareil | Le scanner vanilla, repeint par hook SML | Un équipement à nous héritant de `AFGObjectScanner` : plus robuste (aucun interne privé), mais ajoute un deuxième scanner dans l'inventaire |
+| Surface | Un quad statique posé DEVANT l'écran | Repeindre la render target du jeu : elle ne fait que 256×64, c'est le bandeau de titre |
+| Matériau | Un matériau DU JEU (`MI_BlueprintDesigner_Display_01`) | Un matériau à nous : un master Material de mod fait crasher le jeu, voir [recette_materiau_ecran_radar.md](recette_materiau_ecran_radar.md) |
+| Mode | Une cible de scan dans la roue de l'appareil | Une touche dédiée : le joueur sait déjà changer de cible |
 | Peinture | Hook natif C++ + `AccessTransformer` | Blueprint Hook Asset (SML 3.11) sur `PaintScannerScreen` : c'est la voie officielle pour une fonction Blueprint, mais elle se déclare dans un graphe d'éditeur, pas en C++ |
 | Affichage | Radar plein écran (disque 100 m) | `mScannableType = Fauna` : l'écran vanilla afficherait flèche + distance, gratuitement, mais ce n'est pas un radar |
 | MAM | 3 recherches indépendantes | Progression imposée faune → vagues → nids |
@@ -287,3 +290,12 @@ trois entrées de menu restent débloquées dans les sauvegardes concernées, ma
 - 2026-08-10 — verdict lu : le jeu repeint après `Tick`. Le dessin déménage sur un hook *after* de
   `PaintScannerScreen` (un `BlueprintImplementableEvent` est hookable par son amorce C++), et le
   cadran de l'étape 3 couvre désormais tout l'écran. Reste l'étape 4 : les blips.
+- 2026-08-10 — la render target du scanner ne fait que **256×64** : c'est son bandeau de titre, pas
+  son écran. Le reste de l'affichage vanilla sort des paramètres du matériau
+  `ObjectScannerScreenStatic` (`Value` dessine l'arc). Le plein écran passe donc par un QUAD posé
+  devant, et non par la surface du jeu.
+- 2026-08-10 — quatre crashes pour apprendre qu'un **master Material de mod** est inutilisable dans
+  le jeu empaqueté, quels que soient ses drapeaux. Le quad porte un matériau DU JEU.
+- 2026-08-10 — étapes 4 à 6 livrées : échos (vagues / faune / nids) depuis le director, cadence de
+  vrai radar (échos à 0,5 Hz au passage de l'aiguille, dessin à 15 Hz, persistance du phosphore),
+  et le mode devient la cible de scan « Radar de menace », débloquée par `/radar unlock`.

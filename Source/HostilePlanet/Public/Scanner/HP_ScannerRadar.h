@@ -6,7 +6,7 @@ class AFGObjectScanner;
 class UCanvas;
 
 /**
- * Ce que le peintre fait de l'écran du scanner à chaque peinture.
+ * Ce que le peintre fait de l'écran du scanner à chaque tick.
  */
 enum class EHP_RadarMode : uint8
 {
@@ -14,7 +14,7 @@ enum class EHP_RadarMode : uint8
 	Off,
 	/** On ne dessine pas, on DÉCRIT : render target présente ? quelle taille ? quelle cible ? */
 	Probe,
-	/** On peint le cadran par-dessus l'écran du jeu, sur toute sa surface. */
+	/** On peint le cadran sur toute la surface de la render target du jeu. */
 	Mire,
 };
 
@@ -29,11 +29,15 @@ enum class EHP_RadarMode : uint8
  * `friend class FHP_ScannerRadar;` dans le header du jeu, et un `struct` déclaré ami comme une
  * `class` casse le build (`-Wmismatched-tags`, traité en erreur ici).
  *
- * POURQUOI DEUX HOOKS — mesuré en jeu le 2026-08-10 : le Blueprint du jeu repeint son écran APRÈS
- * le tick du scanner. Une mire dessinée depuis un hook sur `Tick` ne survivait que dans la marge,
- * là où le panneau arrondi du jeu ne couvre pas. Le dessin vit donc dans un hook *after* sur
- * `PaintScannerScreen` — on peint sur le canvas du jeu, une fois qu'il a fini. `Tick` ne sert plus
- * qu'à la sonde.
+ * CE QUE LA SONDE A APPRIS (2026-08-10, en jeu) — l'écran du scanner N'EST PAS un canvas. Sa
+ * render target ne fait que **256x64** : c'est le seul BANDEAU DE TITRE, celui qui affiche le nom
+ * de la cible. L'arc, le point de distance et la bande FICSIT sont dessinés par le MATÉRIAU de
+ * l'écran (`UpdateScreenMaterialData` pousse des paramètres), pas par du dessin 2D.
+ *
+ * Conséquence : on peint dans le bandeau depuis `Tick`, et couvrir tout l'écran demandera notre
+ * propre matériau posé sur le slot d'écran du mesh. `PaintScannerScreen` reste hooké mais ne se
+ * déclenche presque jamais (0 appel/s mesuré) : le jeu ne repeint son bandeau qu'au changement de
+ * cible. C'est pour ça que le dessin vit dans `Tick`.
  */
 class HOSTILEPLANET_API FHP_ScannerRadar
 {
@@ -56,8 +60,25 @@ public:
 	static EHP_RadarMode GetMode();
 
 	/**
+	 * Demande un inventaire des matériaux du scanner au prochain tick (`/radar mats`), écrit dans
+	 * le log du jeu : slots du mesh, nom de chaque matériau, et leurs paramètres de texture.
+	 *
+	 * C'est ce qui dira SUR QUEL SLOT poser notre propre matériau d'écran — la seule voie vers un
+	 * radar plein écran, puisque le canvas du jeu se limite au bandeau de titre.
+	 */
+	static void RequestMaterialDump();
+
+	/**
 	 * Le dernier relevé, en une ligne lisible dans le chat (`/radar`). Vide tant qu'aucun scanner
 	 * n'a été tenu en main depuis le lancement — ce qui est déjà une information.
 	 */
 	static FString GetLastProbe();
+
+private:
+	/**
+	 * Écrit l'inventaire dans le log. Membre de la classe, et pas fonction libre du `.cpp` : les
+	 * matériaux d'écran (`mScreenMaterial1P`/`3P`) sont `protected`, et l'amitié ne vaut que pour
+	 * les membres de la classe amie.
+	 */
+	static void DumpMaterials(AFGObjectScanner* Scanner);
 };

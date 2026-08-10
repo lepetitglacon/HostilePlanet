@@ -19,7 +19,7 @@ namespace
 AHP_RadarCommand::AHP_RadarCommand()
 {
 	CommandName = TEXT("radar");
-	Usage = FText::FromString(TEXT("/radar [probe|mire|off] - ecran du scanner d'objets"));
+	Usage = FText::FromString(TEXT("/radar [probe|mire|mats|off] - ecran du scanner d'objets"));
 	MinNumberOfArguments = 0;
 
 	// L'écran est LOCAL : il n'a de sens que pour un joueur qui tient le scanner devant un écran.
@@ -46,13 +46,24 @@ EExecutionStatus AHP_RadarCommand::ExecuteCommand_Implementation(UCommandSender*
 
 	const FString First = Arguments[0].ToLower();
 
+	// `mats` n'est pas un mode : c'est un relevé ponctuel, écrit dans le log du jeu — il sert à
+	// savoir sur quel slot poser notre propre matériau d'écran (le canvas du jeu se limite au
+	// bandeau de titre, 256x64).
+	if (First == TEXT("mats"))
+	{
+		FHP_ScannerRadar::RequestMaterialDump();
+		Sender->SendChatMessage(TEXT("Inventaire des materiaux demande — sors le scanner, puis lis FactoryGame.log"),
+			FLinearColor::Green);
+		return EExecutionStatus::COMPLETED;
+	}
+
 	EHP_RadarMode Mode;
 	if (First == TEXT("probe"))     { Mode = EHP_RadarMode::Probe; }
 	else if (First == TEXT("mire")) { Mode = EHP_RadarMode::Mire; }
 	else if (First == TEXT("off"))  { Mode = EHP_RadarMode::Off; }
 	else
 	{
-		Sender->SendChatMessage(TEXT("Usage : /radar [probe|mire|off]"), FLinearColor::Red);
+		Sender->SendChatMessage(TEXT("Usage : /radar [probe|mire|mats|off]"), FLinearColor::Red);
 		return EExecutionStatus::BAD_ARGUMENTS;
 	}
 

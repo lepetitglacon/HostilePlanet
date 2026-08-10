@@ -3,9 +3,12 @@
 #include "Equipment/FGObjectScanner.h"
 #include "Resources/FGItemDescriptor.h"
 
+#include "Components/SkeletalMeshComponent.h"
 #include "Engine/Canvas.h"
 #include "Engine/CanvasRenderTarget2D.h"
 #include "Engine/Engine.h"
+#include "Kismet/KismetRenderingLibrary.h"
+#include "Materials/MaterialInterface.h"
 #include "Patching/NativeHookManager.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogHPScanner, Log, All);
@@ -22,9 +25,11 @@ namespace
 	int32 GTicks = 0;
 	int32 GPaints = 0;
 
-	/** Dernière taille d'écran vue à la peinture — la seule mesure fiable de la surface à couvrir. */
-	int32 GLastWidth = 0;
-	int32 GLastHeight = 0;
+	/** Appels reçus de `PaintScannerScreen` — mesuré à 0/s : le jeu ne repeint qu'au changement. */
+	int32 GBpPaints = 0;
+
+	/** Inventaire des matériaux demandé par `/radar mats`, servi au prochain tick. */
+	bool GWantMaterialDump = false;
 
 	// --- Palette du cadran -------------------------------------------------------
 	// Le vert phosphore d'un tube : c'est la convention du radar, et surtout ça ne se confond avec
@@ -40,15 +45,21 @@ namespace
 		return Descriptor ? Descriptor->GetName() : FString(TEXT("aucune"));
 	}
 
-	/** Un cercle, en segments : le canvas ne sait pas tracer d'arc, il sait tracer des lignes. */
-	void DrawCircle(UCanvas* Canvas, const FVector2D& Center, float Radius,
-		const FLinearColor& Color, float Thickness = 1.f, int32 Segments = 48)
+	/**
+	 * Un arc, en segments : le canvas ne sait pas tracer de courbe, il sait tracer des lignes.
+	 * `bHalf` ne dessine que la moitié SUPÉRIEURE (les 180° devant le porteur).
+	 */
+	void DrawArc(UCanvas* Canvas, const FVector2D& Center, float Radius,
+		const FLinearColor& Color, bool bHalf, float Thickness = 1.f, int32 Segments = 48)
 	{
-		const float Step = 2.f * PI / Segments;
-		FVector2D Previous(Center.X + Radius, Center.Y);
+		const float Span = bHalf ? PI : 2.f * PI;
+		const float Start = bHalf ? PI : 0.f;
+		const float Step = Span / Segments;
+
+		FVector2D Previous(Center.X + FMath::Cos(Start) * Radius, Center.Y + FMath::Sin(Start) * Radius);
 		for (int32 Index = 1; Index <= Segments; ++Index)
 		{
-			const float Angle = Step * Index;
+			const float Angle = Start + Step * Index;
 			const FVector2D Point(Center.X + FMath::Cos(Angle) * Radius,
 				Center.Y + FMath::Sin(Angle) * Radius);
 			Canvas->K2_DrawLine(Previous, Point, Thickness, Color);
@@ -56,49 +67,61 @@ namespace
 		}
 	}
 
+
 	/**
-	 * Le cadran, sur TOUTE la surface de l'écran.
+	 * Le cadran, sur toute la surface de la render target.
 	 *
-	 * Le fond est OPAQUE et couvre tout : c'est ce qui efface l'écran du jeu — son panneau orange,
-	 * sa bannière FICSIT et l'icône ronde du centre. Un fond translucide laisserait ces trois
-	 * choses transparaître et le cadran serait illisible.
+	 * ⚠️ CETTE SURFACE EST UN BANDEAU (256x64 mesuré), pas un écran : c'est la zone du nom de la
+	 * cible, la seule que le jeu dessine en 2D. Un disque y tiendrait dans 64 pixels de haut et
+	 * serait illisible — d'où un cadran DEMI-CIRCULAIRE ancré en bas, qui utilise toute la
+	 * largeur : 180° devant le porteur, ce qui est exactement ce qu'on veut d'un radar de menace.
+	 * Le format s'adapte si la surface devient carrée (notre propre matériau, plus tard).
 	 */
 	void PaintDial(AFGObjectScanner* Scanner, UCanvas* Canvas, float W, float H)
 	{
-		const FVector2D Center(W * 0.5f, H * 0.5f);
-		const float Radius = FMath::Min(W, H) * 0.5f - 6.f;
+		const bool bWideBand = (W > H * 1.6f);
+
+		// En bandeau : origine en bas au centre, et on déborde vers le haut. En carré : au centre.
+		const FVector2D Center = bWideBand ? FVector2D(W * 0.5f, H - 6.f) : FVector2D(W * 0.5f, H * 0.5f);
+		const float Radius = bWideBand ? (H - 12.f) : (FMath::Min(W, H) * 0.5f - 6.f);
 
 		// Texture nulle = `GWhiteTexture` côté moteur : c'est le rectangle plein du canvas.
 		Canvas->K2_DrawTexture(nullptr, FVector2D::ZeroVector, FVector2D(W, H), FVector2D::ZeroVector,
 			FVector2D::UnitVector, RadarColScreen, BLEND_Opaque);
 
-		// Trois anneaux : trois graduations de distance, la lecture d'un radar tient à ça.
-		DrawCircle(Canvas, Center, Radius, RadarColGridBright, 2.f);
-		DrawCircle(Canvas, Center, Radius * 0.66f, RadarColGrid);
-		DrawCircle(Canvas, Center, Radius * 0.33f, RadarColGrid);
+		// Trois graduations de distance : la lecture d'un radar tient à ça.
+		const int32 Segments = bWideBand ? 32 : 48;
+		DrawArc(Canvas, Center, Radius, RadarColGridBright, bWideBand, 2.f, Segments);
+		DrawArc(Canvas, Center, Radius * 0.66f, RadarColGrid, bWideBand, 1.f, Segments);
+		DrawArc(Canvas, Center, Radius * 0.33f, RadarColGrid, bWideBand, 1.f, Segments);
 
-		// La croix des axes, coupée au centre : le porteur est au milieu, pas une ligne.
-		Canvas->K2_DrawLine(FVector2D(Center.X, Center.Y - Radius), FVector2D(Center.X, Center.Y - 5.f), 1.f, RadarColGrid);
-		Canvas->K2_DrawLine(FVector2D(Center.X, Center.Y + 5.f), FVector2D(Center.X, Center.Y + Radius), 1.f, RadarColGrid);
-		Canvas->K2_DrawLine(FVector2D(Center.X - Radius, Center.Y), FVector2D(Center.X - 5.f, Center.Y), 1.f, RadarColGrid);
-		Canvas->K2_DrawLine(FVector2D(Center.X + 5.f, Center.Y), FVector2D(Center.X + Radius, Center.Y), 1.f, RadarColGrid);
+		// L'axe de visée : droit devant, coupé près du porteur.
+		Canvas->K2_DrawLine(FVector2D(Center.X, Center.Y - Radius), FVector2D(Center.X, Center.Y - 6.f),
+			1.f, RadarColGrid);
+		if (!bWideBand)
+		{
+			Canvas->K2_DrawLine(FVector2D(Center.X, Center.Y + 6.f), FVector2D(Center.X, Center.Y + Radius), 1.f, RadarColGrid);
+		}
+		Canvas->K2_DrawLine(FVector2D(Center.X - Radius, Center.Y), FVector2D(Center.X - 6.f, Center.Y), 1.f, RadarColGrid);
+		Canvas->K2_DrawLine(FVector2D(Center.X + 6.f, Center.Y), FVector2D(Center.X + Radius, Center.Y), 1.f, RadarColGrid);
 
-		// Le porteur : un point au centre, celui autour duquel tout le reste a un sens.
+		// Le porteur : le point autour duquel tout le reste a un sens.
 		Canvas->K2_DrawTexture(nullptr, Center - FVector2D(2.f, 2.f), FVector2D(4.f, 4.f),
 			FVector2D::ZeroVector, FVector2D::UnitVector, RadarColSweep, BLEND_Opaque);
 
-		// Le balayage : un tour toutes les deux secondes. Il ne révèle rien pour l'instant — il
-		// dit que l'appareil VIT, ce qu'un cadran figé ne saurait pas dire.
+		// Le balayage : un aller-retour de 180° en bandeau, un tour complet sur un cadran rond.
+		// Il ne révèle rien pour l'instant — il dit que l'appareil VIT, ce qu'un cadran figé ne
+		// saurait pas dire.
 		const UWorld* World = Scanner->GetWorld();
 		const float Now = World ? World->GetTimeSeconds() : 0.f;
-		const float Angle = FMath::Fmod(Now, 2.f) / 2.f * 2.f * PI;
+		const float Phase = FMath::Fmod(Now, 2.f) / 2.f;
+		const float Angle = bWideBand ? (PI + Phase * PI) : (Phase * 2.f * PI);
 		Canvas->K2_DrawLine(Center,
 			Center + FVector2D(FMath::Cos(Angle), FMath::Sin(Angle)) * Radius, 2.f, RadarColSweep);
 
 		if (UFont* Font = GEngine ? GEngine->GetSmallFont() : nullptr)
 		{
-			Canvas->K2_DrawText(Font, TEXT("HP RADAR"), FVector2D(6.f, 4.f), FVector2D(1.f, 1.f), RadarColText);
-			Canvas->K2_DrawText(Font, TEXT("100 m"), FVector2D(6.f, H - 16.f), FVector2D(1.f, 1.f), RadarColGridBright);
+			Canvas->K2_DrawText(Font, TEXT("HP 100m"), FVector2D(4.f, 2.f), FVector2D(1.f, 1.f), RadarColText);
 		}
 	}
 }
@@ -149,20 +172,85 @@ FString FHP_ScannerRadar::GetLastProbe()
 	return GLastProbe;
 }
 
+/**
+ * L'inventaire des matériaux du scanner, dans le log du jeu.
+ *
+ * Ce n'est pas de la curiosité : le canvas du jeu se limite au bandeau de titre, donc un radar
+ * plein écran passera par NOTRE matériau posé sur le slot de l'écran. Encore faut-il savoir
+ * lequel c'est, et sous quel nom de paramètre il attend sa texture.
+ */
+void FHP_ScannerRadar::DumpMaterials(AFGObjectScanner* Scanner)
+{
+	UE_LOG(LogHPScanner, Log, TEXT("[HP] ---- materiaux du scanner ----"));
+
+	if (const UMaterialInterface* Screen1P = Scanner->mScreenMaterial1P)
+	{
+		UE_LOG(LogHPScanner, Log, TEXT("[HP] mScreenMaterial1P = %s"), *Screen1P->GetName());
+	}
+	if (const UMaterialInterface* Screen3P = Scanner->mScreenMaterial3P)
+	{
+		UE_LOG(LogHPScanner, Log, TEXT("[HP] mScreenMaterial3P = %s"), *Screen3P->GetName());
+	}
+
+	const USkeletalMeshComponent* Mesh = Scanner->mScannerSkeletalMesh;
+	if (!Mesh)
+	{
+		UE_LOG(LogHPScanner, Warning, TEXT("[HP] mScannerSkeletalMesh est nul — rien a inventorier."));
+		return;
+	}
+
+	const int32 Count = Mesh->GetNumMaterials();
+	UE_LOG(LogHPScanner, Log, TEXT("[HP] mesh %s : %d slot(s)"), *Mesh->GetName(), Count);
+
+	for (int32 Index = 0; Index < Count; ++Index)
+	{
+		UMaterialInterface* Material = Mesh->GetMaterial(Index);
+		if (!Material)
+		{
+			UE_LOG(LogHPScanner, Log, TEXT("[HP]   slot %d : (vide)"), Index);
+			continue;
+		}
+
+		UE_LOG(LogHPScanner, Log, TEXT("[HP]   slot %d : %s"), Index, *Material->GetName());
+
+		TArray<FMaterialParameterInfo> Infos;
+		TArray<FGuid> Ids;
+		Material->GetAllTextureParameterInfo(Infos, Ids);
+		for (const FMaterialParameterInfo& Info : Infos)
+		{
+			UE_LOG(LogHPScanner, Log, TEXT("[HP]       texture: %s"), *Info.Name.ToString());
+		}
+
+		Infos.Reset();
+		Ids.Reset();
+		Material->GetAllScalarParameterInfo(Infos, Ids);
+		for (const FMaterialParameterInfo& Info : Infos)
+		{
+			UE_LOG(LogHPScanner, Log, TEXT("[HP]       scalaire: %s"), *Info.Name.ToString());
+		}
+	}
+
+	UE_LOG(LogHPScanner, Log, TEXT("[HP] ---- fin inventaire ----"));
+}
+
+void FHP_ScannerRadar::RequestMaterialDump()
+{
+	GWantMaterialDump = true;
+}
+
 void FHP_ScannerRadar::OnPaintScreen(AFGObjectScanner* Scanner, UCanvas* Canvas, int32 Width, int32 Height)
 {
+	++GBpPaints;
+
 	if (GMode != EHP_RadarMode::Mire || !IsValid(Scanner) || !Canvas || Width <= 0 || Height <= 0)
 	{
 		return;
 	}
 
-	GLastWidth = Width;
-	GLastHeight = Height;
-	++GPaints;
-
-	// Le canvas est déjà ouvert par le jeu (il est en train de peindre sa render target) : on
-	// dessine dessus directement, sans Begin/EndDrawCanvasToRenderTarget — les ouvrir ici
-	// écraserait le contexte de rendu en cours.
+	// Le jeu vient de réécrire le nom de la cible : on repasse derrière lui, sur SON canvas déjà
+	// ouvert (surtout pas de Begin/EndDrawCanvasToRenderTarget ici, qui écraserait le contexte de
+	// rendu en cours). Ça n'arrive qu'au changement de cible — le dessin de chaque frame, lui, est
+	// dans OnScannerTick.
 	PaintDial(Scanner, Canvas, static_cast<float>(Width), static_cast<float>(Height));
 }
 
@@ -182,27 +270,50 @@ void FHP_ScannerRadar::OnScannerTick(AFGObjectScanner* Scanner, float DeltaTime)
 	}
 
 	// Les deux membres privés qu'on lit, et la raison de la déclaration `Friend`.
-	const UCanvasRenderTarget2D* RT = Scanner->mScreenCanvasRenderTarget2D;
+	UCanvasRenderTarget2D* RT = Scanner->mScreenCanvasRenderTarget2D;
 	const TSubclassOf<UFGItemDescriptor> Descriptor = Scanner->mCurrentScannableDescriptor;
 
 	++GTicks;
+
+	if (GWantMaterialDump)
+	{
+		GWantMaterialDump = false;
+		DumpMaterials(Scanner);
+	}
+
+	// LE DESSIN DE CHAQUE FRAME. C'est ici et pas dans OnPaintScreen : mesuré à 0 appel/s, le jeu
+	// ne repeint son bandeau qu'au changement de cible. Une image qui doit vivre (balayage, blips)
+	// se redessine donc depuis le tick, sur notre propre contexte de rendu.
+	if (GMode == EHP_RadarMode::Mire && RT)
+	{
+		UCanvas* Canvas = nullptr;
+		FVector2D Size = FVector2D::ZeroVector;
+		FDrawToRenderTargetContext Context;
+
+		UKismetRenderingLibrary::BeginDrawCanvasToRenderTarget(Scanner, RT, Canvas, Size, Context);
+		if (Canvas && Size.X > 0.f && Size.Y > 0.f)
+		{
+			PaintDial(Scanner, Canvas, Size.X, Size.Y);
+			++GPaints;
+		}
+		UKismetRenderingLibrary::EndDrawCanvasToRenderTarget(Scanner, Context);
+	}
 
 	if ((GSinceReport += DeltaTime) < 1.f)
 	{
 		return;
 	}
 
-	// « Combien de peintures par seconde » est LE chiffre utile : à 0, le Blueprint du jeu
-	// n'appelle pas PaintScannerScreen et notre dessin n'a aucun point d'accroche.
 	GLastProbe = RT
-		? FString::Printf(TEXT("RT %dx%d | ecran peint %dx%d | cible: %s | %d tick/s | %d peinture/s"),
-			RT->SizeX, RT->SizeY, GLastWidth, GLastHeight, *DescribeDescriptor(Descriptor), GTicks, GPaints)
-		: FString::Printf(TEXT("PAS DE RENDER TARGET | cible: %s | %d tick/s | %d peinture/s"),
-			*DescribeDescriptor(Descriptor), GTicks, GPaints);
+		? FString::Printf(TEXT("RT %dx%d | cible: %s | %d tick/s | %d dessin/s | %d repeinte(s) du jeu/s"),
+			RT->SizeX, RT->SizeY, *DescribeDescriptor(Descriptor), GTicks, GPaints, GBpPaints)
+		: FString::Printf(TEXT("PAS DE RENDER TARGET | cible: %s | %d tick/s"),
+			*DescribeDescriptor(Descriptor), GTicks);
 
 	UE_LOG(LogHPScanner, Log, TEXT("[HP] scanner: %s"), *GLastProbe);
 
 	GSinceReport = 0.f;
 	GTicks = 0;
 	GPaints = 0;
+	GBpPaints = 0;
 }

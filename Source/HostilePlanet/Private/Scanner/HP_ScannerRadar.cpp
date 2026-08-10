@@ -129,19 +129,39 @@ namespace
 		return INDEX_NONE;
 	}
 
-	/** Le premier matériau de la liste qui répond présent. */
+	/**
+	 * Le premier matériau de la liste qui répond présent ET qui accepte un mesh squelettique.
+	 *
+	 * ⚠️ LE SECOND TEST EST VITAL, il a été payé par un crash le 2026-08-10 : poser sur un mesh
+	 * squelettique un matériau cuit sans sa variante pour ce type de mesh fait échouer la création
+	 * du pipeline graphique (`error 80070057`, le vertex shader n'accepte pas le format de sommets),
+	 * et Unreal traite un shader manquant comme une ERREUR FATALE — le jeu ferme, sans dialogue.
+	 * Aucun repli n'existe en build cuit : un matériau qui ne passe pas ce test ne doit jamais
+	 * approcher le mesh.
+	 */
 	UMaterialInterface* LoadScreenMaterial()
 	{
 		for (const TCHAR* Path : ScreenMaterialPaths)
 		{
 			// ⚠️ `LoadObject` et pas `ConstructorHelpers` : hors constructeur, un FObjectFinder
 			// compile mais tue le chargement de la partie (piège déjà payé sur la tourelle).
-			if (UMaterialInterface* Material = LoadObject<UMaterialInterface>(nullptr, Path))
+			UMaterialInterface* Material = LoadObject<UMaterialInterface>(nullptr, Path);
+			if (!Material)
 			{
-				UE_LOG(LogHPScanner, Log, TEXT("[HP] materiau d'ecran : %s"), Path);
-				return Material;
+				UE_LOG(LogHPScanner, Verbose, TEXT("[HP] materiau absent du paquet : %s"), Path);
+				continue;
 			}
-			UE_LOG(LogHPScanner, Verbose, TEXT("[HP] materiau absent du paquet : %s"), Path);
+
+			if (!Material->CheckMaterialUsage_Concurrent(MATUSAGE_SkeletalMesh))
+			{
+				UE_LOG(LogHPScanner, Warning,
+					TEXT("[HP] %s refuse les mesh squelettiques (case « Used with Skeletal Mesh » non cochee) — ignore."),
+					Path);
+				continue;
+			}
+
+			UE_LOG(LogHPScanner, Log, TEXT("[HP] materiau d'ecran : %s"), Path);
+			return Material;
 		}
 		return nullptr;
 	}

@@ -120,41 +120,47 @@ if (!WITH_EDITOR)
 }
 ```
 
-**Résultat attendu**, scanner d'objets en main, après `/radar mire` puis `/radar` :
-`RT 256x256 | cible: Desc_... | 60 tick/s | 60 peint | temoin intact`, et une mire verte animée à
-la place de l'écran habituel.
+**Verdict obtenu le 2026-08-10** : on peut peindre, **mais pas depuis `Tick`**. Le Blueprint du jeu
+repeint son écran après le tick du scanner — la mire ne survivait que dans la marge, là où le
+panneau arrondi du jeu ne couvre pas (écran mi-mire, mi-FICSIT).
 
-Les deux verdicts possibles :
-
-- **`temoin intact`** → on peut peindre, le plan continue tel quel à l'étape 3.
-- **`temoin EFFACE (le jeu repeint apres nous)`** → notre dessin ne survit pas au Blueprint du jeu.
-  Repli : créer **notre propre** render target et l'installer sur le slot d'écran de
-  `mScannerSkeletalMesh` (celui-là est **public**) via un `UMaterialInstanceDynamic`, au lieu
-  d'emprunter celle du jeu.
-- **`PAS DE RENDER TARGET`** → le jeu ne crée son écran que dans certaines conditions (matériau
-  d'écran assigné, vue 1P/3P) : même repli.
-
-### Étape 3 — Dessiner le radar
-
-Toujours dans `FHP_ScannerRadar`, remplacer la sonde par le dessin. On ne dessine que si le
-descripteur sélectionné est l'un des trois nôtres (sinon on laisse l'écran vanilla intact).
+Le dessin est donc accroché à `AFGObjectScanner::PaintScannerScreen` en hook *after* :
 
 ```cpp
-UCanvas* Canvas = nullptr;
-FVector2D Size;
-FDrawToRenderTargetContext Context;
-UKismetRenderingLibrary::BeginDrawCanvasToRenderTarget(Self, RT, Canvas, Size, Context);
-// fond, anneaux 33/66/100 m, croix du joueur au centre, ligne de balayage, blips
-UKismetRenderingLibrary::EndDrawCanvasToRenderTarget(Self, Context);
+// PaintScannerScreen est `protected` : cette ligne n'est légale que dans une méthode de la classe
+// amie (FHP_ScannerRadar::RegisterHooks), pas dans un fichier de hooks ordinaire.
+SUBSCRIBE_METHOD_AFTER(AFGObjectScanner::PaintScannerScreen,
+    [](AFGObjectScanner* Self, UCanvas* Canvas, int32 Width, int32 Height)
+    {
+        FHP_ScannerRadar::OnPaintScreen(Self, Canvas, Width, Height);
+    });
 ```
 
-Repère : `Blip = (MobLocation - PlayerLocation)` projeté en 2D, **tourné de `-PlayerYaw`** pour que
+Un `BlueprintImplementableEvent` **est hookable** : le corps vit dans un Blueprint, mais l'amorce
+C++ qui appelle `ProcessEvent` est une fonction ordinaire. En *after*, on récupère le canvas du jeu
+une fois qu'il a fini de peindre, et un fond opaque plein écran efface tout son contenu — panneau
+orange, bannière FICSIT et icône ronde du centre comprises.
+
+`Tick` reste hooké, mais pour la seule sonde. Son chiffre utile est désormais **peintures par
+seconde** : à 0, le jeu n'appelle pas `PaintScannerScreen` et il faudrait un autre accrochage
+(créer notre propre render target sur le slot d'écran de `mScannerSkeletalMesh`, qui est public).
+
+### Étape 3 — Dessiner le cadran
+
+Fait : `PaintDial()` peint le fond opaque, trois anneaux (33 / 66 / 100 m), la croix des axes, le
+point du porteur au centre et une ligne de balayage.
+
+> 💡 **Ne jamais ouvrir `BeginDrawCanvasToRenderTarget` ici.** Le canvas reçu est déjà ouvert par le
+> jeu, qui est en train de peindre sa render target ; en ouvrir un second écraserait le contexte de
+> rendu en cours. On dessine directement sur le canvas fourni.
+
+Reste à faire à l'étape 4 : les blips. Repère : `Blip = (MobLocation - PlayerLocation)` projeté en 2D, **tourné de `-PlayerYaw`** pour que
 le haut de l'écran soit toujours devant le joueur, puis mis à l'échelle `rayon_écran / 10000 cm`.
 Les mobs au-delà de 100 m sont **collés au bord** du disque plutôt qu'écartés : un contact hors
 portée doit rester visible, c'est tout l'intérêt pour le traînard.
 
-**Résultat attendu** : un disque avec des anneaux s'affiche sur l'écran de l'objet, sans écraser
-le reste du HUD ni clignoter.
+**Résultat attendu** : le cadran occupe **tout** l'écran de l'objet, sans trace de l'affichage du
+jeu, et sans clignoter.
 
 ### Étape 4 — Brancher les vraies sources
 
@@ -278,3 +284,6 @@ trois entrées de menu restent débloquées dans les sauvegardes concernées, ma
 - 2026-08-10 — étapes 1 et 2 livrées (transformer, hook `Tick`, commande `/radar`, mire à pixel
   témoin). Le `Friend` sur une classe non-`UObject` fonctionne, à condition de la déclarer `class`
   et non `struct`. Reste à lire le verdict de la mire en jeu.
+- 2026-08-10 — verdict lu : le jeu repeint après `Tick`. Le dessin déménage sur un hook *after* de
+  `PaintScannerScreen` (un `BlueprintImplementableEvent` est hookable par son amorce C++), et le
+  cadran de l'étape 3 couvre désormais tout l'écran. Reste l'étape 4 : les blips.

@@ -25,6 +25,7 @@
 #include "UI/HP_PanelCommand.h"
 #include "Narrative/HP_AdoCommand.h"
 #include "Narrative/HP_VoiceSubsystem.h"
+#include "Scanner/HP_RadarCommand.h"
 
 UHP_GameWorldModule::UHP_GameWorldModule()
 {
@@ -45,6 +46,7 @@ UHP_GameWorldModule::UHP_GameWorldModule()
 	mChatCommands.Add(AHP_FaunaCommand::StaticClass()); // /fauna -> le mod reprend l'autorite sur la faune (#67/#69)
 	mChatCommands.Add(AHP_PanelCommand::StaticClass()); // /panel -> panneau de dev a onglets : le HUD, mais cliquable
 	mChatCommands.Add(AHP_AdoCommand::StaticClass()); // /ado -> fait parler ADO sans attendre le declencheur (docs/recette_voix_ado.md)
+	mChatCommands.Add(AHP_RadarCommand::StaticClass()); // /radar -> ecran du scanner d'objets (docs/plan_radar_mobs.md)
 
 	// Chaîne buildable du nid : SML remonte tout seul recette + descripteur depuis le schematic
 	// (AutoRegisterSchematicReferences) -> une ligne pour Schematic -> Recipe -> Descriptor -> Buildable.

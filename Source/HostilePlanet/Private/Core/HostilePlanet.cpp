@@ -5,6 +5,7 @@
 #include "Threat/HP_ThreatGridHooks.h"
 #include "Integrity/HP_IntegrityHooks.h"
 #include "Fauna/HP_FaunaHooks.h"
+#include "Scanner/HP_ScannerHooks.h"
 
 #define LOCTEXT_NAMESPACE "FHostilePlanetModule"
 
@@ -21,6 +22,10 @@ void FHostilePlanetModule::StartupModule()
 	// c'est funchook qui a refuse une fonction trop courte — la parade (un `#define` a passer a 0)
 	// est en haut de HP_FaunaHooks.cpp.
 	HP_RegisterFaunaHooks();
+
+	// Donne la main sur l'ecran du scanner d'objets, apres chaque tick. Inerte par defaut : rien
+	// n'est peint tant que /radar n'a pas choisi un mode (docs/plan_radar_mobs.md).
+	HP_RegisterScannerHooks();
 
 	// La section « nests » du HUD est desormais declaree par AHP_NestDirector, qui existe des le
 	// chargement du monde et affiche « nids 0 » quand il n'y en a aucun. On garde donc la

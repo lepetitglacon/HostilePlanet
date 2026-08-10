@@ -52,11 +52,12 @@ namespace
 	/** Le quad posé devant l'écran. Détruit dès qu'on quitte le mode. */
 	TWeakObjectPtr<UStaticMeshComponent> GQuad;
 
-	// Placement du quad dans le repère du mesh du scanner. Valeurs de DÉPART, à affiner en jeu
-	// (`/radar nudge|rot|size`) puis à réécrire ici — personne ne connaît d'avance où est l'écran.
-	FVector GQuadOffset(0.f, 0.f, 0.f);
-	FRotator GQuadRotation(0.f, 0.f, 0.f);
-	float GQuadScale = 0.1f;
+	// Placement du quad dans le repère du mesh du scanner, TROUVÉ À L'ŒIL en jeu le 2026-08-10 avec
+	// `/radar offset|rot|size`. Ces valeurs n'ont aucune justification théorique : elles collent au
+	// mesh du scanner tel qu'il est, et ne se recalculent pas — elles se remesurent.
+	FVector GQuadOffset(0.4f, -1.8f, 4.f);
+	FRotator GQuadRotation(180.f, 0.f, 270.f);
+	float GQuadScale = 0.074f;
 
 	/** Notre écran est carré : un cadran rond y tient, ce qu'un bandeau 256x64 ne permet pas. */
 	constexpr int32 OwnScreenSize = 512;
@@ -83,8 +84,11 @@ namespace
 		TEXT("/Game/FactoryGame/Buildable/Factory/SignDigital/Material/MM_SignEmissive.MM_SignEmissive"),
 	};
 
-	/** Lequel de ces matériaux est essayé (`/radar mat n`) : ils ne composent pas tous pareil. */
-	int32 GMaterialChoice = 0;
+	/**
+	 * Le matériau retenu après comparaison en jeu : `MI_BlueprintDesigner_Display_01`, le seul des
+	 * six à rendre notre image sans la délaver ni la traiter comme un masque à teinter.
+	 */
+	int32 GMaterialChoice = 3;
 
 	/**
 	 * Le mesh du quad : un simple plan. Les formes de base du moteur ne sont pas garanties
@@ -126,6 +130,25 @@ namespace
 
 	/** Portée du cadran, en centimètres — les 100 m décidés à la conception. */
 	constexpr float RadarRangeCm = 10000.f;
+
+	// --- Cadence : un radar ne coûte que ce qu'on le laisse coûter ----------------
+	//
+	// Redessiner une image de 512x512 à 45 images par seconde, c'est 45 résolutions de render
+	// target et quelques centaines d'appels de canvas par seconde, pour un écran de cinq
+	// centimètres. Deux fréquences distinctes suffisent, et ce sont celles d'un vrai radar :
+	// l'AIGUILLE tourne (assez souvent pour être fluide), les ÉCHOS ne se recalculent qu'au
+	// passage de l'aiguille.
+
+	/** Redessins par seconde. 15 suffit pour une aiguille lisible ; 45 ne se voit pas davantage. */
+	constexpr float RadarRedrawHz = 15.f;
+
+	/** Durée d'un tour d'aiguille. C'est AUSSI la période de rafraîchissement des échos. */
+	constexpr float RadarSweepSeconds = 2.f;
+
+	/** Échos figés au dernier passage de l'aiguille, et l'instant de ce passage. */
+	TArray<FHP_RadarContact> GContacts;
+	float GContactsRefreshedAt = -1000.f;
+	float GLastRedrawAt = -1000.f;
 
 	FLinearColor ContactColor(EHP_ContactKind Kind)
 	{
@@ -237,7 +260,7 @@ namespace
 	 * confonde pas « au bord » avec « à 100 m pile ».
 	 */
 	void DrawContact(UCanvas* Canvas, const FVector2D& Center, float Radius, float YawDegrees,
-		const FVector& Origin, const FHP_RadarContact& Contact, bool bHalfDial)
+		const FVector& Origin, const FHP_RadarContact& Contact, bool bHalfDial, float Brightness)
 	{
 		const FVector Delta = Contact.Location - Origin;
 
@@ -266,9 +289,16 @@ namespace
 		const FVector2D Point = Center + Offset * Scale;
 		const float Size = (bClamped ? 5.f : 9.f) * FMath::Max(Radius / 120.f, 1.f);
 
+		// La PERSISTANCE DU PHOSPHORE : un écho brille au passage de l'aiguille puis s'éteint
+		// lentement. Ce n'est pas qu'une coquetterie — c'est ce qui rend lisible un affichage
+		// rafraîchi deux fois par seconde au lieu de quarante-cinq : l'œil lit une trace qui
+		// s'efface, pas une image qui saute.
+		FLinearColor Color = ContactColor(Contact.Kind);
+		Color.R *= Brightness; Color.G *= Brightness; Color.B *= Brightness;
+
 		Canvas->K2_DrawTexture(nullptr, Point - FVector2D(Size * 0.5f, Size * 0.5f),
 			FVector2D(Size, Size), FVector2D::ZeroVector, FVector2D::UnitVector,
-			ContactColor(Contact.Kind), BLEND_Opaque);
+			Color, BLEND_Opaque);
 	}
 
 	/**
@@ -313,16 +343,38 @@ namespace
 		Canvas->K2_DrawLine(FVector2D(Center.X - Radius, Center.Y), FVector2D(Center.X - 6.f * Unit, Center.Y), 1.5f * Unit, RadarColGrid);
 		Canvas->K2_DrawLine(FVector2D(Center.X + 6.f * Unit, Center.Y), FVector2D(Center.X + Radius, Center.Y), 1.5f * Unit, RadarColGrid);
 
-		// LES ÉCHOS, avant le porteur et le balayage : ceux-là doivent rester lisibles par-dessus.
+		// LES ÉCHOS, avant le porteur et l'aiguille : ceux-là doivent rester lisibles par-dessus.
+		//
+		// Ils ne sont PAS recalculés ici : `GContacts` est figé au dernier passage de l'aiguille
+		// (voir OnScannerTick). Un radar qui rafraîchit tout à chaque image coûte cher et ne dit
+		// rien de plus — celui-ci fait un tour toutes les deux secondes, comme un vrai.
+		const UWorld* DialWorld = Scanner->GetWorld();
+		const float DialNow = DialWorld ? DialWorld->GetTimeSeconds() : 0.f;
+		const float SweepPhase = FMath::Fmod(DialNow, RadarSweepSeconds) / RadarSweepSeconds;
+
 		FVector CarrierLocation;
 		float CarrierYaw = 0.f;
 		if (GetCarrier(Scanner, CarrierLocation, CarrierYaw))
 		{
-			TArray<FHP_RadarContact> Contacts;
-			GatherContacts(Scanner, CarrierLocation, Contacts);
-			for (const FHP_RadarContact& Contact : Contacts)
+			for (const FHP_RadarContact& Contact : GContacts)
 			{
-				DrawContact(Canvas, Center, Radius, CarrierYaw, CarrierLocation, Contact, bWideBand);
+				// Depuis combien de tour l'aiguille est-elle passée sur cet écho ? L'angle du blip
+				// à l'écran, comparé à celui de l'aiguille, donne la réponse sans rien mémoriser.
+				const FVector Delta = Contact.Location - CarrierLocation;
+				const float Yaw = FMath::DegreesToRadians(CarrierYaw);
+				const float Forward = Delta.X * FMath::Cos(Yaw) + Delta.Y * FMath::Sin(Yaw);
+				const float Right = -Delta.X * FMath::Sin(Yaw) + Delta.Y * FMath::Cos(Yaw);
+
+				const float BlipAngle = FMath::Atan2(-Forward, Right) / (2.f * PI) + 0.5f; // 0..1
+				float Since = SweepPhase - BlipAngle;
+				if (Since < 0.f)
+				{
+					Since += 1.f;
+				}
+
+				// Pleine intensité au passage, puis extinction sur les trois quarts du tour.
+				const float Brightness = FMath::Lerp(1.f, 0.25f, FMath::Clamp(Since / 0.75f, 0.f, 1.f));
+				DrawContact(Canvas, Center, Radius, CarrierYaw, CarrierLocation, Contact, bWideBand, Brightness);
 			}
 		}
 
@@ -333,9 +385,7 @@ namespace
 		// Le balayage : un aller-retour de 180° en bandeau, un tour complet sur un cadran rond.
 		// Il ne révèle rien pour l'instant — il dit que l'appareil VIT, ce qu'un cadran figé ne
 		// saurait pas dire.
-		const UWorld* World = Scanner->GetWorld();
-		const float Now = World ? World->GetTimeSeconds() : 0.f;
-		const float Phase = FMath::Fmod(Now, 2.f) / 2.f;
+		const float Phase = SweepPhase;
 		const float Angle = bWideBand ? (PI + Phase * PI) : (Phase * 2.f * PI);
 		Canvas->K2_DrawLine(Center,
 			Center + FVector2D(FMath::Cos(Angle), FMath::Sin(Angle)) * Radius, 3.f * Unit, RadarColSweep);
@@ -726,8 +776,35 @@ void FHP_ScannerRadar::OnScannerTick(AFGObjectScanner* Scanner, float DeltaTime)
 		Target = RT;
 	}
 
+	const float Now = World->GetTimeSeconds();
+
+	// LE SCAN. Les échos ne se relèvent qu'une fois par tour d'aiguille : c'est la partie chère
+	// (parcours des groupes du director et des nids), et deux relevés par seconde suffisent à
+	// suivre une créature qui court. Entre deux, l'écran affiche la dernière image du monde —
+	// exactement ce que fait un radar.
+	if (Target && Now - GContactsRefreshedAt >= RadarSweepSeconds)
+	{
+		GContactsRefreshedAt = Now;
+		GContacts.Reset();
+
+		FVector CarrierLocation;
+		float CarrierYaw = 0.f;
+		if (GetCarrier(Scanner, CarrierLocation, CarrierYaw))
+		{
+			GatherContacts(Scanner, CarrierLocation, GContacts);
+		}
+	}
+
+	// LE DESSIN, plafonné. Redessiner 45 fois par seconde une image de 512x512 pour un écran de
+	// cinq centimètres, c'est payer plein tarif une différence que personne ne voit.
+	if (Target && Now - GLastRedrawAt < 1.f / RadarRedrawHz)
+	{
+		Target = nullptr;
+	}
+
 	if (Target)
 	{
+		GLastRedrawAt = Now;
 		UCanvas* Canvas = nullptr;
 		FVector2D Size = FVector2D::ZeroVector;
 		FDrawToRenderTargetContext Context;

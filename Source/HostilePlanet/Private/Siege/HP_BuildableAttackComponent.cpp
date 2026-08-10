@@ -17,6 +17,7 @@
 #include "NavigationSystem.h"
 #include "NavigationPath.h"
 #include "Fauna/HP_FaunaDirector.h"
+#include "Fauna/HP_MobComponent.h" // l'étiquette qui relie la créature à sa vague (bilan du HUD)
 #include "FGCharacterPlayer.h"
 #include "EngineUtils.h"
 #include "Buildables/FGBuildableConveyorBase.h"
@@ -263,7 +264,20 @@ void UHP_BuildableAttackComponent::UpdateAttack()
 			LastHitOnTargetTime = Now;
 
 			UHP_BuildingHealthComponent* Health = UHP_BuildingHealthComponent::FindOrAdd(Target);
-			if (Health && Health->ApplyDamage(AttackDamage))
+			const bool bBroke = (Health && Health->ApplyDamage(AttackDamage));
+
+			// Le bilan de la vague (HUD) se tient ICI : nous seuls savons qu'un coup a porté. Le
+			// director retrouve la vague par l'étiquette posée sur la créature ; hors assaut, la
+			// clé ne désigne rien et l'appel ne fait rien.
+			if (const UHP_MobComponent* Tag = GetOwner() ? GetOwner()->FindComponentByClass<UHP_MobComponent>() : nullptr)
+			{
+				if (AHP_FaunaDirector* Director = AHP_FaunaDirector::Get(this))
+				{
+					Director->NotifyAssaultBuildingHit(Tag->GroupKey, Target, bBroke);
+				}
+			}
+
+			if (bBroke)
 			{
 				// HORS SERVICE, et non détruit (#41) : le bâtiment reste là. Il n'y a simplement
 				// plus rien à lui casser, donc la créature passe au suivant — `IsValidTarget`

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "UObject/ObjectKey.h" // DamagedTargets : un acteur en CLÉ, jamais en pointeur retenu
 #include "HP_CreatureGroup.generated.h"
 
 /**
@@ -160,6 +161,20 @@ struct FHP_CreatureGroup
 
 	/** Bâtiments mis hors service par CET assaut (runtime) : décide de l'issue affichée (+/-). */
 	int32 BrokenByAssault = 0;
+
+	/**
+	 * Bâtiments DISTINCTS touchés par cet assaut (runtime) — un set, parce qu'une créature frappe
+	 * la même machine cent fois et que le HUD annonce des bâtiments, pas des coups. Le nombre
+	 * d'ENDOMMAGÉS affiché est `Num() - BrokenByAssault` : ceux qui ont encaissé sans tomber.
+	 */
+	TSet<FObjectKey> DamagedTargets;
+
+	/**
+	 * Distance origine → destination au départ de l'assaut (cm), pour que le HUD sache dire OÙ EN
+	 * EST la vague et pas seulement à quelle distance elle est. Runtime : au rechargement, la
+	 * barre repart de la distance restante, ce qui reste vrai.
+	 */
+	float LaunchDistance = 0.f;
 
 	/**
 	 * Temps monde du moment où le groupe est sorti de la fenêtre (hystérésis dépassée), négatif si

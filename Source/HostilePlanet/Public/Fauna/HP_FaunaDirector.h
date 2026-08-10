@@ -13,6 +13,21 @@ class AFGCreature;
 class AFGCreatureSpawner;
 
 /**
+ * L'issue d'une vague QUI N'EXISTE PLUS. Le groupe est supprimé à la seconde où l'assaut se
+ * résout ; sans cette trace, le HUD n'aurait rien à animer — ni coche verte, ni bilan des
+ * bâtiments. Runtime pur, quelques secondes de vie (voir `FHP_WaveBanner::OutcomeHoldSeconds`).
+ */
+struct FHP_WaveOutcome
+{
+	FName Key;
+	bool bWon = false;
+	int32 Broken = 0;
+	int32 Damaged = 0;
+	/** Temps monde de la résolution : c'est lui qui donne son âge à l'animation. */
+	float Time = 0.f;
+};
+
+/**
  * Ce qu'on retire à une créature de benchmark — des drapeaux COMBINABLES (#70).
  *
  * ⚠️ COMBINABLES ET NON CUMULATIFS, ET C'EST TOUT L'INTÉRÊT. Le premier jet proposait une échelle
@@ -563,6 +578,18 @@ public:
 	/** Lignes de `/wave list`. */
 	TArray<FString> GetAssaultReport() const;
 
+	/**
+	 * Une créature d'assaut vient de frapper un bâtiment. Sert UNIQUEMENT au bilan de la vague
+	 * (bâtiments touchés / hors service) qu'affiche le HUD : les dégâts, eux, sont déjà appliqués
+	 * par l'appelant.
+	 *
+	 * C'est le composant d'attaque qui appelle, parce que lui seul sait qu'un coup a porté ; il
+	 * retrouve la vague par le `GroupKey` de l'étiquette `UHP_MobComponent` posée sur la créature.
+	 * Un appel dont la clé ne désigne aucun assaut est ignoré sans bruit (créature rendue à l'IA
+	 * vanilla, groupe résident, vague déjà résolue).
+	 */
+	void NotifyAssaultBuildingHit(FName GroupKey, AActor* Building, bool bBroke);
+
 	void SetAssaultDebugDraw(bool bShow) { bAssaultDebugDraw = bShow; }
 
 	bool IsAssaultDebugDrawEnabled() const { return bAssaultDebugDraw; }
@@ -902,8 +929,11 @@ private:
 	 */
 	void DrawApproachDebug(const FHP_CreatureGroup& Group) const;
 
-	/** Recompose le texte du bandeau d'assaut (états, effectifs, distances) + l'issue en flash. */
-	void UpdateAssaultBanner();
+	/** Recompose les cartes du HUD des vagues (phase, effectif, avancement, bilan) — 1 Hz. */
+	void UpdateWaveBanner();
+
+	/** Range l'issue d'une vague qui vient de se résoudre, pour que le HUD puisse l'animer. */
+	void RecordWaveOutcome(const FHP_CreatureGroup& Group, bool bWon);
 
 	/**
 	 * L'ORCHESTRATEUR UNIQUE des attaques (décision 2026-08-08). L'ancien monde avait DEUX
@@ -936,9 +966,11 @@ private:
 	 */
 	TMap<FIntPoint, float> LastCellAlertTime;
 
-	/** Issue du dernier assaut terminé, affichée quelques secondes dans le bandeau. */
-	FString AssaultOutcomeFlash;
-	float OutcomeFlashUntil = -1.f;
+	/**
+	 * Vagues résolues encore à l'écran (victoire/défaite + bilan). Purgées par `UpdateWaveBanner`
+	 * passé `FHP_WaveBanner::OutcomeHoldSeconds`.
+	 */
+	TArray<FHP_WaveOutcome> RecentOutcomes;
 
 	/**
 	 * Lignes de la section HUD `"waves"` (celle que le WaveSubsystem enregistrait — la clé survit

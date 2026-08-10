@@ -7,7 +7,7 @@
 #include "Perception/AIPerceptionComponent.h"
 #include "AIController.h"
 #include "Fauna/HP_FaunaHooks.h"
-#include "Fauna/HP_AssaultBanner.h"
+#include "UI/HP_WaveBanner.h"
 #include "Fauna/HP_FaunaSteering.h"
 #include "Fauna/HP_MobComponent.h"
 #include "Nests/HP_NestComponent.h" // IsHostileCreatureClass : seule la faune hostile se groupe
@@ -386,7 +386,7 @@ void AHP_FaunaDirector::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
 	FHP_DebugHud::UnregisterSection(TEXT("fauna"));
 	FHP_DebugHud::UnregisterSection(TEXT("waves"));
-	FHP_AssaultBanner::Shutdown();
+	FHP_WaveBanner::Shutdown();
 
 	// Rendre les populations d'origine avant de partir, puis débrancher délégués et timer.
 	if (bZeroSpawnerPopulation)
@@ -1682,6 +1682,9 @@ int32 AHP_FaunaDirector::LaunchAssault(FName SourceNestKey, const FVector& Origi
 	Assault.Destination = TargetLocation;
 	Assault.TargetCell = FHP_ThreatGrid::LocationToCell(TargetLocation);
 	Assault.Speed = AssaultSpeed;
+	// Le HUD a besoin du trajet TOTAL pour dire où en est la vague : la distance restante seule ne
+	// dit rien (500 m, c'est loin si le nid est à 600, c'est presque arrivé s'il est à 5 km).
+	Assault.LaunchDistance = FVector::Dist(Origin, TargetLocation);
 	Assault.TargetCount = Count; // informatif — un assaut ne se repeuple jamais
 
 	// LA DÉPENSE EST RÉELLE : les combattants sortent du groupe résident du nid source. On ne
@@ -1785,11 +1788,10 @@ void AHP_FaunaDirector::AssaultTick(float DeltaSeconds)
 		{
 			UE_LOG(LogHPFauna, Log, TEXT("[HP] Assaut %s aneanti : le joueur (ou ses defenses) a gagne."),
 				*ShortGroupKey(Key));
-			AssaultOutcomeFlash = (Group.BrokenByAssault > 0)
+			RecordWaveOutcome(Group, /*bWon=*/true);
+			BroadcastAlert((Group.BrokenByAssault > 0)
 				? FString::Printf(TEXT("+ ASSAUT REPOUSSE (%d batiment(s) HS a reparer)"), Group.BrokenByAssault)
-				: TEXT("+ ASSAUT REPOUSSE");
-			OutcomeFlashUntil = (GetWorld() ? GetWorld()->GetTimeSeconds() : 0.f) + 10.f;
-			BroadcastAlert(AssaultOutcomeFlash);
+				: TEXT("+ ASSAUT REPOUSSE"));
 			Groups.Remove(Key);
 			ScheduleAssaultCooldown();
 			RefreshHudCache();
@@ -1868,11 +1870,12 @@ void AHP_FaunaDirector::AssaultTick(float DeltaSeconds)
 			// créatures, les records retournent au groupe résident d'ancrage s'il existe encore.
 			UE_LOG(LogHPFauna, Log, TEXT("[HP] Assaut %s : rien a casser en (%d,%d) — %d survivants rentrent au nid."),
 				*ShortGroupKey(Key), Group.TargetCell.X, Group.TargetCell.Y, Group.Mobs.Num());
-			AssaultOutcomeFlash = (Group.BrokenByAssault > 0)
+			// « Rien à casser » alors que la vague est arrivée entière : de son point de vue, elle
+			// est passée — c'est une défaite du joueur, même quand elle n'a rien trouvé.
+			RecordWaveOutcome(Group, /*bWon=*/false);
+			BroadcastAlert((Group.BrokenByAssault > 0)
 				? FString::Printf(TEXT("- ASSAUT SUBI : %d batiment(s) hors service"), Group.BrokenByAssault)
-				: TEXT("~ l'assaut n'a rien trouve a attaquer");
-			OutcomeFlashUntil = (GetWorld() ? GetWorld()->GetTimeSeconds() : 0.f) + 10.f;
-			BroadcastAlert(AssaultOutcomeFlash);
+				: TEXT("~ l'assaut n'a rien trouve a attaquer"));
 			if (FHP_CreatureGroup* Home = Groups.Find(Group.AnchorKey))
 			{
 				for (FHP_MobRecord& Record : Group.Mobs)
@@ -1900,6 +1903,7 @@ void AHP_FaunaDirector::AssaultTick(float DeltaSeconds)
 				PingLocation(Target->GetActorLocation());
 			}
 
+			Group.DamagedTargets.Add(FObjectKey(Target));
 			if (Health->ApplyDamage(AbstractDamagePerCreaturePerSecond * Group.Mobs.Num() * DeltaSeconds))
 			{
 				++Group.BrokenByAssault;
@@ -1912,7 +1916,7 @@ void AHP_FaunaDirector::AssaultTick(float DeltaSeconds)
 	}
 
 	AutoAssaultTick();
-	UpdateAssaultBanner();
+	UpdateWaveBanner();
 }
 
 void AHP_FaunaDirector::ScheduleAssaultCooldown()
@@ -2015,7 +2019,40 @@ void AHP_FaunaDirector::AutoAssaultTick()
 	}
 }
 
-void AHP_FaunaDirector::UpdateAssaultBanner()
+void AHP_FaunaDirector::RecordWaveOutcome(const FHP_CreatureGroup& Group, bool bWon)
+{
+	const UWorld* World = GetWorld();
+
+	FHP_WaveOutcome Outcome;
+	Outcome.Key = Group.Key;
+	Outcome.bWon = bWon;
+	Outcome.Broken = Group.BrokenByAssault;
+	// Endommagé = touché mais encore debout. Les hors service sont dans le même set : on les
+	// retire, sinon un bâtiment cassé serait compté deux fois.
+	Outcome.Damaged = FMath::Max(Group.DamagedTargets.Num() - Group.BrokenByAssault, 0);
+	Outcome.Time = World ? World->GetTimeSeconds() : 0.f;
+
+	RecentOutcomes.Add(Outcome);
+}
+
+void AHP_FaunaDirector::NotifyAssaultBuildingHit(FName GroupKey, AActor* Building, bool bBroke)
+{
+	FHP_CreatureGroup* Group = Groups.Find(GroupKey);
+	if (!Group || Group->Role != EHP_GroupRole::Assault || !IsValid(Building))
+	{
+		return;
+	}
+
+	Group->DamagedTargets.Add(FObjectKey(Building));
+	if (bBroke)
+	{
+		// `ApplyDamage` ne renvoie vrai qu'à la BASCULE : un bâtiment déjà hors service qui
+		// reprend des coups ne recompte pas.
+		++Group->BrokenByAssault;
+	}
+}
+
+void AHP_FaunaDirector::UpdateWaveBanner()
 {
 	const UWorld* World = GetWorld();
 	const float Now = World ? World->GetTimeSeconds() : 0.f;
@@ -2023,14 +2060,22 @@ void AHP_FaunaDirector::UpdateAssaultBanner()
 	TArray<FVector> Players;
 	GetPlayerPositions(Players);
 
-	TArray<FString> Lines;
+	// Ordre STABLE : les cartes ne doivent pas permuter d'un tick à l'autre — l'ordre de parcours
+	// d'une TMap ne promet rien, et une carte qui saute de place se relit à zéro.
+	TArray<FName> Keys;
 	for (const TPair<FName, FHP_CreatureGroup>& Pair : Groups)
 	{
-		const FHP_CreatureGroup& Group = Pair.Value;
-		if (Group.Role != EHP_GroupRole::Assault)
+		if (Pair.Value.Role == EHP_GroupRole::Assault)
 		{
-			continue;
+			Keys.Add(Pair.Key);
 		}
+	}
+	Keys.Sort([](const FName& A, const FName& B) { return A.LexicalLess(B); });
+
+	TArray<FHP_WaveBannerEntry> Entries;
+	for (const FName& Key : Keys)
+	{
+		const FHP_CreatureGroup& Group = Groups[Key];
 
 		int32 LiveActors = 0;
 		for (const FHP_MobRecord& Record : Group.Mobs)
@@ -2043,7 +2088,6 @@ void AHP_FaunaDirector::UpdateAssaultBanner()
 
 		const float ToTarget = FVector::Dist(Group.Position, Group.Destination);
 		const bool bArrived = (ToTarget <= AssaultArrivalRadius * 1.5f);
-		const TCHAR* State = (LiveActors > 0 || bArrived) ? TEXT("ATTACKING") : TEXT("INCOMING");
 
 		// La distance affichée est celle qui parle au joueur : l'assaut par rapport à LUI.
 		float ToPlayer = ToTarget;
@@ -2056,17 +2100,39 @@ void AHP_FaunaDirector::UpdateAssaultBanner()
 			}
 		}
 
-		Lines.Add(FString::Printf(TEXT("%s — %d mobs — %.0f m"), State, Group.Mobs.Num(), ToPlayer / 100.f));
+		FHP_WaveBannerEntry Entry;
+		Entry.Key = Key;
+		Entry.Phase = (LiveActors > 0 || bArrived) ? EHP_WavePhase::Attacking : EHP_WavePhase::Incoming;
+		Entry.MobCount = Group.Mobs.Num();
+		Entry.DistanceMeters = ToPlayer / 100.f;
+		// Le remplissage dit le chemin PARCOURU : la barre se remplit à mesure que la vague
+		// approche, elle est pleine quand la vague est sur la base.
+		Entry.Progress = (Group.LaunchDistance > 1.f)
+			? FMath::Clamp(1.f - ToTarget / Group.LaunchDistance, 0.f, 1.f)
+			: 0.f;
+		Entry.BuildingsBroken = Group.BrokenByAssault;
+		Entry.BuildingsDamaged = FMath::Max(Group.DamagedTargets.Num() - Group.BrokenByAssault, 0);
+		Entries.Add(Entry);
 	}
 
-	if (OutcomeFlashUntil > Now && !AssaultOutcomeFlash.IsEmpty())
+	// Les vagues résolues restent sous les vivantes le temps de leur animation, puis s'effacent.
+	RecentOutcomes.RemoveAll([Now](const FHP_WaveOutcome& O)
 	{
-		Lines.Add(AssaultOutcomeFlash);
+		return Now - O.Time >= FHP_WaveBanner::OutcomeHoldSeconds;
+	});
+	for (const FHP_WaveOutcome& Outcome : RecentOutcomes)
+	{
+		FHP_WaveBannerEntry Entry;
+		Entry.Key = Outcome.Key;
+		Entry.Phase = Outcome.bWon ? EHP_WavePhase::Won : EHP_WavePhase::Lost;
+		Entry.BuildingsBroken = Outcome.Broken;
+		Entry.BuildingsDamaged = Outcome.Damaged;
+		Entries.Add(Entry);
 	}
 
-	FHP_AssaultBanner::SetText(FString::Join(Lines, TEXT("\n")));
+	FHP_WaveBanner::SetEntries(Entries);
 
-	// La section HUD sert le rapport complet (etat, distances a la cible), le bandeau la version
+	// La section HUD sert le rapport complet (etat, distances a la cible), les cartes la version
 	// courte : deux publics, une seule source de verite.
 	AssaultHudCache = GetAssaultReport();
 }

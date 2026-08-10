@@ -1,6 +1,7 @@
 #include "Turrets/HP_TurretSchematic.h"
 
 #include "Turrets/HP_TurretUnlock.h"
+#include "FGSchematicCategory.h"
 #include "Engine/Texture2D.h"
 #include "Resources/FGItemDescriptor.h"
 #include "UObject/ConstructorHelpers.h"
@@ -42,12 +43,25 @@ UHP_TurretSchematic::UHP_TurretSchematic()
 		mCost.Add(FItemAmount(CopperIngot.Class, 25));
 	}
 
-	// Icône de la liste du HUB : le chargeur de la cartouche standard, comme la munition du mod.
+	// Catégorie du HUB : sans elle le milestone n'a pas de colonne où se ranger.
+	static ConstructorHelpers::FClassFinder<UFGSchematicCategory> Category(
+		TEXT("/Game/FactoryGame/Schematics/SchematicCategories/SC_Production.SC_Production_C"));
+	if (Category.Succeeded())
+	{
+		mSchematicCategory = Category.Class;
+		mSubCategories.Add(Category.Class);
+	}
+
+	// ⚠️ LES DEUX ICÔNES : voir UHP_ComponentsSchematic pour le détail. Un EST_Milestone sans
+	// `mSchematicIcon` (le FSlateBrush, pas seulement la petite texture) s'affiche VIDE dans le
+	// HUB — ni unlocks ni coût — et rien ne le signale en jeu.
 	static ConstructorHelpers::FObjectFinder<UTexture2D> SchematicIcon(
-		TEXT("/Game/FactoryGame/Resource/Parts/CartridgeStandard/UI/Rifle_Magazine_256.Rifle_Magazine_256"));
+		TEXT("/Game/FactoryGame/Buildable/Factory/TradingPost/UI/SchematicIcons/TXUI_SIcon_Production.TXUI_SIcon_Production"));
 	if (SchematicIcon.Succeeded())
 	{
 		mSmallSchematicIcon = SchematicIcon.Object;
+		mSchematicIcon.SetResourceObject(SchematicIcon.Object);
+		mSchematicIcon.ImageSize = FVector2D(256.f, 256.f);
 	}
 
 	// mUnlocks contient des objets instanciés, d'où CreateDefaultSubobject plutôt qu'une classe.

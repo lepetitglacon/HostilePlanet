@@ -1,6 +1,7 @@
 #include "Turrets/HP_ComponentsSchematic.h"
 
 #include "Turrets/HP_ComponentsUnlock.h"
+#include "FGSchematicCategory.h"
 #include "Engine/Texture2D.h"
 #include "Resources/FGItemDescriptor.h"
 #include "UObject/ConstructorHelpers.h"
@@ -37,12 +38,28 @@ UHP_ComponentsSchematic::UHP_ComponentsSchematic()
 		mCost.Add(FItemAmount(CopperSheet.Class, 25));
 	}
 
-	// Icône de la liste du HUB : le chargeur de la cartouche standard, comme la munition.
+	// Catégorie du HUB : sans elle le milestone n'a pas de colonne où se ranger.
+	static ConstructorHelpers::FClassFinder<UFGSchematicCategory> Category(
+		TEXT("/Game/FactoryGame/Schematics/SchematicCategories/SC_Production.SC_Production_C"));
+	if (Category.Succeeded())
+	{
+		mSchematicCategory = Category.Class;
+		mSubCategories.Add(Category.Class);
+	}
+
+	// ⚠️ LES DEUX ICÔNES, PAS UNE. `mSmallSchematicIcon` sert la petite tuile ; `mSchematicIcon`
+	// (un FSlateBrush) est EXIGÉ pour un EST_Milestone, et son absence est SILENCIEUSE en jeu : le
+	// milestone s'affiche mais VIDE — ni unlocks ni coût. C'est la validation du jeu qui le dit mot
+	// pour mot (UFGSchematic::IsDataValid : « Invalid icon set for schematic. This will cause the
+	// milestone to not display its unlocks or cost in the HUB. ») — mais elle ne tourne que dans
+	// l'éditeur, d'où le piège quand on écrit le schematic en C++.
 	static ConstructorHelpers::FObjectFinder<UTexture2D> SchematicIcon(
-		TEXT("/Game/FactoryGame/Resource/Parts/CartridgeStandard/UI/Rifle_Magazine_256.Rifle_Magazine_256"));
+		TEXT("/Game/FactoryGame/Buildable/Factory/TradingPost/UI/SchematicIcons/TXUI_SIcon_Production.TXUI_SIcon_Production"));
 	if (SchematicIcon.Succeeded())
 	{
 		mSmallSchematicIcon = SchematicIcon.Object;
+		mSchematicIcon.SetResourceObject(SchematicIcon.Object);
+		mSchematicIcon.ImageSize = FVector2D(256.f, 256.f);
 	}
 
 	// mUnlocks contient des objets instanciés, d'où CreateDefaultSubobject plutôt qu'une classe.

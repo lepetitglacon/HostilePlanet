@@ -136,6 +136,16 @@ cd /home/esteban/SatisfactoryModding/hp-worktrees/defense-v04 && ./alpakit.sh
 - Si **l'écran reste un damier gris** → « Used with Skeletal Mesh » n'est pas coché, ou le matériau
   n'a pas été sauvegardé. Le log du jeu le dit mot pour mot :
   `missing bUsedWithSkeletalMesh=True! Default Material will be used in game`.
+- Si **le jeu se ferme d'un coup sur `/radar full`** → c'est le même défaut, en pire : le matériau a
+  été cuit sans sa variante pour mesh squelettique, la création du pipeline graphique échoue
+  (`error 80070057`) et Unreal traite un shader manquant comme une **erreur fatale**, sans dialogue.
+  Le code refuse désormais ce matériau au lieu de le poser, donc le crash ne peut plus revenir :
+  le log dit alors `refuse les mesh squelettiques (case « Used with Skeletal Mesh » non cochee)`.
+  **La façon la plus sûre de vérifier la case**, c'est ce message : s'il apparaît, elle n'est pas
+  prise en compte, quelle que soit ce que montre l'éditeur.
+- Le drapeau se décide **à la cuisson** : après l'avoir coché, il faut **sauvegarder le matériau**
+  puis refaire `./alpakit.sh`. Un `alpakit` lancé avant la sauvegarde empaquette l'ancienne version,
+  et rien ne le signale.
 - Si **l'écran est noir** → le nom du paramètre ne correspond pas. Il doit être exactement
   `HP_Screen`, sans espace ni majuscule différente.
 - Si **l'écran est blanc uni** → le fil part de la mauvaise broche : c'est **RGB** qu'il faut

@@ -469,8 +469,21 @@ bool FHP_ScannerRadar::InstallFullScreen(AFGObjectScanner* Scanner)
 
 	if (!GOwnRT.IsValid())
 	{
-		GOwnRT.Reset(UCanvasRenderTarget2D::CreateCanvasRenderTarget2D(
-			Scanner, UCanvasRenderTarget2D::StaticClass(), OwnScreenSize, OwnScreenSize));
+		UCanvasRenderTarget2D* Created = UCanvasRenderTarget2D::CreateCanvasRenderTarget2D(
+			Scanner, UCanvasRenderTarget2D::StaticClass(), OwnScreenSize, OwnScreenSize);
+
+		if (Created)
+		{
+			// sRGB EXPLICITE. Par défaut une render target naît en `RTF_RGBA16f`, donc LINÉAIRE,
+			// alors qu'un `TextureSampleParameter2D` d'éditeur est réglé sur `Color` (sRGB) — sa
+			// texture par défaut l'étant. Laisser les deux en désaccord donne soit un refus de
+			// compilation côté matériau, soit un cadran délavé. On s'aligne sur le matériau, et
+			// 8 bits suffisent largement pour un cadran de 256 pixels.
+			Created->RenderTargetFormat = RTF_RGBA8_SRGB;
+			Created->UpdateResource();
+		}
+
+		GOwnRT.Reset(Created);
 	}
 
 	if (!GOwnMaterial.IsValid())

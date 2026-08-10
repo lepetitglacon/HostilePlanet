@@ -84,17 +84,24 @@ que deux entrées actives, **Emissive Color** et **Opacity Mask** — c'est la s
 
 Clic droit dans le graphe → tape `TextureSampleParameter2D` dans la recherche → valide.
 
+> 💡 Le nœud apparaît sous **deux** catégories, *Texture* et *Parameters* : c'est le même, prends
+> celle que tu veux. Une fois posé, il s'affiche sous le nom court `Param2D`.
+
 Sélectionne le nœud créé, et dans **Details** :
 
 | Réglage | Valeur |
 |---|---|
 | **Parameter Name** | `HP_Screen` (exactement, le C++ cherche ce nom) |
-| **Sampler Type** | `Linear Color` |
+| **Sampler Type** | `Color` (la valeur par défaut — ne pas y toucher) |
 
-> 💡 `Linear Color` et non `Color` : notre render target n'est pas en sRGB, et un mauvais réglage
-> ici donnerait un cadran délavé ou trop sombre.
+> 💡 **Ne pas mettre `Linear Color`.** Le nœud arrive avec une texture par défaut
+> (`/Engine/EngineResources/DefaultTexture`) qui est en sRGB, et l'éditeur refuse alors de
+> compiler : *« Sampler type is Linear Color, should be Color »*. C'est le C++ qui s'aligne : la
+> render target du radar est créée en `RTF_RGBA8_SRGB`, donc `Color` est le bon réglage des deux
+> côtés.
 
-**Résultat attendu** : le nœud affiche `Param (HP_Screen)` avec une vignette de texture.
+**Résultat attendu** : le nœud affiche `Param2D 'HP_Screen'` avec une vignette de texture, et aucun
+message d'erreur en bas de l'éditeur de matériau.
 
 ### Étape 6 — Brancher et compiler
 
@@ -133,6 +140,9 @@ cd /home/esteban/SatisfactoryModding/hp-worktrees/defense-v04 && ./alpakit.sh
   `HP_Screen`, sans espace ni majuscule différente.
 - Si **l'écran est blanc uni** → le fil part de la mauvaise broche : c'est **RGB** qu'il faut
   brancher, pas `A` ni `R`.
+- Si l'éditeur affiche `Sampler type is Linear Color, should be Color` → le **Sampler Type** du
+  nœud a été changé. Le remettre à `Color` : c'est la texture par défaut du nœud (en sRGB) qui fixe
+  la règle, et le C++ crée sa render target en sRGB pour s'y conformer.
 - Si **le matériau n'apparaît pas dans le mod empaqueté** → il a été créé hors de
   `Content/HostilePlanet/`. Seul ce dossier part avec le mod.
 

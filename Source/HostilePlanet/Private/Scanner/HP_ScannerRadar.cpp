@@ -61,8 +61,24 @@ namespace
 	/** Notre écran est carré : un cadran rond y tient, ce qu'un bandeau 256x64 ne permet pas. */
 	constexpr int32 OwnScreenSize = 256;
 
-	/** Notre matériau d'écran (docs/recette_materiau_ecran_radar.md). */
-	const TCHAR* ScreenMaterialPath = TEXT("/HostilePlanet/UI/M_HP_ScannerScreen.M_HP_ScannerScreen");
+	/**
+	 * Le matériau qui portera notre image — DES MATÉRIAUX DU JEU, et c'est tout l'enjeu.
+	 *
+	 * ⚠️ NE PAS REMETTRE ICI UN MATÉRIAU DU MOD. Quatre crashes l'ont établi le 2026-08-10 : les
+	 * shaders de `M_HP_ScannerScreen` sont bien compilés et bien livrés (retrouvés dans
+	 * `ShaderArchive-HostilePlanet-PCD3D_SM6`), mais D3D12 refuse tout pipeline qui les utilise —
+	 * sur mesh à os comme sur mesh statique —, et Unreal traite ça comme une erreur FATALE. Ce que
+	 * ce cook produit pour un matériau de mod n'est pas consommable par le jeu empaqueté.
+	 *
+	 * Les matériaux du jeu, eux, ont leurs shaders dans la bibliothèque du jeu : ils marchent par
+	 * construction. `MM_SignRT` est celui des panneaux d'affichage — il est FAIT pour montrer une
+	 * render target, ce qui est exactement notre besoin.
+	 */
+	const TCHAR* QuadMaterialPaths[] = {
+		TEXT("/Game/FactoryGame/Buildable/Factory/SignDigital/Material/MM_SignRT.MM_SignRT"),
+		TEXT("/Game/FactoryGame/Buildable/Factory/SignDigital/Material/MI_SignsDigital_01.MI_SignsDigital_01"),
+		TEXT("/Game/FactoryGame/Buildable/Factory/SignDigital/Material/MM_SignEmissive.MM_SignEmissive"),
+	};
 
 	/**
 	 * Le mesh du quad : un simple plan. Les formes de base du moteur ne sont pas garanties
@@ -74,8 +90,18 @@ namespace
 		TEXT("/Engine/BasicShapes/Cube.Cube"),
 	};
 
-	/** Noms de paramètre de texture tentés : le nôtre, celui des widgets 3D, celui du jeu. */
-	const TCHAR* ScreenTextureParams[] = { TEXT("HP_Screen"), TEXT("SlateUI"), TEXT("Text") };
+	/**
+	 * Un paramètre de texture qu'on ne doit PAS écraser avec notre cadran : une normale ou un
+	 * masque remplacés par une image verte donnent un rendu absurde. Tout le reste reçoit notre
+	 * render target — on ne connaît pas d'avance le nom qu'attend le matériau du jeu, et un
+	 * paramètre de trop est sans conséquence là où un paramètre manquant laisse un écran noir.
+	 */
+	bool IsMaskLikeParameter(const FName& Name)
+	{
+		const FString Text = Name.ToString().ToLower();
+		return Text.Contains(TEXT("normal")) || Text.Contains(TEXT("mask"))
+			|| Text.Contains(TEXT("rough")) || Text.Contains(TEXT("noise"));
+	}
 
 	// --- Palette du cadran -------------------------------------------------------
 	// Le vert phosphore d'un tube : c'est la convention du radar, et surtout ça ne se confond avec
@@ -474,12 +500,21 @@ bool FHP_ScannerRadar::InstallFullScreen(AFGObjectScanner* Scanner)
 
 	if (!GOwnMaterial.IsValid())
 	{
-		UMaterialInterface* Parent = LoadObject<UMaterialInterface>(nullptr, ScreenMaterialPath);
+		UMaterialInterface* Parent = nullptr;
+		for (const TCHAR* Path : QuadMaterialPaths)
+		{
+			Parent = LoadObject<UMaterialInterface>(nullptr, Path);
+			if (Parent)
+			{
+				UE_LOG(LogHPScanner, Log, TEXT("[HP] materiau du quad : %s"), Path);
+				break;
+			}
+			UE_LOG(LogHPScanner, Warning, TEXT("[HP] materiau absent : %s"), Path);
+		}
+
 		if (!Parent)
 		{
-			UE_LOG(LogHPScanner, Error,
-				TEXT("[HP] materiau introuvable : %s — voir docs/recette_materiau_ecran_radar.md."),
-				ScreenMaterialPath);
+			UE_LOG(LogHPScanner, Error, TEXT("[HP] aucun materiau d'affichage disponible."));
 			return false;
 		}
 
@@ -489,11 +524,21 @@ bool FHP_ScannerRadar::InstallFullScreen(AFGObjectScanner* Scanner)
 			return false;
 		}
 
-		// On pousse la texture sous les noms possibles : un paramètre inconnu est ignoré sans
-		// dégât, alors qu'un nom manquant laisse un écran noir sans le moindre message.
-		for (const TCHAR* Param : ScreenTextureParams)
+		// On ne devine pas le nom du paramètre : on les ÉNUMÈRE, on les journalise (pour pouvoir
+		// corriger sans une nouvelle partie de devinettes), et on pousse notre render target dans
+		// chacun de ceux qui ne sont pas des masques.
+		TArray<FMaterialParameterInfo> Infos;
+		TArray<FGuid> Ids;
+		Parent->GetAllTextureParameterInfo(Infos, Ids);
+		for (const FMaterialParameterInfo& Info : Infos)
 		{
-			GOwnMaterial->SetTextureParameterValue(Param, GOwnRT.Get());
+			const bool bSkip = IsMaskLikeParameter(Info.Name);
+			UE_LOG(LogHPScanner, Log, TEXT("[HP]   texture '%s'%s"), *Info.Name.ToString(),
+				bSkip ? TEXT(" (ignore)") : TEXT(" <- cadran"));
+			if (!bSkip)
+			{
+				GOwnMaterial->SetTextureParameterValue(Info.Name, GOwnRT.Get());
+			}
 		}
 	}
 

@@ -42,8 +42,8 @@ namespace
 	const FLinearColor WaveColText(0.90f, 0.95f, 1.00f);
 	const FLinearColor WaveColDim(0.58f, 0.63f, 0.71f);
 
-	const FLinearColor WaveColIncoming(1.00f, 0.62f, 0.16f); // l'orange Satisfactory
-	const FLinearColor WaveColAttacking(0.98f, 0.28f, 0.22f);
+	const FLinearColor WaveColIncoming(0.22f, 0.64f, 1.00f); // bleu
+	const FLinearColor WaveColAttacking(1.00f, 0.62f, 0.16f); // l'orange Satisfactory
 	const FLinearColor WaveColWon(0.34f, 0.90f, 0.46f);
 	const FLinearColor WaveColLost(0.92f, 0.22f, 0.26f);
 

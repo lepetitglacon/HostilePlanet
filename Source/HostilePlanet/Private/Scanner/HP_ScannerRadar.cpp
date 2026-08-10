@@ -6,6 +6,9 @@
 #include "Fauna/HP_FaunaDirector.h"
 #include "Nests/HP_NestComponent.h"
 #include "Scanner/HP_RadarContact.h"
+#include "Scanner/HP_RadarScanDescriptor.h"
+
+#include "FGUnlockSubsystem.h"
 
 #include "GameFramework/Pawn.h"
 
@@ -25,7 +28,9 @@ DEFINE_LOG_CATEGORY_STATIC(LogHPScanner, Log, All);
 
 namespace
 {
-	EHP_RadarMode GMode = EHP_RadarMode::Off;
+	// Le mode de JEU par défaut : le cadran suit la cible sélectionnée sur l'appareil. Les autres
+	// modes sont des outils de développement, et il faut les demander.
+	EHP_RadarMode GMode = EHP_RadarMode::Auto;
 	FString GLastProbe;
 
 	/** Secondes accumulées depuis le dernier relevé : la sonde parle à 1 Hz, pas à 120. */
@@ -712,6 +717,24 @@ FString FHP_ScannerRadar::GetQuadPlacement()
 		GQuadRotation.Pitch, GQuadRotation.Yaw, GQuadRotation.Roll, GQuadScale);
 }
 
+bool FHP_ScannerRadar::UnlockRadarTarget(UObject* WorldContext)
+{
+	AFGUnlockSubsystem* Unlocks = AFGUnlockSubsystem::Get(WorldContext);
+	if (!Unlocks)
+	{
+		return false;
+	}
+
+	FScannableObjectData Data;
+	Data.ItemDescriptor = UHP_RadarScanDescriptor::StaticClass();
+	// Le radar est une fonction de CET appareil : sans cette restriction, les tours radar du jeu
+	// hériteraient de la cible et proposeraient de scanner un mode d'affichage.
+	Data.ActorsAllowedToScan.Add(AFGObjectScanner::StaticClass());
+
+	Unlocks->UnlockScannableObject(Data);
+	return true;
+}
+
 void FHP_ScannerRadar::RequestMaterialDump()
 {
 	GWantMaterialDump = true;
@@ -766,8 +789,20 @@ void FHP_ScannerRadar::OnScannerTick(AFGObjectScanner* Scanner, float DeltaTime)
 	//
 	// En mode `Full` on peint DANS NOTRE render target, celle que notre matériau affiche sur tout
 	// l'écran ; en mode `Mire`, dans celle du jeu, c'est-à-dire son bandeau de titre.
+	// LE MODE. En `Auto`, c'est la roue du scanner qui commande : le cadran n'existe que si le
+	// joueur a choisi notre cible. Sortir de cette cible rend l'écran au jeu, sans rien à défaire —
+	// le quad est détruit, pas caché, pour ne rien coûter quand il ne sert pas.
+	const bool bRadarSelected = (Descriptor == UHP_RadarScanDescriptor::StaticClass());
+	if (GMode == EHP_RadarMode::Auto && !bRadarSelected && GQuad.IsValid())
+	{
+		RestoreScreen();
+	}
+
+	const bool bWantQuad = (GMode == EHP_RadarMode::Full)
+		|| (GMode == EHP_RadarMode::Auto && bRadarSelected);
+
 	UCanvasRenderTarget2D* Target = nullptr;
-	if (GMode == EHP_RadarMode::Full && InstallFullScreen(Scanner))
+	if (bWantQuad && InstallFullScreen(Scanner))
 	{
 		Target = GOwnRT.Get();
 	}

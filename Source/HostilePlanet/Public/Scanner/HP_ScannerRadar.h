@@ -12,6 +12,11 @@ enum class EHP_RadarMode : uint8
 {
 	/** On ne touche à rien : l'écran du jeu est intact. C'est le défaut. */
 	Off,
+	/**
+	 * LE MODE DE JEU, et le défaut : le cadran n'apparaît que si le joueur a sélectionné la cible
+	 * « Radar de menace » sur son scanner. Le reste du temps, l'écran du jeu est intact.
+	 */
+	Auto,
 	/** On ne dessine pas, on DÉCRIT : render target présente ? quelle taille ? quelle cible ? */
 	Probe,
 	/** On peint le cadran dans la render target du jeu — c'est-à-dire dans son bandeau de titre. */
@@ -68,6 +73,15 @@ public:
 
 	static void SetMode(EHP_RadarMode Mode);
 	static EHP_RadarMode GetMode();
+
+	/**
+	 * Donne au joueur local la cible de scan « Radar de menace » (`/radar unlock`).
+	 *
+	 * Ce sera le rôle d'une recherche MAM (étape 7 du plan) ; en attendant, la commande prouve que
+	 * tout le reste marche sans dépendre d'un asset d'éditeur. Renvoie faux si le sous-système de
+	 * déblocage n'est pas là — partie pas encore chargée.
+	 */
+	static bool UnlockRadarTarget(UObject* WorldContext);
 
 	/**
 	 * Demande un inventaire des matériaux du scanner au prochain tick (`/radar mats`), écrit dans

@@ -579,6 +579,19 @@ public:
 	TArray<FString> GetAssaultReport() const;
 
 	/**
+	 * Les créatures présentes dans un rayon, pour le radar (`Scanner/HP_ScannerRadar`).
+	 *
+	 * C'est le director qui répond, et pas le radar qui balaye le monde : la moitié de la faune
+	 * n'existe pas en tant qu'acteurs (forme `Numeric`, #71) et resterait donc invisible à un
+	 * `TActorIterator` — exactement la créature qu'on cherche, celle qui se terre hors de vue.
+	 *
+	 * `MaxContacts` borne le résultat : une horde de mille échos ne dirait rien de plus qu'une
+	 * centaine, et coûterait mille fois plus cher à dessiner.
+	 */
+	void GetRadarContacts(const FVector& Origin, float RadiusCm,
+		TArray<struct FHP_RadarContact>& OutContacts, int32 MaxContacts = 128) const;
+
+	/**
 	 * Une créature d'assaut vient de frapper un bâtiment. Sert UNIQUEMENT au bilan de la vague
 	 * (bâtiments touchés / hors service) qu'affiche le HUD : les dégâts, eux, sont déjà appliqués
 	 * par l'appelant.

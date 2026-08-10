@@ -3,6 +3,12 @@
 #include "Equipment/FGObjectScanner.h"
 #include "Resources/FGItemDescriptor.h"
 
+#include "Fauna/HP_FaunaDirector.h"
+#include "Nests/HP_NestComponent.h"
+#include "Scanner/HP_RadarContact.h"
+
+#include "GameFramework/Pawn.h"
+
 #include "Components/SkeletalMeshComponent.h"
 #include "Engine/Canvas.h"
 #include "Engine/CanvasRenderTarget2D.h"
@@ -50,16 +56,22 @@ namespace
 	constexpr int32 OwnScreenSize = 256;
 
 	/**
-	 * Le matériau du moteur qui affiche une texture, sans éclairage : celui des widgets 3D. Il
-	 * évite d'avoir à créer un asset dans l'éditeur — à condition qu'il ait été empaqueté avec le
-	 * jeu, ce que seule l'exécution dira. Son paramètre de texture s'appelle `SlateUI`.
+	 * Les matériaux capables d'afficher notre image, du meilleur au pire.
+	 *
+	 * ⚠️ LE PREMIER EST LE SEUL QUI MARCHE VRAIMENT, et il faut le créer à la main une fois (voir
+	 * docs/recette_materiau_ecran_radar.md). Ceux du moteur sont gardés en repli mais échouent sur
+	 * l'écran du scanner : ils n'ont pas été cuits avec `bUsedWithSkeletalMesh`, et Unreal leur
+	 * substitue alors le matériau par défaut — le damier gris observé le 2026-08-10. Ce drapeau se
+	 * décide à l'empaquetage : aucun code ne peut l'ajouter après coup.
 	 */
-	const TCHAR* PassThroughMaterialPaths[] = {
+	const TCHAR* ScreenMaterialPaths[] = {
+		TEXT("/HostilePlanet/UI/M_HP_ScannerScreen.M_HP_ScannerScreen"),
 		TEXT("/Engine/EngineMaterials/Widget3DPassThrough_Opaque_OneSided"),
 		TEXT("/Engine/EngineMaterials/Widget3DPassThrough_Opaque"),
-		TEXT("/Engine/EngineMaterials/Widget3DPassThrough_Masked"),
-		TEXT("/Engine/EngineMaterials/Widget3DPassThrough_Translucent"),
 	};
+
+	/** Noms de paramètre de texture tentés : le nôtre, celui des widgets 3D, celui du jeu. */
+	const TCHAR* ScreenTextureParams[] = { TEXT("HP_Screen"), TEXT("SlateUI"), TEXT("Text") };
 
 	// --- Palette du cadran -------------------------------------------------------
 	// Le vert phosphore d'un tube : c'est la convention du radar, et surtout ça ne se confond avec
@@ -69,6 +81,25 @@ namespace
 	const FLinearColor RadarColGridBright(0.16f, 0.70f, 0.34f, 1.f);
 	const FLinearColor RadarColSweep(0.45f, 1.00f, 0.60f, 1.f);
 	const FLinearColor RadarColText(0.55f, 1.00f, 0.70f, 1.f);
+
+	// Les échos tranchent SUR le vert du cadran, et se distinguent entre eux même en petit : rouge
+	// pour ce qui vient te chercher, ambre pour ce qui vit là, violet pour ce qui les produit.
+	const FLinearColor RadarColAssault(1.00f, 0.24f, 0.20f, 1.f);
+	const FLinearColor RadarColFauna(1.00f, 0.70f, 0.20f, 1.f);
+	const FLinearColor RadarColNest(0.72f, 0.40f, 1.00f, 1.f);
+
+	/** Portée du cadran, en centimètres — les 100 m décidés à la conception. */
+	constexpr float RadarRangeCm = 10000.f;
+
+	FLinearColor ContactColor(EHP_ContactKind Kind)
+	{
+		switch (Kind)
+		{
+		case EHP_ContactKind::Assault: return RadarColAssault;
+		case EHP_ContactKind::Nest:    return RadarColNest;
+		default:                       return RadarColFauna;
+		}
+	}
 
 	FString DescribeDescriptor(TSubclassOf<UFGItemDescriptor> Descriptor)
 	{
@@ -98,10 +129,10 @@ namespace
 		return INDEX_NONE;
 	}
 
-	/** Le premier matériau « affiche une texture » du moteur qui répond présent. */
-	UMaterialInterface* LoadPassThroughMaterial()
+	/** Le premier matériau de la liste qui répond présent. */
+	UMaterialInterface* LoadScreenMaterial()
 	{
-		for (const TCHAR* Path : PassThroughMaterialPaths)
+		for (const TCHAR* Path : ScreenMaterialPaths)
 		{
 			// ⚠️ `LoadObject` et pas `ConstructorHelpers` : hors constructeur, un FObjectFinder
 			// compile mais tue le chargement de la partie (piège déjà payé sur la tourelle).
@@ -139,6 +170,95 @@ namespace
 
 
 	/**
+	 * Qui porte le scanner, et où il regarde.
+	 *
+	 * Le CAP vient du contrôleur et non de l'acteur : en vue première personne le corps ne tourne
+	 * pas avec la caméra, et un radar calé sur le corps serait faux dès que le joueur regarde de
+	 * côté — l'écho apparaîtrait à gauche alors qu'il est droit devant.
+	 */
+	bool GetCarrier(const AFGObjectScanner* Scanner, FVector& OutLocation, float& OutYawDegrees)
+	{
+		const APawn* Pawn = Scanner->GetInstigator();
+		if (!IsValid(Pawn))
+		{
+			return false;
+		}
+
+		OutLocation = Pawn->GetActorLocation();
+		OutYawDegrees = Pawn->GetControlRotation().Yaw;
+		return true;
+	}
+
+	/** Les échos à afficher : ceux du director (créatures) plus les nids, dans la portée. */
+	void GatherContacts(const AFGObjectScanner* Scanner, const FVector& Origin,
+		TArray<FHP_RadarContact>& OutContacts)
+	{
+		if (const AHP_FaunaDirector* Director = AHP_FaunaDirector::Get(Scanner))
+		{
+			Director->GetRadarContacts(Origin, RadarRangeCm, OutContacts);
+		}
+
+		for (const TWeakObjectPtr<UHP_NestComponent>& Weak : UHP_NestComponent::GetAll())
+		{
+			const UHP_NestComponent* Nest = Weak.Get();
+			const AActor* Owner = IsValid(Nest) ? Nest->GetOwner() : nullptr;
+			if (!IsValid(Owner))
+			{
+				continue;
+			}
+
+			const FVector Location = Owner->GetActorLocation();
+			if (FVector::DistSquared2D(Location, Origin) <= FMath::Square(RadarRangeCm))
+			{
+				OutContacts.Add({ Location, EHP_ContactKind::Nest });
+			}
+		}
+	}
+
+	/**
+	 * Un écho sur le cadran.
+	 *
+	 * Un contact HORS PORTÉE est collé au bord au lieu d'être écarté : c'est tout l'intérêt de
+	 * l'appareil pour retrouver le dernier survivant d'une vague, qui est justement celui qui est
+	 * trop loin pour tenir dans le disque. Le point est alors dessiné plus petit, pour qu'on ne
+	 * confonde pas « au bord » avec « à 100 m pile ».
+	 */
+	void DrawContact(UCanvas* Canvas, const FVector2D& Center, float Radius, float YawDegrees,
+		const FVector& Origin, const FHP_RadarContact& Contact, bool bHalfDial)
+	{
+		const FVector Delta = Contact.Location - Origin;
+
+		// Repère du porteur : X vers l'avant, Y vers la droite, une rotation de -cap.
+		const float Yaw = FMath::DegreesToRadians(YawDegrees);
+		const float Forward = Delta.X * FMath::Cos(Yaw) + Delta.Y * FMath::Sin(Yaw);
+		const float Right = -Delta.X * FMath::Sin(Yaw) + Delta.Y * FMath::Cos(Yaw);
+
+		// Le cadran en bandeau ne montre que l'avant : ce qui est derrière n'a pas de place.
+		if (bHalfDial && Forward < 0.f)
+		{
+			return;
+		}
+
+		FVector2D Offset(Right, -Forward);
+		const float Distance = Offset.Size();
+		const float Scale = Radius / RadarRangeCm;
+
+		bool bClamped = false;
+		if (Distance * Scale > Radius)
+		{
+			Offset = Offset / FMath::Max(Distance, 1.f) * (RadarRangeCm * 0.98f);
+			bClamped = true;
+		}
+
+		const FVector2D Point = Center + Offset * Scale;
+		const float Size = bClamped ? 2.f : 4.f;
+
+		Canvas->K2_DrawTexture(nullptr, Point - FVector2D(Size * 0.5f, Size * 0.5f),
+			FVector2D(Size, Size), FVector2D::ZeroVector, FVector2D::UnitVector,
+			ContactColor(Contact.Kind), BLEND_Opaque);
+	}
+
+	/**
 	 * Le cadran, sur toute la surface de la render target.
 	 *
 	 * ⚠️ CETTE SURFACE EST UN BANDEAU (256x64 mesuré), pas un écran : c'est la zone du nom de la
@@ -174,6 +294,19 @@ namespace
 		}
 		Canvas->K2_DrawLine(FVector2D(Center.X - Radius, Center.Y), FVector2D(Center.X - 6.f, Center.Y), 1.f, RadarColGrid);
 		Canvas->K2_DrawLine(FVector2D(Center.X + 6.f, Center.Y), FVector2D(Center.X + Radius, Center.Y), 1.f, RadarColGrid);
+
+		// LES ÉCHOS, avant le porteur et le balayage : ceux-là doivent rester lisibles par-dessus.
+		FVector CarrierLocation;
+		float CarrierYaw = 0.f;
+		if (GetCarrier(Scanner, CarrierLocation, CarrierYaw))
+		{
+			TArray<FHP_RadarContact> Contacts;
+			GatherContacts(Scanner, CarrierLocation, Contacts);
+			for (const FHP_RadarContact& Contact : Contacts)
+			{
+				DrawContact(Canvas, Center, Radius, CarrierYaw, CarrierLocation, Contact, bWideBand);
+			}
+		}
 
 		// Le porteur : le point autour duquel tout le reste a un sens.
 		Canvas->K2_DrawTexture(nullptr, Center - FVector2D(2.f, 2.f), FVector2D(4.f, 4.f),
@@ -342,11 +475,11 @@ bool FHP_ScannerRadar::InstallFullScreen(AFGObjectScanner* Scanner)
 
 	if (!GOwnMaterial.IsValid())
 	{
-		UMaterialInterface* Parent = LoadPassThroughMaterial();
+		UMaterialInterface* Parent = LoadScreenMaterial();
 		if (!Parent)
 		{
 			UE_LOG(LogHPScanner, Error,
-				TEXT("[HP] aucun materiau d'affichage de texture dans le paquet du jeu — il faudra le notre."));
+				TEXT("[HP] aucun materiau d'ecran chargeable — voir docs/recette_materiau_ecran_radar.md."));
 			return false;
 		}
 
@@ -355,11 +488,13 @@ bool FHP_ScannerRadar::InstallFullScreen(AFGObjectScanner* Scanner)
 		{
 			return false;
 		}
-		// `SlateUI` est le nom qu'utilise le moteur pour la texture des widgets 3D. On pousse
-		// aussi `Text`, au cas où le matériau retenu serait celui du jeu : un paramètre inconnu
-		// est ignoré sans dégât, alors qu'un paramètre manquant laisse l'écran noir.
-		GOwnMaterial->SetTextureParameterValue(TEXT("SlateUI"), GOwnRT.Get());
-		GOwnMaterial->SetTextureParameterValue(TEXT("Text"), GOwnRT.Get());
+
+		// On pousse la texture sous les TROIS noms possibles : un paramètre inconnu est ignoré sans
+		// dégât, alors qu'un nom manquant laisse un écran noir sans le moindre message.
+		for (const TCHAR* Param : ScreenTextureParams)
+		{
+			GOwnMaterial->SetTextureParameterValue(Param, GOwnRT.Get());
+		}
 	}
 
 	// L'original, pour pouvoir le rendre. Sans ça, `/radar off` laisserait l'écran à nous jusqu'au

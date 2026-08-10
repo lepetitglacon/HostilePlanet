@@ -8,6 +8,7 @@
 #include "AIController.h"
 #include "Fauna/HP_FaunaHooks.h"
 #include "UI/HP_WaveBanner.h"
+#include "Scanner/HP_RadarContact.h" // le radar demande ses echos au director, pas au monde
 #include "Fauna/HP_FaunaSteering.h"
 #include "Fauna/HP_MobComponent.h"
 #include "Nests/HP_NestComponent.h" // IsHostileCreatureClass : seule la faune hostile se groupe
@@ -2016,6 +2017,53 @@ void AHP_FaunaDirector::AutoAssaultTick()
 	else
 	{
 		NextAutoAssaultTime = World->GetTimeSeconds() + 5.f; // plafond ou refus : on retentera
+	}
+}
+
+void AHP_FaunaDirector::GetRadarContacts(const FVector& Origin, float RadiusCm,
+	TArray<FHP_RadarContact>& OutContacts, int32 MaxContacts) const
+{
+	const float RadiusSquared = RadiusCm * RadiusCm;
+
+	for (const TPair<FName, FHP_CreatureGroup>& Pair : Groups)
+	{
+		const FHP_CreatureGroup& Group = Pair.Value;
+		const EHP_ContactKind Kind = (Group.Role == EHP_GroupRole::Assault)
+			? EHP_ContactKind::Assault
+			: EHP_ContactKind::Fauna;
+
+		// Écarter le groupe entier quand il est loin : son rayon de formation est petit devant les
+		// 100 m du radar, donc un seul test suffit pour des dizaines de mobs.
+		if (FVector::DistSquared2D(Group.Position, Origin) > FMath::Square(RadiusCm + 5000.f))
+		{
+			continue;
+		}
+
+		for (const FHP_MobRecord& Record : Group.Mobs)
+		{
+			if (OutContacts.Num() >= MaxContacts)
+			{
+				return;
+			}
+
+			// Un mob numérique n'a pas de position propre : il vit à « groupe + offset ». Un mob
+			// instancié, lui, a des pattes — et c'est SA position qui est vraie.
+			FVector Location = Group.Position + Record.FormationOffset;
+			if (Record.Form != EHP_MobForm::Numeric)
+			{
+				const TWeakObjectPtr<AFGCreature>* Weak = InstancedMobs.Find(Record.Id);
+				const AFGCreature* Creature = Weak ? Weak->Get() : nullptr;
+				if (IsValid(Creature))
+				{
+					Location = Creature->GetActorLocation();
+				}
+			}
+
+			if (FVector::DistSquared2D(Location, Origin) <= RadiusSquared)
+			{
+				OutContacts.Add({ Location, Kind });
+			}
+		}
 	}
 }
 

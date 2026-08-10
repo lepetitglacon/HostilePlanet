@@ -59,7 +59,7 @@ namespace
 	float GQuadScale = 0.1f;
 
 	/** Notre écran est carré : un cadran rond y tient, ce qu'un bandeau 256x64 ne permet pas. */
-	constexpr int32 OwnScreenSize = 256;
+	constexpr int32 OwnScreenSize = 512;
 
 	/**
 	 * Le matériau qui portera notre image — DES MATÉRIAUX DU JEU, et c'est tout l'enjeu.
@@ -76,9 +76,15 @@ namespace
 	 */
 	const TCHAR* QuadMaterialPaths[] = {
 		TEXT("/Game/FactoryGame/Buildable/Factory/SignDigital/Material/MM_SignRT.MM_SignRT"),
-		TEXT("/Game/FactoryGame/Buildable/Factory/SignDigital/Material/MI_SignsDigital_01.MI_SignsDigital_01"),
+		TEXT("/Game/FactoryGame/Equipment/BoomBox/MI/MI_BoomBox_Display_temp_1p.MI_BoomBox_Display_temp_1p"),
+		TEXT("/Game/FactoryGame/Equipment/BoomBox/MI/MI_BoomBox_Display_temp.MI_BoomBox_Display_temp"),
+		TEXT("/Game/FactoryGame/Buildable/Factory/BlueprintDesigner/Material/MI_BlueprintDesigner_Display_01.MI_BlueprintDesigner_Display_01"),
+		TEXT("/Game/FactoryGame/Buildable/Factory/SmartPowerSwitch/Material/MM_SmartPowerSwitch_Screens.MM_SmartPowerSwitch_Screens"),
 		TEXT("/Game/FactoryGame/Buildable/Factory/SignDigital/Material/MM_SignEmissive.MM_SignEmissive"),
 	};
+
+	/** Lequel de ces matériaux est essayé (`/radar mat n`) : ils ne composent pas tous pareil. */
+	int32 GMaterialChoice = 0;
 
 	/**
 	 * Le mesh du quad : un simple plan. Les formes de base du moteur ne sont pas garanties
@@ -106,8 +112,8 @@ namespace
 	// --- Palette du cadran -------------------------------------------------------
 	// Le vert phosphore d'un tube : c'est la convention du radar, et surtout ça ne se confond avec
 	// rien dans Satisfactory, où tout est orange.
-	const FLinearColor RadarColScreen(0.01f, 0.04f, 0.02f, 1.f);
-	const FLinearColor RadarColGrid(0.10f, 0.45f, 0.22f, 1.f);
+	const FLinearColor RadarColScreen(0.00f, 0.01f, 0.005f, 1.f);
+	const FLinearColor RadarColGrid(0.06f, 0.55f, 0.24f, 1.f);
 	const FLinearColor RadarColGridBright(0.16f, 0.70f, 0.34f, 1.f);
 	const FLinearColor RadarColSweep(0.45f, 1.00f, 0.60f, 1.f);
 	const FLinearColor RadarColText(0.55f, 1.00f, 0.70f, 1.f);
@@ -258,7 +264,7 @@ namespace
 		}
 
 		const FVector2D Point = Center + Offset * Scale;
-		const float Size = bClamped ? 2.f : 4.f;
+		const float Size = (bClamped ? 5.f : 9.f) * FMath::Max(Radius / 120.f, 1.f);
 
 		Canvas->K2_DrawTexture(nullptr, Point - FVector2D(Size * 0.5f, Size * 0.5f),
 			FVector2D(Size, Size), FVector2D::ZeroVector, FVector2D::UnitVector,
@@ -278,6 +284,11 @@ namespace
 	{
 		const bool bWideBand = (W > H * 1.6f);
 
+		// L'ÉPAISSEUR SUIT LA RÉSOLUTION. Un trait d'un pixel, dessiné dans une image de 512 puis
+		// réduit à la taille d'un écran de 5 cm, devient un pointillé gris : c'est ce qui donnait
+		// ce rendu grésillant. On dessine donc en unités relatives, pas en pixels.
+		const float Unit = FMath::Max(FMath::Min(W, H) / 128.f, 1.f);
+
 		// En bandeau : origine en bas au centre, et on déborde vers le haut. En carré : au centre.
 		const FVector2D Center = bWideBand ? FVector2D(W * 0.5f, H - 6.f) : FVector2D(W * 0.5f, H * 0.5f);
 		const float Radius = bWideBand ? (H - 12.f) : (FMath::Min(W, H) * 0.5f - 6.f);
@@ -287,20 +298,20 @@ namespace
 			FVector2D::UnitVector, RadarColScreen, BLEND_Opaque);
 
 		// Trois graduations de distance : la lecture d'un radar tient à ça.
-		const int32 Segments = bWideBand ? 32 : 48;
-		DrawArc(Canvas, Center, Radius, RadarColGridBright, bWideBand, 2.f, Segments);
-		DrawArc(Canvas, Center, Radius * 0.66f, RadarColGrid, bWideBand, 1.f, Segments);
-		DrawArc(Canvas, Center, Radius * 0.33f, RadarColGrid, bWideBand, 1.f, Segments);
+		const int32 Segments = bWideBand ? 48 : 96;
+		DrawArc(Canvas, Center, Radius, RadarColGridBright, bWideBand, 3.f * Unit, Segments);
+		DrawArc(Canvas, Center, Radius * 0.66f, RadarColGrid, bWideBand, 1.5f * Unit, Segments);
+		DrawArc(Canvas, Center, Radius * 0.33f, RadarColGrid, bWideBand, 1.5f * Unit, Segments);
 
 		// L'axe de visée : droit devant, coupé près du porteur.
-		Canvas->K2_DrawLine(FVector2D(Center.X, Center.Y - Radius), FVector2D(Center.X, Center.Y - 6.f),
-			1.f, RadarColGrid);
+		Canvas->K2_DrawLine(FVector2D(Center.X, Center.Y - Radius), FVector2D(Center.X, Center.Y - 6.f * Unit),
+			1.5f * Unit, RadarColGrid);
 		if (!bWideBand)
 		{
-			Canvas->K2_DrawLine(FVector2D(Center.X, Center.Y + 6.f), FVector2D(Center.X, Center.Y + Radius), 1.f, RadarColGrid);
+			Canvas->K2_DrawLine(FVector2D(Center.X, Center.Y + 6.f * Unit), FVector2D(Center.X, Center.Y + Radius), 1.5f * Unit, RadarColGrid);
 		}
-		Canvas->K2_DrawLine(FVector2D(Center.X - Radius, Center.Y), FVector2D(Center.X - 6.f, Center.Y), 1.f, RadarColGrid);
-		Canvas->K2_DrawLine(FVector2D(Center.X + 6.f, Center.Y), FVector2D(Center.X + Radius, Center.Y), 1.f, RadarColGrid);
+		Canvas->K2_DrawLine(FVector2D(Center.X - Radius, Center.Y), FVector2D(Center.X - 6.f * Unit, Center.Y), 1.5f * Unit, RadarColGrid);
+		Canvas->K2_DrawLine(FVector2D(Center.X + 6.f * Unit, Center.Y), FVector2D(Center.X + Radius, Center.Y), 1.5f * Unit, RadarColGrid);
 
 		// LES ÉCHOS, avant le porteur et le balayage : ceux-là doivent rester lisibles par-dessus.
 		FVector CarrierLocation;
@@ -316,7 +327,7 @@ namespace
 		}
 
 		// Le porteur : le point autour duquel tout le reste a un sens.
-		Canvas->K2_DrawTexture(nullptr, Center - FVector2D(2.f, 2.f), FVector2D(4.f, 4.f),
+		Canvas->K2_DrawTexture(nullptr, Center - FVector2D(3.f * Unit, 3.f * Unit), FVector2D(6.f * Unit, 6.f * Unit),
 			FVector2D::ZeroVector, FVector2D::UnitVector, RadarColSweep, BLEND_Opaque);
 
 		// Le balayage : un aller-retour de 180° en bandeau, un tour complet sur un cadran rond.
@@ -327,11 +338,11 @@ namespace
 		const float Phase = FMath::Fmod(Now, 2.f) / 2.f;
 		const float Angle = bWideBand ? (PI + Phase * PI) : (Phase * 2.f * PI);
 		Canvas->K2_DrawLine(Center,
-			Center + FVector2D(FMath::Cos(Angle), FMath::Sin(Angle)) * Radius, 2.f, RadarColSweep);
+			Center + FVector2D(FMath::Cos(Angle), FMath::Sin(Angle)) * Radius, 3.f * Unit, RadarColSweep);
 
 		if (UFont* Font = GEngine ? GEngine->GetSmallFont() : nullptr)
 		{
-			Canvas->K2_DrawText(Font, TEXT("HP 100m"), FVector2D(4.f, 2.f), FVector2D(1.f, 1.f), RadarColText);
+			Canvas->K2_DrawText(Font, TEXT("HP 100m"), FVector2D(5.f * Unit, 4.f * Unit), FVector2D(Unit, Unit), RadarColText);
 		}
 	}
 }
@@ -500,16 +511,23 @@ bool FHP_ScannerRadar::InstallFullScreen(AFGObjectScanner* Scanner)
 
 	if (!GOwnMaterial.IsValid())
 	{
+		// On commence au matériau choisi et on continue dans la liste : `/radar mat n` sert à les
+		// comparer en jeu, parce qu'ils ne composent pas tous la texture de la même façon — l'un
+		// la prend pour une image, l'autre pour un masque à colorer.
 		UMaterialInterface* Parent = nullptr;
-		for (const TCHAR* Path : QuadMaterialPaths)
+		const int32 Count = UE_ARRAY_COUNT(QuadMaterialPaths);
+		for (int32 Step = 0; Step < Count && !Parent; ++Step)
 		{
-			Parent = LoadObject<UMaterialInterface>(nullptr, Path);
+			const int32 Index = (GMaterialChoice + Step) % Count;
+			Parent = LoadObject<UMaterialInterface>(nullptr, QuadMaterialPaths[Index]);
 			if (Parent)
 			{
-				UE_LOG(LogHPScanner, Log, TEXT("[HP] materiau du quad : %s"), Path);
-				break;
+				UE_LOG(LogHPScanner, Log, TEXT("[HP] materiau du quad [%d] : %s"), Index, QuadMaterialPaths[Index]);
 			}
-			UE_LOG(LogHPScanner, Warning, TEXT("[HP] materiau absent : %s"), Path);
+			else
+			{
+				UE_LOG(LogHPScanner, Warning, TEXT("[HP] materiau absent : %s"), QuadMaterialPaths[Index]);
+			}
 		}
 
 		if (!Parent)
@@ -539,6 +557,28 @@ bool FHP_ScannerRadar::InstallFullScreen(AFGObjectScanner* Scanner)
 			{
 				GOwnMaterial->SetTextureParameterValue(Info.Name, GOwnRT.Get());
 			}
+		}
+
+		// Les scalaires et les couleurs du matériau du jeu décident de la façon dont il TEINTE
+		// notre image — c'est ce qui rend le cadran délavé. On les journalise avec leur valeur
+		// courante : c'est la seule façon de savoir lesquels neutraliser, sans deviner.
+		Infos.Reset(); Ids.Reset();
+		Parent->GetAllScalarParameterInfo(Infos, Ids);
+		for (const FMaterialParameterInfo& Info : Infos)
+		{
+			float Value = 0.f;
+			Parent->GetScalarParameterValue(Info, Value);
+			UE_LOG(LogHPScanner, Log, TEXT("[HP]   scalaire '%s' = %.3f"), *Info.Name.ToString(), Value);
+		}
+
+		Infos.Reset(); Ids.Reset();
+		Parent->GetAllVectorParameterInfo(Infos, Ids);
+		for (const FMaterialParameterInfo& Info : Infos)
+		{
+			FLinearColor Value = FLinearColor::Black;
+			Parent->GetVectorParameterValue(Info, Value);
+			UE_LOG(LogHPScanner, Log, TEXT("[HP]   couleur '%s' = (%.2f, %.2f, %.2f, %.2f)"),
+				*Info.Name.ToString(), Value.R, Value.G, Value.B, Value.A);
 		}
 	}
 
@@ -581,19 +621,38 @@ void FHP_ScannerRadar::RestoreScreen()
 	GOwnRT.Reset();
 }
 
-void FHP_ScannerRadar::NudgeQuad(const FVector& DeltaCm)
+void FHP_ScannerRadar::SetQuadOffset(const FVector& OffsetCm)
 {
-	GQuadOffset += DeltaCm;
+	// ABSOLU et non cumulatif : une valeur qu'on lit à l'écran est une valeur qu'on peut recopier
+	// dans le code. Avec des commandes additives, retrouver un réglage perdu demande de refaire
+	// toute la suite de gestes dans le bon ordre.
+	GQuadOffset = OffsetCm;
 }
 
-void FHP_ScannerRadar::RotateQuad(const FRotator& Delta)
+void FHP_ScannerRadar::SetQuadRotation(const FRotator& Rotation)
 {
-	GQuadRotation += Delta;
+	GQuadRotation = Rotation;
 }
 
-void FHP_ScannerRadar::ScaleQuad(float Factor)
+void FHP_ScannerRadar::SetQuadScale(float Scale)
 {
-	GQuadScale = FMath::Clamp(GQuadScale * Factor, 0.001f, 10.f);
+	GQuadScale = FMath::Clamp(Scale, 0.001f, 10.f);
+}
+
+void FHP_ScannerRadar::SetMaterialChoice(int32 Index)
+{
+	GMaterialChoice = FMath::Clamp(Index, 0, UE_ARRAY_COUNT(QuadMaterialPaths) - 1);
+	GOwnMaterial.Reset(); // le prochain passage reconstruira l'instance sur le nouveau parent
+	if (UStaticMeshComponent* Quad = GQuad.Get())
+	{
+		Quad->DestroyComponent();
+		GQuad.Reset();
+	}
+}
+
+int32 FHP_ScannerRadar::GetMaterialCount()
+{
+	return UE_ARRAY_COUNT(QuadMaterialPaths);
 }
 
 FString FHP_ScannerRadar::GetQuadPlacement()

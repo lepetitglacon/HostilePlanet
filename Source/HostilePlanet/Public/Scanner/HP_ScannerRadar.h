@@ -85,18 +85,30 @@ public:
 	static FString GetLastProbe();
 
 	/**
-	 * Réglage vivant du quad (`/radar nudge|rot|size`).
+	 * Réglage vivant du quad (`/radar offset|rot|size`).
 	 *
 	 * Personne ne connaît la position de l'écran dans le repère du mesh : elle se trouve à l'œil,
 	 * en jeu, et les valeurs trouvées seront ensuite écrites en dur. C'est la méthode « les cheats
 	 * d'abord » appliquée à un placement.
+	 *
+	 * ⚠️ Ces réglages sont ABSOLUS, jamais cumulatifs : une valeur lue à l'écran doit pouvoir être
+	 * recopiée telle quelle dans le code, et un réglage perdu se retrouve en retapant un chiffre —
+	 * pas en refaisant toute une suite de gestes dans le bon ordre.
 	 */
-	static void NudgeQuad(const FVector& DeltaCm);
-	static void RotateQuad(const FRotator& Delta);
-	static void ScaleQuad(float Factor);
+	static void SetQuadOffset(const FVector& OffsetCm);
+	static void SetQuadRotation(const FRotator& Rotation);
+	static void SetQuadScale(float Scale);
 
 	/** Le placement courant, en une ligne copiable dans le code. */
 	static FString GetQuadPlacement();
+
+	/**
+	 * Choisit le matériau du jeu qui porte le cadran (`/radar mat n`). Ils ne composent pas tous
+	 * la texture de la même façon — l'un la prend pour une image, l'autre pour un masque à
+	 * teinter —, et seul l'œil peut trancher. Recrée le quad au passage.
+	 */
+	static void SetMaterialChoice(int32 Index);
+	static int32 GetMaterialCount();
 
 private:
 	/**

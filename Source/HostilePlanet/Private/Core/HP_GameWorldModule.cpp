@@ -26,6 +26,7 @@
 #include "Narrative/HP_AdoCommand.h"
 #include "Narrative/HP_VoiceSubsystem.h"
 #include "Scanner/HP_RadarCommand.h"
+#include "Katana/HP_KatanaCommand.h"
 
 UHP_GameWorldModule::UHP_GameWorldModule()
 {
@@ -47,6 +48,7 @@ UHP_GameWorldModule::UHP_GameWorldModule()
 	mChatCommands.Add(AHP_PanelCommand::StaticClass()); // /panel -> panneau de dev a onglets : le HUD, mais cliquable
 	mChatCommands.Add(AHP_AdoCommand::StaticClass()); // /ado -> fait parler ADO sans attendre le declencheur (docs/recette_voix_ado.md)
 	mChatCommands.Add(AHP_RadarCommand::StaticClass()); // /radar -> ecran du scanner d'objets (docs/plan_radar_mobs.md)
+	mChatCommands.Add(AHP_KatanaCommand::StaticClass()); // /katana -> chantier katana AOE : onde de coupe seule, avant l'arme
 
 	// Chaîne buildable du nid : SML remonte tout seul recette + descripteur depuis le schematic
 	// (AutoRegisterSchematicReferences) -> une ligne pour Schematic -> Recipe -> Descriptor -> Buildable.

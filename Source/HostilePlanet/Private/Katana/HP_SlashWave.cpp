@@ -96,7 +96,9 @@ void AHP_SlashWave::Init(AController* InInstigatorController, float InRange, flo
 	if (UAkAudioEvent* LaunchSound = LoadObject<UAkAudioEvent>(nullptr,
 		TEXT("/Game/WwiseAudio/Events/Character/Enemy/Spitter/Play_E_Spitter_Projectile_Split.Play_E_Spitter_Projectile_Split")))
 	{
-		UAkGameplayStatics::PostEventAtLocation(LaunchSound, GetActorLocation(), GetActorRotation(), GetWorld());
+		// PostAkEventAtLocation (variante CSS) : la PostEventAtLocation standard est
+		// compilee hors de cette config par le Wwise du projet.
+		UAkGameplayStatics::PostAkEventAtLocation(GetWorld(), LaunchSound, GetActorLocation(), GetActorRotation());
 	}
 	HitSound = LoadObject<UAkAudioEvent>(nullptr,
 		TEXT("/Game/WwiseAudio/Events/Character/Enemy/Spitter/Play_E_Spitter_Projectile_Land.Play_E_Spitter_Projectile_Land"));
@@ -196,7 +198,7 @@ void AHP_SlashWave::Tick(float DeltaSeconds)
 		DamageType->ProcessDamage(Hit, InstigatorController.Get(), this, Damage, TArray<AActor*>());
 		if (HitSound)
 		{
-			UAkGameplayStatics::PostEventAtLocation(HitSound, Hit.ImpactPoint, FRotator::ZeroRotator, World);
+			UAkGameplayStatics::PostAkEventAtLocation(World, HitSound, Hit.ImpactPoint, FRotator::ZeroRotator);
 		}
 	}
 

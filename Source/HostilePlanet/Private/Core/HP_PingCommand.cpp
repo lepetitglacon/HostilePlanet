@@ -162,6 +162,7 @@ EExecutionStatus AHP_PingCommand::HandleConfig(UCommandSender* Sender)
 		Sender->SendChatMessage(TEXT("[Faune + Performance]"), FLinearColor::Gray);
 		Line(TEXT("AssaultCooldownSeconds"), Config.Fauna.AssaultCooldownSeconds, Fauna->AssaultCooldownSeconds);
 		Line(TEXT("MaxActiveAssaults"), Config.Fauna.MaxActiveAssaults, Fauna->MaxActiveAssaults);
+		Line(TEXT("MaxNestsPerWave"), Config.Fauna.MaxNestsPerWave, Fauna->MaxNestsPerWave);
 		Line(TEXT("AbstractDamagePerCreature"), Config.Fauna.AbstractDamagePerCreaturePerSecond, Fauna->AbstractDamagePerCreaturePerSecond);
 		Line(TEXT("MinGamePhaseForAssaults"), Config.Fauna.MinGamePhaseForAssaults, Fauna->MinGamePhaseForAssaults);
 		Line(TEXT("AssaultSpeed"), Config.Fauna.AssaultSpeed, Fauna->AssaultSpeed);

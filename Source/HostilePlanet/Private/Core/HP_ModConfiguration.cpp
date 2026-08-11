@@ -268,7 +268,11 @@ UHP_ModConfiguration::UHP_ModConfiguration(const FObjectInitializer& ObjectIniti
 
 	AddInt(ObjectInitializer, Classes, Fauna, TEXT("MaxActiveAssaults"), 8, 0, 32,
 		LOCTEXT("HP_MaxAssaults", "Assauts simultanés"),
-		LOCTEXT("HP_MaxAssaultsTip", "Nombre d'assauts en cours en même temps sur toute la carte. 0 désactive les assauts."));
+		LOCTEXT("HP_MaxAssaultsTip", "Plafond de sécurité : nombre de groupes en mouvement en même temps sur toute la carte. 0 désactive les assauts."));
+
+	AddInt(ObjectInitializer, Classes, Fauna, TEXT("MaxNestsPerWave"), 4, 1, 16,
+		LOCTEXT("HP_NestsPerWave", "Nids par vague"),
+		LOCTEXT("HP_NestsPerWaveTip", "Combien de nids attaquent ENSEMBLE. Monter ce chiffre donne des vagues plus grosses, venant de plusieurs directions — et plus espacées, puisque le délai ne repart qu'une fois toute la vague résolue. 1 = une seule attaque à la fois."));
 
 	AddFloat(ObjectInitializer, Classes, Fauna, TEXT("AbstractDamagePerCreaturePerSecond"), 2.f, 0.f, 50.f,
 		LOCTEXT("HP_AbstractDmg", "Dégâts hors champ / créature / s"),

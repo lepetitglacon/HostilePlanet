@@ -8,7 +8,7 @@
 AHP_WaveCommand::AHP_WaveCommand()
 {
 	CommandName = TEXT("wave");
-	Usage = FText::FromString(TEXT("/wave spawn [n] [dist_m] | list | kill | debug [on|off]"));
+	Usage = FText::FromString(TEXT("/wave spawn [n] [dist_m] | list | kill | nests [n] | debug [on|off]"));
 	MinNumberOfArguments = 1;
 	bOnlyUsableByPlayer = true;
 }
@@ -38,6 +38,21 @@ EExecutionStatus AHP_WaveCommand::ExecuteCommand_Implementation(UCommandSender* 
 		const int32 Killed = Fauna->DisbandAssaults();
 		Sender->SendChatMessage(FString::Printf(TEXT("%d assaut(s) dissous."), Killed),
 			Killed > 0 ? FLinearColor::Green : FLinearColor::Yellow);
+		return EExecutionStatus::COMPLETED;
+	}
+
+	// Le seul moyen d'ESSAYER une taille de vague sans recharger la partie : la config n'est relue
+	// qu'au BeginPlay (bRequiresWorldReload), et régler ça au jugé demande trois essais.
+	if (SubCommand == TEXT("nests") || SubCommand == TEXT("salvo"))
+	{
+		if (Arguments.Num() >= 2)
+		{
+			Fauna->MaxNestsPerWave = FMath::Clamp(FCString::Atoi(*Arguments[1]), 1, 16);
+		}
+		Sender->SendChatMessage(FString::Printf(
+			TEXT("Vague : %d nid(s) partent ensemble (plafond de securite : %d assauts simultanes). Derniere vague : %d nid(s), %d mobs."),
+			Fauna->MaxNestsPerWave, Fauna->MaxActiveAssaults,
+			Fauna->GetLastWaveNestCount(), Fauna->GetLastWaveMobCount()), FLinearColor::Yellow);
 		return EExecutionStatus::COMPLETED;
 	}
 
@@ -83,6 +98,6 @@ EExecutionStatus AHP_WaveCommand::ExecuteCommand_Implementation(UCommandSender* 
 		return EExecutionStatus::COMPLETED;
 	}
 
-	Sender->SendChatMessage(TEXT("Usage : /wave spawn [n] [dist_m] | list | kill | debug [on|off]"), FLinearColor::Yellow);
+	Sender->SendChatMessage(TEXT("Usage : /wave spawn [n] [dist_m] | list | kill | nests [n] | debug [on|off]"), FLinearColor::Yellow);
 	return EExecutionStatus::BAD_ARGUMENTS;
 }

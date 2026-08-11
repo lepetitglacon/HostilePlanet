@@ -24,7 +24,7 @@ public class HostilePlanet : ModuleRules
 			"GeometryCollectionEngine",
 			//"ChaosVehiclesCore", "ChaosVehicles", "ChaosSolverEngine",
 			"AnimGraphRuntime",
-			//"AkAudio",
+			"AkAudio", // sons du katana : events Wwise vanilla postes depuis le C++ (salve)
 			"AssetRegistry",
 			"NavigationSystem",
 			//"ReplicationGraph",

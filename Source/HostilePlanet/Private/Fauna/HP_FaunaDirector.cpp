@@ -289,6 +289,7 @@ void AHP_FaunaDirector::ApplyConfig()
 	bVanillaSpawnEnabled = Config.Fauna.bVanillaSpawnEnabled;
 	AssaultCooldownSeconds = Config.Fauna.AssaultCooldownSeconds;
 	MaxActiveAssaults = Config.Fauna.MaxActiveAssaults;
+	MaxNestsPerWave = Config.Fauna.MaxNestsPerWave;
 	AbstractDamagePerCreaturePerSecond = Config.Fauna.AbstractDamagePerCreaturePerSecond;
 	MinGamePhaseForAssaults = Config.Fauna.MinGamePhaseForAssaults;
 	AssaultSpeed = Config.Fauna.AssaultSpeed;
@@ -301,8 +302,8 @@ void AHP_FaunaDirector::ApplyConfig()
 	VanillaDistance = Config.Performance.VanillaDistance;
 
 	UE_LOG(LogHPFauna, Log,
-		TEXT("[HP] Config appliquee : assauts max %d, cooldown %.0f s, budget %.1f ms, instanciation %.0f cm."),
-		MaxActiveAssaults, AssaultCooldownSeconds, FrameBudgetMs, InstantiateDistance);
+		TEXT("[HP] Config appliquee : %d nid(s)/vague, assauts max %d, cooldown %.0f s, budget %.1f ms, instanciation %.0f cm."),
+		MaxNestsPerWave, MaxActiveAssaults, AssaultCooldownSeconds, FrameBudgetMs, InstantiateDistance);
 }
 
 void AHP_FaunaDirector::BeginPlay()
@@ -1950,8 +1951,9 @@ bool AHP_FaunaDirector::IsAssaultPhaseGateOpen() const
 
 void AHP_FaunaDirector::AutoAssaultTick()
 {
-	// « Quand le compteur est à 0 » : un seul assaut automatique à la fois — c'est lui qu'on
-	// combat, pas une file d'attente.
+	// UNE SEULE VAGUE À LA FOIS — mais une vague, c'est plusieurs nids (voir `MaxNestsPerWave`).
+	// Tant qu'il reste un groupe d'assaut vivant, la vague n'est pas finie : on ne superpose pas
+	// deux vagues, on attend que celle en cours soit résolue.
 	if (GetAssaultGroupCount() > 0)
 	{
 		return;
@@ -1982,8 +1984,18 @@ void AHP_FaunaDirector::AutoAssaultTick()
 	// Sélection à l'OPPORTUNITÉ (héritée de l'ancien arbitre) : le score que le nid calcule pour
 	// choisir sa cible — empreinte visée / distance. « Le plus fort » ne départage rien quand tous
 	// plafonnent ; le mieux PLACÉ, si.
-	UHP_NestComponent* Best = nullptr;
-	float BestScore = 0.f;
+	//
+	// ⚠️ ON RETIENT TOUS LES PRÊTS, PAS LE MEILLEUR. Le score est calculé UNE fois par nid et
+	// mémorisé : `GetBestTargetScore()` balaye toute la grille de menace, et le rappeler dans un
+	// comparateur de tri le ferait tourner O(n log n) fois par vague.
+	struct FCandidate
+	{
+		UHP_NestComponent* Nest = nullptr;
+		float Score = 0.f;
+		float Strength = 0.f;
+	};
+
+	TArray<FCandidate> Candidates;
 	for (const TWeakObjectPtr<UHP_NestComponent>& Weak : UHP_NestComponent::GetAll())
 	{
 		UHP_NestComponent* Nest = Weak.Get();
@@ -1992,15 +2004,13 @@ void AHP_FaunaDirector::AutoAssaultTick()
 			continue;
 		}
 		const float Score = Nest->GetBestTargetScore();
-		if (Score > BestScore
-			|| (Score == BestScore && Best && Score > 0.f && Nest->GetStrength() > Best->GetStrength()))
+		if (Score > 0.f)
 		{
-			BestScore = Score;
-			Best = Nest;
+			Candidates.Add({ Nest, Score, Nest->GetStrength() });
 		}
 	}
 
-	if (!Best || BestScore <= 0.f)
+	if (Candidates.Num() == 0)
 	{
 		// Rien de prêt : on ne re-scanne pas à 1 Hz — GetBestTargetScore interroge la grille de
 		// menace pour chaque nid, et les jauges bougent lentement.
@@ -2008,11 +2018,47 @@ void AHP_FaunaDirector::AutoAssaultTick()
 		return;
 	}
 
-	const int32 Sent = Best->TryLaunchAssault(/*bForce=*/false);
-	if (Sent > 0)
+	// Opportunité d'abord, jauge en départage : à score égal (deux nids sur la même cellule, cas
+	// courant autour d'une base), c'est le plus chargé qui part — il enverra plus de monde.
+	Candidates.Sort([](const FCandidate& A, const FCandidate& B)
 	{
-		UE_LOG(LogHPFauna, Log, TEXT("[HP] Orchestrateur : assaut automatique de %d creatures (jauge %.0f%%)."),
-			Sent, Best->GetStrengthFraction() * 100.f);
+		return (A.Score != B.Score) ? (A.Score > B.Score) : (A.Strength > B.Strength);
+	});
+
+	// LE SALVO. Le plafond de perf (`MaxActiveAssaults`) borne le plafond de gameplay
+	// (`MaxNestsPerWave`) et jamais l'inverse : régler la vague à 6 nids sur une machine qui n'en
+	// tient que 4 doit donner 4 groupes, pas un refus silencieux au 5e.
+	const int32 Slots = FMath::Max(FMath::Min(MaxNestsPerWave, MaxActiveAssaults), 1);
+
+	int32 NestsLaunched = 0;
+	int32 MobsLaunched = 0;
+	for (const FCandidate& Candidate : Candidates)
+	{
+		if (NestsLaunched >= Slots)
+		{
+			break;
+		}
+		// Re-validé à chaque tour : un nid peut mourir (destruction, déchargement de cellule) entre
+		// la constitution de la liste et son tour de départ.
+		if (!IsValid(Candidate.Nest))
+		{
+			continue;
+		}
+		const int32 Sent = Candidate.Nest->TryLaunchAssault(/*bForce=*/false);
+		if (Sent > 0)
+		{
+			++NestsLaunched;
+			MobsLaunched += Sent;
+		}
+	}
+
+	if (NestsLaunched > 0)
+	{
+		LastWaveNestCount = NestsLaunched;
+		LastWaveMobCount = MobsLaunched;
+		UE_LOG(LogHPFauna, Log,
+			TEXT("[HP] Orchestrateur : VAGUE de %d nid(s), %d creatures au total (%d nid(s) prets, %d place(s))."),
+			NestsLaunched, MobsLaunched, Candidates.Num(), Slots);
 	}
 	else
 	{
@@ -2411,6 +2457,35 @@ bool AHP_FaunaDirector::RemoveResidentGroup(FName NestKey)
 // matérialisation, boids — suit ses waypoints. Effet gameplay recherché : l'axe d'approche devient
 // stable et lisible (« ils passent par le défilé nord ») — c'est là qu'on pose ses tourelles.
 
+void AHP_FaunaDirector::SnapGroupToPathStart(FHP_CreatureGroup& Group) const
+{
+	if (!Group.ApproachPath.IsValidIndex(0))
+	{
+		return;
+	}
+
+	// LE RECALAGE EST UN CONFORT, PAS UNE VÉRITÉ. Coller le groupe sur le premier point du corridor
+	// évite qu'il glisse à côté de son propre chemin ; mais quand ce point est LOIN, ce n'est plus un
+	// recalage, c'est une TÉLÉPORTATION — et c'est ce qui a mis les araignées d'une grotte sur le
+	// flanc de montagne au-dessus (2026-08-09/11). La cause précise a été réparée en amont (marge de
+	// trace, extent de projection) ; ce garde-fou existe pour que la CLASSE de bug ne puisse pas
+	// revenir par une autre porte — une navmesh mal projetée, une cellule qui charge, un waypoint
+	// aberrant. Au-delà du seuil, on garde la position réelle du groupe : il rejoindra son corridor
+	// en marchant, ce qui est de toute façon ce qu'on veut voir.
+	constexpr float MaxSnapCm = 5000.f;
+
+	const float Jump = FVector::Dist(Group.Position, Group.ApproachPath[0]);
+	if (Jump <= MaxSnapCm)
+	{
+		Group.Position = Group.ApproachPath[0];
+		return;
+	}
+
+	UE_LOG(LogHPFauna, Warning,
+		TEXT("[HP] Assaut %s : depart de corridor a %.0f m du groupe — recalage REFUSE (le groupe reste ou il est)."),
+		*ShortGroupKey(Group.Key), Jump / 100.f);
+}
+
 bool AHP_FaunaDirector::ComputeApproachPath(FHP_CreatureGroup& Group)
 {
 	UWorld* World = GetWorld();
@@ -2429,11 +2504,26 @@ bool AHP_FaunaDirector::ComputeApproachPath(FHP_CreatureGroup& Group)
 	const bool bHadPath = Group.ApproachPath.Num() > 0;
 	const bool bWasNavmesh = Group.bApproachFromNavmesh;
 
-	// Départ posé au sol. Sans sol chargé (cellule world partition absente), rien n'est calculable.
+	// Départ posé au sol.
+	//
+	// ⚠️ MARGE COURTE (30 m), MÊME RAISON QUE LA MATÉRIALISATION — et le point d'appel qui avait été
+	// OUBLIÉ quand le piège a été réparé le 2026-08-09. Avec les 200 m par défaut, la trace part très
+	// au-dessus du nid et trouve « le premier sol depuis le ciel », c'est-à-dire la SURFACE : pour un
+	// nid de GROTTE, le départ du corridor atterrissait sur le flanc de montagne au-dessus de la
+	// grotte. Trois conséquences en cascade, toutes observées en jeu :
+	//   1. l'appel navmesh partait d'un point qui n'est pas dans l'îlot du nid — il échouait, donc
+	//      « il n'y a pas de call navmesh » du point de vue joueur ;
+	//   2. le filet terrain prenait la main et traçait la ligne droite depuis la montagne : les
+	//      araignées DESCENDAIENT la pente au lieu de sortir de la grotte et de la contourner ;
+	//   3. `Group.Position` étant recalé sur ce départ, le groupe entier était TÉLÉPORTÉ sur la
+	//      montagne, et se matérialisait donc là-haut.
+	// Avec 30 m, le Z du nid fait autorité : un nid de grotte part du plancher de sa grotte.
 	bool bGround = false;
-	const FVector Start = ProjectToGround(World, Group.Position, bGround);
+	const FVector Start = ProjectToGround(World, Group.Position, bGround, 3000.f);
 	if (!bGround)
 	{
+		// Le plus souvent une cellule non chargée — on retentera. Ne PAS retomber sur la marge
+		// longue en secours : elle rendrait justement le toit de la grotte.
 		return false;
 	}
 
@@ -2445,11 +2535,23 @@ bool AHP_FaunaDirector::ComputeApproachPath(FHP_CreatureGroup& Group)
 	// garde : même partiel il pose l'approche au SOL et contourne le relief local, et le calcul
 	// est RETENTÉ tant que la fenêtre est ouverte — les mobs matérialisés font grandir la navmesh,
 	// chaque upgrade allonge le corridor.
+	// POURQUOI l'appel navmesh a échoué, quand il échoue. « Pas de navmesh ici » recouvre trois
+	// pannes très différentes — pas de système, départ hors des tuiles générées, ou tuiles présentes
+	// mais aucun chemin vers la cible — et elles ne se réparent pas de la même façon. Sans ce mot,
+	// le joueur (et le dev) concluent « le call navmesh n'est pas fait », ce qui est faux.
+	const TCHAR* NavFailure = TEXT("pas de systeme de navigation");
+
 	if (UNavigationSystemV1* NavSys = UNavigationSystemV1::GetCurrent(World))
 	{
+		NavFailure = TEXT("depart hors navmesh (aucune tuile generee a cet endroit)");
 		FNavLocation StartNav;
-		if (NavSys->ProjectPointToNavigation(Start, StartNav, FVector(3000.f, 3000.f, 20000.f)))
+		// ⚠️ EXTENT VERTICAL SERRÉ (10 m), et pas les 200 m d'avant. Une tolérance de 200 m en Z
+		// autorise la projection à quitter la grotte pour accrocher la navmesh de la SURFACE — le
+		// même saut que la marge de trace, par une autre porte. Le départ est déjà posé au sol : la
+		// navmesh, si elle existe ici, est à quelques mètres, pas à deux cents.
+		if (NavSys->ProjectPointToNavigation(Start, StartNav, FVector(3000.f, 3000.f, 1000.f)))
 		{
+			NavFailure = TEXT("navmesh trouvee au depart, mais aucun chemin rendu vers la cible");
 			const UNavigationPath* Path = NavSys->FindPathToLocationSynchronously(
 				World, StartNav.Location, Group.Destination);
 			if (Path && Path->IsValid() && Path->PathPoints.Num() >= 2)
@@ -2457,7 +2559,7 @@ bool AHP_FaunaDirector::ComputeApproachPath(FHP_CreatureGroup& Group)
 				Group.ApproachPath = Path->PathPoints;
 				Group.ApproachIndex = 0;
 				Group.bApproachFromNavmesh = true;
-				Group.Position = Group.ApproachPath[0];
+				SnapGroupToPathStart(Group);
 				if (!bHadPath || !bWasNavmesh)
 				{
 					UE_LOG(LogHPFauna, Log,
@@ -2500,12 +2602,12 @@ bool AHP_FaunaDirector::ComputeApproachPath(FHP_CreatureGroup& Group)
 		Group.ApproachPath = MoveTemp(GroundPath);
 		Group.ApproachIndex = 0;
 		Group.bApproachFromNavmesh = false;
-		Group.Position = Group.ApproachPath[0];
+		SnapGroupToPathStart(Group);
 		if (!bHadPath || bWasNavmesh)
 		{
 			UE_LOG(LogHPFauna, Log,
-				TEXT("[HP] Assaut %s : pas de navmesh ici — corridor terrain de %d points (filet, retente a 0,5 Hz)."),
-				*ShortGroupKey(Group.Key), Group.ApproachPath.Num());
+				TEXT("[HP] Assaut %s : navmesh refusee (%s) — corridor terrain de %d points (filet, retente a 0,5 Hz)."),
+				*ShortGroupKey(Group.Key), NavFailure, Group.ApproachPath.Num());
 		}
 		return true;
 	}
@@ -2592,6 +2694,11 @@ TArray<FString> AHP_FaunaDirector::GetAssaultReport() const
 	TArray<FString> Lines;
 	Lines.Add(FString::Printf(TEXT("assauts : %d/%d — vitesse %.0f m/s"),
 		GetAssaultGroupCount(), MaxActiveAssaults, AssaultSpeed / 100.f));
+
+	// La composition de la vague se lit ICI ou nulle part : « 3 groupes en cours » ne dit pas s'ils
+	// sont partis ensemble (un salvo) ou s'il en reste des précédents.
+	Lines.Add(FString::Printf(TEXT("vague : %d nid(s) max ensemble — derniere : %d nid(s), %d mobs"),
+		MaxNestsPerWave, LastWaveNestCount, LastWaveMobCount));
 
 	for (const TPair<FName, FHP_CreatureGroup>& Pair : Groups)
 	{

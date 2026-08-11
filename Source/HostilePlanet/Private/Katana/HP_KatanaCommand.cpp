@@ -5,11 +5,21 @@
 #include "Command/CommandSender.h"
 #include "FGCharacterPlayer.h"
 #include "FGPlayerController.h"
+#include "Animation/AnimMontage.h"
 #include "Engine/World.h"
 #include "GameFramework/Pawn.h"
 
 namespace
 {
+	/** Candidats pour le montage 1P du second coup (/katana anim <i>). Choisis en jeu :
+	 *  les noms d'assets ne disent pas dans quel sens part le coup. */
+	static const TCHAR* GSecondSwingCandidates[] = {
+		TEXT("/Game/FactoryGame/Character/Player/Animation/FirstPerson/StunSpearAttack_Right_02_Montage.StunSpearAttack_Right_02_Montage"),
+		TEXT("/Game/FactoryGame/Equipment/StunSpear/Animation/StunSpearAttack_Left_Montage.StunSpearAttack_Left_Montage"),
+		TEXT("/Game/FactoryGame/Equipment/StunSpear/Animation/StunSpearAttack_Right_Montage.StunSpearAttack_Right_Montage"),
+		TEXT("/Game/FactoryGame/Character/Player/Animation/FirstPerson/StunSpearAttack_Montage.StunSpearAttack_Montage"),
+		TEXT("/Game/FactoryGame/Character/Player/Animation/FirstPerson/StunSpearStinger_01_Montage.StunSpearStinger_01_Montage"),
+	};
 	/** Retrouve le katana actuellement équipé par le joueur (ou nullptr). */
 	AHP_Katana* FindEquippedKatana(AFGCharacterPlayer* Player)
 	{
@@ -30,6 +40,7 @@ AHP_KatanaCommand::AHP_KatanaCommand()
 	Usage = FText::FromString(TEXT(
 		"/katana wave [portee] [vitesse] [degats] [demi_largeur] - tire une onde de coupe\n"
 		"/katana salve [on|off] - le coup de l'arme equipee lance (ou non) une onde\n"
+		"/katana anim [0..4] - choisit le montage du 2e coup (teste en jeu)\n"
 		"/katana grip - lit le calage du mesh ; grip offset X Y Z | grip rot P Y R le regle"));
 	MinNumberOfArguments = 1;
 	bOnlyUsableByPlayer = true;
@@ -65,8 +76,11 @@ EExecutionStatus AHP_KatanaCommand::ExecuteCommand_Implementation(UCommandSender
 		if (Arguments.Num() >= 5) { HalfWidth = FMath::Clamp(FCString::Atof(*Arguments[4]), 10.f, 2000.f); }
 
 		// Départ : poitrine du joueur, un pas devant, orientée là où regarde la caméra.
+		// La vitesse du joueur (projetée sur la visée) s'ajoute — sinon en sprint on
+		// rattrape sa propre salve.
 		const FRotator AimRotation = PlayerController->GetControlRotation();
 		const FVector SpawnLocation = Pawn->GetActorLocation() + FVector(0.f, 0.f, 50.f) + AimRotation.Vector() * 100.f;
+		Speed += FMath::Max(0.f, FVector::DotProduct(Pawn->GetVelocity(), AimRotation.Vector()));
 
 		FActorSpawnParameters SpawnParams;
 		SpawnParams.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
@@ -109,6 +123,41 @@ EExecutionStatus AHP_KatanaCommand::ExecuteCommand_Implementation(UCommandSender
 			FString::Printf(TEXT("Salve sur le coup : %s (portee %.0f, degats %.0f, demi-largeur %.0f)."),
 				Katana->bLaunchWave ? TEXT("ON") : TEXT("OFF"),
 				Katana->WaveRange, Katana->WaveDamage, Katana->WaveHalfWidth),
+			FLinearColor::Green);
+		return EExecutionStatus::COMPLETED;
+	}
+
+	if (Arguments[0].Equals(TEXT("anim"), ESearchCase::IgnoreCase))
+	{
+		if (!Katana)
+		{
+			Sender->SendChatMessage(TEXT("Aucun katana en main."), FLinearColor::Red);
+			return EExecutionStatus::UNCOMPLETED;
+		}
+		constexpr int32 CandidateCount = UE_ARRAY_COUNT(GSecondSwingCandidates);
+		if (Arguments.Num() < 2)
+		{
+			Sender->SendChatMessage(FString::Printf(
+				TEXT("/katana anim <0..%d> : change le montage du 2e coup. 0=Right_02 (defaut), 1=Left, 2=Right, 3=coup A, 4=stinger."),
+				CandidateCount - 1), FLinearColor::Yellow);
+			return EExecutionStatus::COMPLETED;
+		}
+		const int32 Index = FCString::Atoi(*Arguments[1]);
+		if (Index < 0 || Index >= CandidateCount)
+		{
+			Sender->SendChatMessage(FString::Printf(TEXT("Index hors bornes (0..%d)."), CandidateCount - 1), FLinearColor::Red);
+			return EExecutionStatus::BAD_ARGUMENTS;
+		}
+		UAnimMontage* Montage = LoadObject<UAnimMontage>(nullptr, GSecondSwingCandidates[Index]);
+		if (!Montage)
+		{
+			Sender->SendChatMessage(FString::Printf(TEXT("Montage %d introuvable en jeu."), Index), FLinearColor::Red);
+			return EExecutionStatus::UNCOMPLETED;
+		}
+		Katana->SetSecondSwingMontage1P(Montage);
+		Sender->SendChatMessage(
+			FString::Printf(TEXT("2e coup -> [%d] %s. Teste le combo, dis a Claude lequel part de gauche a droite."),
+				Index, *Montage->GetName()),
 			FLinearColor::Green);
 		return EExecutionStatus::COMPLETED;
 	}

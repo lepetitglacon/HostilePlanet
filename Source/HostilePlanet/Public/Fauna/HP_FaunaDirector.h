@@ -634,6 +634,33 @@ public:
 	int32 MaxActiveAssaults = 8;
 
 	/**
+	 * Nids qui partent ENSEMBLE dans une même vague.
+	 *
+	 * LE PROBLÈME QUE ÇA RÉPARE — l'orchestrateur ne laissait partir qu'UN nid, puis attendait la
+	 * résolution complète avant d'en regarder un autre. Sur une carte où vingt nids plafonnent à
+	 * 100 %, ça donne un filet continu de micro-assauts de 2 à 4 bestioles venant toujours d'un seul
+	 * point : le joueur ne défend jamais une BASE, il tape un groupe à la fois, toujours du même
+	 * côté. La cadence était réglable, la MASSE ne l'était pas.
+	 *
+	 * CE QUI CHANGE — la vague devient un SALVO : tous les nids prêts sont classés à l'opportunité,
+	 * et les `MaxNestsPerWave` meilleurs partent dans le MÊME tick, chacun vers SA cible. La règle
+	 * « une seule vague à la fois » ne bouge pas — c'est le CONTENU de la vague qui grossit. Et comme
+	 * le cooldown ne repart qu'à la résolution du DERNIER groupe, monter ce nombre espace
+	 * mécaniquement les vagues autant qu'il les grossit : moins souvent, plus gros.
+	 *
+	 * 1 rend exactement le comportement d'avant. Borné par `MaxActiveAssaults`, qui reste le plafond
+	 * de sécurité (perf) de la carte entière.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HostilePlanet|Fauna|Assault")
+	int32 MaxNestsPerWave = 4;
+
+	/** Nids partis dans la dernière vague automatique (HUD, `/wave list`). */
+	int32 GetLastWaveNestCount() const { return LastWaveNestCount; }
+
+	/** Effectif total parti dans la dernière vague automatique, tous nids confondus. */
+	int32 GetLastWaveMobCount() const { return LastWaveMobCount; }
+
+	/**
 	 * Fenêtre d'instanciation des groupes d'ASSAUT (cm) — bien plus large que les résidents : une
 	 * attaque doit se VOIR venir (500 m), c'est toute la valeur du temps de trajet.
 	 */
@@ -930,6 +957,12 @@ private:
 	 */
 	bool ComputeApproachPath(FHP_CreatureGroup& Group);
 
+	/**
+	 * Colle le groupe sur le premier point de son corridor — mais SEULEMENT si c'est à côté. Un
+	 * recalage lointain est une téléportation : voir l'implémentation.
+	 */
+	void SnapGroupToPathStart(FHP_CreatureGroup& Group) const;
+
 	/** Consomme les waypoints passés (2D, rayon large) — `Group.Position` doit être à jour. */
 	void AdvanceApproachWaypoint(FHP_CreatureGroup& Group) const;
 
@@ -952,9 +985,10 @@ private:
 	 * L'ORCHESTRATEUR UNIQUE des attaques (décision 2026-08-08). L'ancien monde avait DEUX
 	 * chefs — l'arbitre des nids (fenêtre de 180 s, aveugle à la vie réelle des groupes) et le
 	 * director — et le premier ne savait jamais qu'un assaut était FINI : après la première vague,
-	 * plus rien ne partait. Désormais : pas d'assaut en cours + cooldown écoulé + un nid à
-	 * `AttackThreshold`+ avec une cible → le mieux placé (opportunité) attaque. Le NestDirector
-	 * n'est plus qu'un registre bas niveau des nids (promotion, mémoire, soulagement, factions).
+	 * plus rien ne partait. Désormais : pas de vague en cours + cooldown écoulé + des nids à
+	 * `AttackThreshold`+ avec une cible → les `MaxNestsPerWave` mieux placés (opportunité) partent
+	 * ENSEMBLE. Le NestDirector n'est plus qu'un registre bas niveau des nids (promotion, mémoire,
+	 * soulagement, factions).
 	 */
 	void AutoAssaultTick();
 
@@ -962,6 +996,10 @@ private:
 	void ScheduleAssaultCooldown();
 
 	float NextAutoAssaultTime = 0.f;
+
+	/** Composition de la dernière vague partie. Runtime pur : c'est de l'observabilité, pas un état. */
+	int32 LastWaveNestCount = 0;
+	int32 LastWaveMobCount = 0;
 
 	/** Message système dans le chat du joueur local (alerte d'attaque). */
 	void BroadcastAlert(const FString& Line);

@@ -224,10 +224,24 @@ void AHP_Katana::SpawnSlashWave()
 	const FRotator AimRotation = Controller ? Controller->GetControlRotation() : OwnerPawn->GetActorRotation();
 	const FVector SpawnLocation = OwnerPawn->GetActorLocation() + FVector(0.f, 0.f, 50.f) + AimRotation.Vector() * 100.f;
 
+	// La vitesse du joueur (projetée sur la visée) s'ajoute à l'onde : en sprint ou en
+	// zipline, sans ça, on rattrape sa propre salve et elle « passe derrière ».
+	const float VelocityBoost = FMath::Max(0.f, FVector::DotProduct(OwnerPawn->GetVelocity(), AimRotation.Vector()));
+
 	FActorSpawnParameters SpawnParams;
 	SpawnParams.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
 	if (AHP_SlashWave* Wave = World->SpawnActor<AHP_SlashWave>(AHP_SlashWave::StaticClass(), SpawnLocation, AimRotation, SpawnParams))
 	{
-		Wave->Init(Controller, WaveRange, WaveSpeed, WaveDamage, WaveHalfWidth);
+		Wave->Init(Controller, WaveRange, WaveSpeed + VelocityBoost, WaveDamage, WaveHalfWidth);
 	}
+}
+
+void AHP_Katana::SetSecondSwingMontage1P(UAnimMontage* Montage)
+{
+	if (SecondSwingMontages.Montages.Num() == 0)
+	{
+		SecondSwingMontages.Montages.AddDefaulted();
+		SecondSwingMontages.Montages[0].Weight = 1.f;
+	}
+	SecondSwingMontages.Montages[0].Montage_1P = Montage;
 }

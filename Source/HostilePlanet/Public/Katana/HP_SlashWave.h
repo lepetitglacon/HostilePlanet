@@ -76,6 +76,29 @@ private:
 	/** Horloge d'animation du croissant (pulsation/roulis). */
 	float AnimTime = 0.f;
 
+	/** La traînée : des fantômes du croissant laissés sur place, qui rétrécissent puis
+	 *  meurent — une onde de sillage 100 % code, aucun asset de particules requis. */
+	struct FGhost
+	{
+		TWeakObjectPtr<class UStaticMeshComponent> Component;
+		float SpawnTime = 0.f;
+		FVector BaseScale = FVector::OneVector;
+	};
+	TArray<FGhost> Ghosts;
+
+	/** Distance parcourue au dernier fantôme posé. */
+	float LastGhostDistance = 0.f;
+
+	/** Son d'impact (spitter), chargé une fois dans Init. */
+	UPROPERTY()
+	TObjectPtr<class UAkAudioEvent> HitSound;
+
+	/** Pose un fantôme du croissant à la position courante. */
+	void SpawnGhost();
+
+	/** Fait vieillir et mourir les fantômes. */
+	void UpdateGhosts(float Now);
+
 	/** Qui a lancé l'onde : sert d'instigator aux dégâts et n'est jamais frappé. */
 	TWeakObjectPtr<AController> InstigatorController;
 

@@ -61,6 +61,9 @@ struct FHP_FaunaConfig
 	int32 MaxActiveAssaults = 8;
 
 	UPROPERTY(BlueprintReadWrite, Category = "HostilePlanet|Config")
+	int32 MaxNestsPerWave = 4;
+
+	UPROPERTY(BlueprintReadWrite, Category = "HostilePlanet|Config")
 	float AbstractDamagePerCreaturePerSecond = 2.f;
 
 	UPROPERTY(BlueprintReadWrite, Category = "HostilePlanet|Config")

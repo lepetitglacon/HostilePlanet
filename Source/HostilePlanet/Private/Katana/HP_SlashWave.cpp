@@ -1,6 +1,8 @@
 #include "Katana/HP_SlashWave.h"
 
 #include "DamageTypes/FGPointDamageType.h"
+#include "AkAudioEvent.h"
+#include "AkGameplayStatics.h"
 #include "Components/SceneComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/StaticMesh.h"
@@ -88,6 +90,68 @@ void AHP_SlashWave::Init(AController* InInstigatorController, float InRange, flo
 	{
 		UE_LOG(LogHPKatana, Log, TEXT("[HP] SM_HP_SlashArc absent : onde invisible (fonctionnelle). Importer le croissant (recette katana)."));
 	}
+
+	// Sons : les events du projectile d'énergie du spitter — les seuls chemins Wwise
+	// VÉRIFIABLES extraits des BPs vanilla (le « split » au départ, le « land » à l'impact).
+	if (UAkAudioEvent* LaunchSound = LoadObject<UAkAudioEvent>(nullptr,
+		TEXT("/Game/WwiseAudio/Events/Character/Enemy/Spitter/Play_E_Spitter_Projectile_Split.Play_E_Spitter_Projectile_Split")))
+	{
+		UAkGameplayStatics::PostEventAtLocation(LaunchSound, GetActorLocation(), GetActorRotation(), GetWorld());
+	}
+	HitSound = LoadObject<UAkAudioEvent>(nullptr,
+		TEXT("/Game/WwiseAudio/Events/Character/Enemy/Spitter/Play_E_Spitter_Projectile_Land.Play_E_Spitter_Projectile_Land"));
+}
+
+void AHP_SlashWave::SpawnGhost()
+{
+	if (!ArcMeshComponent || !ArcMeshComponent->GetStaticMesh())
+	{
+		return;
+	}
+	UStaticMeshComponent* Ghost = NewObject<UStaticMeshComponent>(this);
+	Ghost->SetStaticMesh(ArcMeshComponent->GetStaticMesh());
+	if (ArcMaterial)
+	{
+		Ghost->SetMaterial(0, ArcMaterial);
+	}
+	Ghost->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	Ghost->SetGenerateOverlapEvents(false);
+	Ghost->SetCastShadow(false);
+	Ghost->SetMobility(EComponentMobility::Movable);
+	Ghost->SetupAttachment(RootComponent);
+	Ghost->RegisterComponent();
+	// Transform ABSOLU : le fantôme reste sur place pendant que l'onde file.
+	Ghost->SetAbsolute(true, true, true);
+	Ghost->SetWorldLocationAndRotation(GetActorLocation(), GetActorRotation());
+	const FVector Scale = ArcMeshComponent->GetComponentScale() * 0.9f;
+	Ghost->SetWorldScale3D(Scale);
+
+	FGhost Entry;
+	Entry.Component = Ghost;
+	Entry.SpawnTime = GetWorld() ? GetWorld()->GetTimeSeconds() : 0.f;
+	Entry.BaseScale = Scale;
+	Ghosts.Add(Entry);
+}
+
+void AHP_SlashWave::UpdateGhosts(float Now)
+{
+	constexpr float GhostLifetime = 0.25f;
+	for (int32 i = Ghosts.Num() - 1; i >= 0; --i)
+	{
+		UStaticMeshComponent* Ghost = Ghosts[i].Component.Get();
+		const float Age = Now - Ghosts[i].SpawnTime;
+		if (!Ghost || Age >= GhostLifetime)
+		{
+			if (Ghost)
+			{
+				Ghost->DestroyComponent();
+			}
+			Ghosts.RemoveAtSwap(i);
+			continue;
+		}
+		// Le sillage rétrécit en vieillissant — l'onde laisse une trace qui se referme.
+		Ghost->SetWorldScale3D(Ghosts[i].BaseScale * (1.f - Age / GhostLifetime));
+	}
 }
 
 void AHP_SlashWave::Tick(float DeltaSeconds)
@@ -130,10 +194,22 @@ void AHP_SlashWave::Tick(float DeltaSeconds)
 		AlreadyHit.Add(HitActor);
 		++HitCount;
 		DamageType->ProcessDamage(Hit, InstigatorController.Get(), this, Damage, TArray<AActor*>());
+		if (HitSound)
+		{
+			UAkGameplayStatics::PostEventAtLocation(HitSound, Hit.ImpactPoint, FRotator::ZeroRotator, World);
+		}
 	}
 
 	SetActorLocation(End);
 	Traveled += Step;
+
+	// La traînée : un fantôme posé tous les 120 cm, qui rétrécit sur place.
+	if (Traveled - LastGhostDistance >= 120.f)
+	{
+		LastGhostDistance = Traveled;
+		SpawnGhost();
+	}
+	UpdateGhosts(World->GetTimeSeconds());
 
 	// Animation du croissant : une pulsation d'échelle et un léger roulis — l'onde vit
 	// moins d'une demi-seconde, l'œil n'a besoin que d'une trace lumineuse qui vibre.

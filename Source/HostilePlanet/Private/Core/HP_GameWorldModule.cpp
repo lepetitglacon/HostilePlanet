@@ -29,6 +29,8 @@
 #include "Scanner/HP_RadarCommand.h"
 #include "Katana/HP_KatanaCommand.h"
 #include "Katana/HP_KatanaSchematic.h"
+#include "Weapons/HP_VacuumCommand.h"
+#include "Weapons/HP_VacuumCleanerSchematic.h"
 
 UHP_GameWorldModule::UHP_GameWorldModule()
 {
@@ -51,6 +53,7 @@ UHP_GameWorldModule::UHP_GameWorldModule()
 	mChatCommands.Add(AHP_AdoCommand::StaticClass()); // /ado -> fait parler ADO sans attendre le declencheur (docs/recette_voix_ado.md)
 	mChatCommands.Add(AHP_RadarCommand::StaticClass()); // /radar -> ecran du scanner d'objets (docs/plan_radar_mobs.md)
 	mChatCommands.Add(AHP_KatanaCommand::StaticClass()); // /katana -> chantier katana AOE : onde de coupe seule, avant l'arme
+	mChatCommands.Add(AHP_VacuumCommand::StaticClass()); // /vacuum -> vacuum cleaner (#87) : give, rayon, calage du mesh
 
 	// Chaîne buildable du nid : SML remonte tout seul recette + descripteur depuis le schematic
 	// (AutoRegisterSchematicReferences) -> une ligne pour Schematic -> Recipe -> Descriptor -> Buildable.
@@ -70,6 +73,7 @@ UHP_GameWorldModule::UHP_GameWorldModule()
 	mSchematics.Add(UHP_MaintenanceStationSchematic::StaticClass()); // #60 : le poste de maintenance
 	mSchematics.Add(UHP_RepairToolSchematic::StaticClass()); // #45 : l'outil de reparation a main
 	mSchematics.Add(UHP_KatanaSchematic::StaticClass()); // katana mk1 : l'arme de melee AOE (chaine auto Schematic -> Recipe -> Descriptor)
+	mSchematics.Add(UHP_VacuumCleanerSchematic::StaticClass()); // #87 : le vacuum cleaner, ramasse le loot des cadavres en zone
 
 	// Subsystem persistant (AModSubsystem + IFGSaveInterface) : SML le spawn/restaure par nom.
 	// C'est ce qui fait survivre la valeur de Threat à un save/load.

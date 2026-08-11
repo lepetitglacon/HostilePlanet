@@ -46,6 +46,7 @@ AHP_KatanaCommand::AHP_KatanaCommand()
 		"/katana salve [on|off] - le coup de l'arme equipee lance (ou non) une onde\n"
 		"/katana anim [0..6] - epingle une animation d'attaque (teste en jeu)\n"
 		"/katana cd [secondes] - lit/regle le cooldown fixe entre deux coups\n"
+		"/katana zone [distance] [demi_largeur] - lit/regle la zone de slash (cm)\n"
 		"/katana grip - lit le calage du mesh ; grip offset X Y Z | grip rot P Y R le regle"));
 	MinNumberOfArguments = 1;
 	bOnlyUsableByPlayer = true;
@@ -163,6 +164,24 @@ EExecutionStatus AHP_KatanaCommand::ExecuteCommand_Implementation(UCommandSender
 		Sender->SendChatMessage(
 			FString::Printf(TEXT("Attaque epinglee -> [%d] %s. Dis a Claude lesquelles garder dans le pool."),
 				Index, *Montage->GetName()),
+			FLinearColor::Green);
+		return EExecutionStatus::COMPLETED;
+	}
+
+	if (Arguments[0].Equals(TEXT("zone"), ESearchCase::IgnoreCase))
+	{
+		if (!Katana)
+		{
+			Sender->SendChatMessage(TEXT("Aucun katana en main."), FLinearColor::Red);
+			return EExecutionStatus::UNCOMPLETED;
+		}
+		// mAttackDistance / mAttackSweepRadius sont publics sur la base : le sweep du
+		// prochain coup les lit tels quels.
+		if (Arguments.Num() >= 2) { Katana->mAttackDistance = FMath::Clamp(FCString::Atof(*Arguments[1]), 100.f, 2000.f); }
+		if (Arguments.Num() >= 3) { Katana->mAttackSweepRadius = FMath::Clamp(FCString::Atof(*Arguments[2]), 10.f, 1000.f); }
+		Sender->SendChatMessage(
+			FString::Printf(TEXT("Zone de slash : %.0f cm devant, %.0f cm de demi-largeur. A figer dans AHP_Katana une fois calee."),
+				Katana->mAttackDistance, Katana->mAttackSweepRadius),
 			FLinearColor::Green);
 		return EExecutionStatus::COMPLETED;
 	}

@@ -25,8 +25,9 @@ AHP_Katana::AHP_Katana()
 	mNeedsDefaultEquipmentMappingContext = true; // sans ça, le clic n'arrive jamais
 
 	// --- Le coup mk1 : même mécanique que le Basher (9 dégâts / 400 / 64), mais LARGE ---
-	mAttackDistance = 450.f;
-	mAttackSweepRadius = 150.f;
+	// (réglable en jeu : /katana zone [distance] [demi_largeur])
+	mAttackDistance = 500.f;
+	mAttackSweepRadius = 220.f;
 	// UNE attaque, cooldown fixe (AttackCooldown) : la fenêtre du second coup de la base
 	// est rendue VIDE (max < min) pour que son état interne ne déclenche jamais de stinger.
 	mSecondSwingMinDelay = 10.f;
@@ -42,13 +43,14 @@ AHP_Katana::AHP_Katana()
 	mDamageTypes.Add(FallbackDamage);
 
 	// --- Montages de swing, routés 1P/3P par PlayWeightedEquipmentMontage ---
-	// UNE attaque : chaque coup TIRE AU SORT parmi six tranchés — les deux du Basher +
-	// les quatre du combo du Zapper (animations de BRAS du dossier FirstPerson ; celles
-	// du dossier de l'arme animent le squelette du Basher, testé et écarté). Pondération
-	// égale : c'est le rôle natif de la liste (le vanilla fait pareil). Pas le stinger :
-	// l'uppercut qui part du bas casse le rythme d'un katana.
+	// UNE attaque : chaque coup TIRE AU SORT entre les DEUX tranchés du Basher (choix
+	// utilisateur après essai des variantes du Zapper — écartées, comme le stinger).
+	// Animations de BRAS du dossier FirstPerson ; celles du dossier de l'arme animent
+	// le squelette du Basher, testé et écarté.
 	static ConstructorHelpers::FObjectFinder<UAnimMontage> Attack1P_A(
 		TEXT("/Game/FactoryGame/Character/Player/Animation/FirstPerson/StunSpearAttack_Montage.StunSpearAttack_Montage"));
+	static ConstructorHelpers::FObjectFinder<UAnimMontage> Attack1P_B(
+		TEXT("/Game/FactoryGame/Character/Player/Animation/FirstPerson/StunSpearAttack_Right_02_Montage.StunSpearAttack_Right_02_Montage"));
 	static ConstructorHelpers::FObjectFinder<UAnimMontage> Attack3P_A(
 		TEXT("/Game/FactoryGame/Character/Player/Animation/ThirdPerson/StunSpearAttack_01_Montage.StunSpearAttack_01_Montage"));
 	static ConstructorHelpers::FObjectFinder<UAnimMontage> Attack3P_B(
@@ -62,34 +64,13 @@ AHP_Katana::AHP_Katana()
 		if (Attack3P_A.Succeeded()) { Swing.Montage_3P = Attack3P_A.Object; }
 		FirstSwingMontages.Montages.Add(Swing);
 	}
-
-	static ConstructorHelpers::FObjectFinder<UAnimMontage> Attack1P_B(
-		TEXT("/Game/FactoryGame/Character/Player/Animation/FirstPerson/StunSpearAttack_Right_02_Montage.StunSpearAttack_Right_02_Montage"));
-	static ConstructorHelpers::FObjectFinder<UAnimMontage> Shank1P_01(
-		TEXT("/Game/FactoryGame/Character/Player/Animation/FirstPerson/ShockShankAttack_01_Montage.ShockShankAttack_01_Montage"));
-	static ConstructorHelpers::FObjectFinder<UAnimMontage> Shank1P_02(
-		TEXT("/Game/FactoryGame/Character/Player/Animation/FirstPerson/ShockShankAttack_02_Montage.ShockShankAttack_02_Montage"));
-	static ConstructorHelpers::FObjectFinder<UAnimMontage> Shank1P_03(
-		TEXT("/Game/FactoryGame/Character/Player/Animation/FirstPerson/ShockShankAttack_03_Montage.ShockShankAttack_03_Montage"));
-	static ConstructorHelpers::FObjectFinder<UAnimMontage> Shank1P_04(
-		TEXT("/Game/FactoryGame/Character/Player/Animation/FirstPerson/ShockShankAttack_04_Montage.ShockShankAttack_04_Montage"));
-
-	const ConstructorHelpers::FObjectFinder<UAnimMontage>* SecondSwingFinders[] = {
-		&Attack1P_B, &Shank1P_01, &Shank1P_02, &Shank1P_03, &Shank1P_04,
-	};
-	for (int32 i = 0; i < UE_ARRAY_COUNT(SecondSwingFinders); ++i)
+	if (Attack1P_B.Succeeded() || Attack3P_B.Succeeded())
 	{
-		if (!SecondSwingFinders[i]->Succeeded())
-		{
-			continue;
-		}
 		FFGWeightedEquipmentMontage Swing;
 		Swing.Weight = 1.f;
-		Swing.Montage_1P = SecondSwingFinders[i]->Object;
-		// 3P : on alterne les deux tranchés troisième personne disponibles.
-		UAnimMontage* Montage3P = (i % 2 == 0) ? Attack3P_B.Object : Attack3P_A.Object;
-		if (Montage3P) { Swing.Montage_3P = Montage3P; }
-		FirstSwingMontages.Montages.Add(Swing); // un seul pool : chaque coup pioche dedans
+		if (Attack1P_B.Succeeded()) { Swing.Montage_1P = Attack1P_B.Object; }
+		if (Attack3P_B.Succeeded()) { Swing.Montage_3P = Attack3P_B.Object; }
+		FirstSwingMontages.Montages.Add(Swing);
 	}
 
 	// --- La lame visible ---

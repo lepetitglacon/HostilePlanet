@@ -153,6 +153,8 @@ void AHP_Katana::BeginPlay()
 	// ConstructorHelpers hors constructeur).
 	SwingSound = LoadObject<UAkAudioEvent>(nullptr,
 		TEXT("/Game/WwiseAudio/Events/Equipment/RebarGun/Play_RebarGun_StunFire.Play_RebarGun_StunFire"));
+	SecondSwingSound = LoadObject<UAkAudioEvent>(nullptr,
+		TEXT("/Game/WwiseAudio/Events/Equipment/RebarGun/Play_RebarGun_Scatter_Fire.Play_RebarGun_Scatter_Fire"));
 
 	// Bascule des dégâts sur la classe énergie VANILLA (celle de l'instance du Basher) :
 	// elle porte les effets d'impact du jeu (étincelles, son) en plus du canal de dégâts.
@@ -175,9 +177,10 @@ void AHP_Katana::Multicast_PlaySwingEffects_Implementation(bool secondSwing)
 	FFGWeightedEquipmentMontage PickedMontage;
 	PlayWeightedEquipmentMontage(secondSwing ? SecondSwingMontages : FirstSwingMontages, PickedMontage);
 
-	if (SwingSound)
+	UAkAudioEvent* Sound = secondSwing && SecondSwingSound ? SecondSwingSound.Get() : SwingSound.Get();
+	if (Sound)
 	{
-		UAkGameplayStatics::PostAkEventAtLocation(GetWorld(), SwingSound, GetActorLocation(), GetActorRotation());
+		UAkGameplayStatics::PostAkEventAtLocation(GetWorld(), Sound, GetActorLocation(), GetActorRotation());
 	}
 }
 

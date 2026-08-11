@@ -122,4 +122,9 @@ private:
 	 *  Basher sont muets chez nous, leurs sons ne passent pas par leurs notifies). */
 	UPROPERTY()
 	TObjectPtr<class UAkAudioEvent> SwingSound;
+
+	/** Son du second coup : un event DIFFÉRENT, sinon le limiteur d'instances Wwise coupe
+	 *  le même event rejoué 0,22 s après (le rebar gun ne tire jamais aussi vite). */
+	UPROPERTY()
+	TObjectPtr<class UAkAudioEvent> SecondSwingSound;
 };

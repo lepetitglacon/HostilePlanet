@@ -460,6 +460,10 @@ void AHP_FaunaDirector::EndPlay(const EEndPlayReason::Type EndPlayReason)
 			if (AFGCreatureSpawner* Spawner = Pair.Value.Get())
 			{
 				Spawner->RegisterAsNavigationInvoker(false);
+				if (UNavigationSystemV1* NavSys = UNavigationSystemV1::GetCurrent(GetWorld()))
+				{
+					NavSys->UnregisterInvoker(*Spawner);
+				}
 			}
 		}
 	}
@@ -2609,10 +2613,27 @@ void AHP_FaunaDirector::SetAssaultInvoker(FName AssaultKey, FName SourceNestKey)
 		return;
 	}
 
+	// ⚠️ ON S'ENREGISTRE NOUS-MÊMES AUPRÈS DU MOTEUR, en plus de la fonction du jeu. Mesuré en jeu
+	// le 2026-08-11 : `RegisterAsNavigationInvoker(true)` appelé, DEUX vagues successives du même
+	// nid, cinq minutes d'écart — et toujours « AUCUNE tuile generee dans 300 m ». La fonction du
+	// jeu est opaque (implémentation dans le binaire, conditions internes inconnues) ; l'API moteur,
+	// elle, est un contrat : un acteur, deux rayons, les agents, c'est tout. On garde l'appel du jeu
+	// (s'il fait un travail en plus, tant mieux), mais on ne dépend plus de lui.
+	//
+	// Rayon de génération : le spawn radius du nid + 150 m de sortie — il faut des tuiles au-delà du
+	// seuil de la grotte pour que le corridor DÉMARRE dans le bon sens, pas seulement un rond au
+	// fond. Tous agents (FNavAgentSelector() = tout coché) : c'est la navmesh de l'ESPÈCE qui doit
+	// pousser ici, et le sélecteur par défaut la couvre quelle qu'elle soit.
 	Spawner->RegisterAsNavigationInvoker(true);
+	if (UNavigationSystemV1* NavSys = UNavigationSystemV1::GetCurrent(GetWorld()))
+	{
+		const float GenerationRadius = GetSpawnRadiusCm(Spawner, 3000.f) + 15000.f;
+		NavSys->RegisterInvoker(*Spawner, GenerationRadius, GenerationRadius + 5000.f,
+			FNavAgentSelector(), ENavigationInvokerPriority::High);
+	}
 	AssaultInvokers.Add(AssaultKey, Spawner);
 
-	UE_LOG(LogHPFauna, Log, TEXT("[HP] Assaut %s : invoker navmesh allume sur %s."),
+	UE_LOG(LogHPFauna, Log, TEXT("[HP] Assaut %s : invoker navmesh allume sur %s (jeu + moteur)."),
 		*ShortGroupKey(AssaultKey), *Spawner->GetName());
 }
 
@@ -2638,6 +2659,10 @@ void AHP_FaunaDirector::SweepAssaultInvokers()
 		if (AFGCreatureSpawner* Spawner = Pair.Value.Get())
 		{
 			Spawner->RegisterAsNavigationInvoker(false);
+			if (UNavigationSystemV1* NavSys = UNavigationSystemV1::GetCurrent(GetWorld()))
+			{
+				NavSys->UnregisterInvoker(*Spawner);
+			}
 		}
 		Released.Add(Pair.Key);
 	}
@@ -2822,8 +2847,18 @@ bool AHP_FaunaDirector::ComputeApproachPath(FHP_CreatureGroup& Group)
 				// Chemins PARTIELS explicitement autorisés : la navmesh n'existe que par îlots, un
 				// trajet de 500 m n'est presque jamais complet. Un chemin qui sort de la grotte et
 				// s'arrête à la sortie vaut infiniment mieux que pas de chemin du tout.
+				//
+				// ⚠️ ET L'ARRIVÉE NON NAVIGABLE DOIT ÊTRE TOLÉRÉE, SINON « PARTIEL » NE SERT À RIEN.
+				// `bRequireNavigableEndLocation` vaut true par défaut dans FPathFindingQueryData, et
+				// il court-circuite tout : si la DESTINATION ne se projette pas sur la navmesh, la
+				// requête échoue AVANT de chercher, chemins partiels ou pas. Or notre destination —
+				// la base du joueur — n'est pour ainsi dire JAMAIS sur la navmesh (aucun invoker
+				// là-bas). C'est le « navmesh trouvee au depart, mais aucun chemin rendu » observé
+				// en jeu le 2026-08-11 sur les nids de surface : la navmesh du départ était bonne,
+				// et on jetait quand même le chemin.
 				FPathFindingQuery Query(/*Owner=*/nullptr, *NavData, StartNav.Location, Group.Destination);
 				Query.SetAllowPartialPaths(true);
+				Query.SetRequireNavigableEndLocation(false);
 
 				const FPathFindingResult Result = NavSys->FindPathSync(Query);
 				if (Result.IsSuccessful() && Result.Path.IsValid()
@@ -2866,21 +2901,32 @@ bool AHP_FaunaDirector::ComputeApproachPath(FHP_CreatureGroup& Group)
 	// d'état : ce n'est pas une requête payée à 0,5 Hz pour rien.
 	if (!bHadPath || bWasNavmesh)
 	{
-		if (const UNavigationSystemV1* NavSys = UNavigationSystemV1::GetCurrent(World))
+		if (UNavigationSystemV1* NavSys = UNavigationSystemV1::GetCurrent(World))
 		{
+			// ⚠️ SUR LA NAVMESH DE L'ESPÈCE — la première version du DIAG interrogeait la navmesh
+			// par défaut et rendait « AUCUNE » même là où celle des araignées aurait pu exister :
+			// un diagnostic qui répond à côté de la question qu'on lui pose.
+			ANavigationData* DiagNavData = GetNavDataForSpecies(Group.SpeciesIndex, Start);
 			FNavLocation Wide;
-			const bool bWideHit = NavSys->ProjectPointToNavigation(
-				Start, Wide, FVector(30000.f, 30000.f, 30000.f));
+			const bool bWideHit = DiagNavData && NavSys->ProjectPointToNavigation(
+				Start, Wide, FVector(30000.f, 30000.f, 30000.f), DiagNavData);
 
+			// Les deux états qui décident si des tuiles PEUVENT apparaître : le verrou de build
+			// (bInitialBuildingLocked=True dans l'ini du jeu — qui le relâche, et quand ?) et le
+			// nombre de générations en cours. « verrou=OUI, taches=0 » = nos invokers ne produiront
+			// JAMAIS rien et c'est le verrou qu'il faut attaquer ; « verrou=non, taches>0 » = ça
+			// pousse, il faut juste retenter plus longtemps.
 			UE_LOG(LogHPFauna, Warning,
-				TEXT("[HP] DIAG %s : nid Z=%.0f, depart Z=%.0f (sol %s) | navmesh la plus proche (recherche 300 m) : %s"),
+				TEXT("[HP] DIAG %s : nid Z=%.0f, depart Z=%.0f (sol %s) | navmesh espece (300 m) : %s | build verrouille=%s, taches=%d"),
 				*ShortGroupKey(Group.Key), Group.Position.Z, Start.Z,
 				bGround ? TEXT("trouve") : TEXT("ABSENT"),
 				bWideHit
 					? *FString::Printf(TEXT("Z=%.0f, soit %+.0f m en %s"),
 						Wide.Location.Z, (Wide.Location.Z - Start.Z) / 100.f,
 						(Wide.Location.Z > Start.Z) ? TEXT("HAUT") : TEXT("BAS"))
-					: TEXT("AUCUNE — pas de tuile generee dans 300 m"));
+					: TEXT("AUCUNE tuile"),
+				NavSys->IsNavigationBuildingLocked() ? TEXT("OUI") : TEXT("non"),
+				NavSys->GetNumRunningBuildTasks());
 		}
 	}
 

@@ -52,12 +52,13 @@ void AHP_SlashWave::Init(AController* InInstigatorController, float InRange, flo
 	}
 	DamageType->mDamageAmount = Damage;
 
-	// Le visuel : croissant Blender + un matériau d'ÉNERGIE du jeu. Premier choix : le
-	// matériau du projectile du spitter (translucide, fait pour un mesh d'énergie qui
-	// voyage) ; repli sur le beam VFX générique, puis sur l'émissif du CeilingLight
-	// (celui-ci rend gris opaque sur une grande surface — constaté en jeu, dernier
-	// recours seulement). Les SetParameterValue sur un nom absent sont des no-op :
-	// on pose les noms usuels sans craindre le matériau retenu.
+	// Le visuel : croissant Blender + un matériau translucide animé du jeu. Le choix qui
+	// marche : les HOLOGRAMMES du build gun — conçus pour être plaqués sur N'IMPORTE QUEL
+	// mesh de bâtiment, translucides, animés. Les matériaux de PARTICULES (spitter, beam)
+	// sont pilotés par la couleur/alpha de la particule : sur un static mesh, alpha 0 ->
+	// invisible — constaté en jeu, ne pas y revenir. CeilingLight = gris opaque, idem.
+	// Les SetParameterValue sur un nom absent sont des no-op : on pose les noms usuels
+	// sans craindre le matériau retenu.
 	if (UStaticMesh* ArcMesh = LoadObject<UStaticMesh>(nullptr,
 		TEXT("/HostilePlanet/Weapons/SM_HP_SlashArc.SM_HP_SlashArc")))
 	{
@@ -65,8 +66,8 @@ void AHP_SlashWave::Init(AController* InInstigatorController, float InRange, flo
 		ArcMeshComponent->SetRelativeScale3D(FVector(1.f, HalfWidth / 100.f, 1.f));
 
 		static const TCHAR* MaterialCandidates[] = {
-			TEXT("/Game/FactoryGame/VFX/Character/Creature/Spitter/M_Spitter_ProjectileQuad.M_Spitter_ProjectileQuad"),
-			TEXT("/Game/FactoryGame/VFX/Material/M_Beam.M_Beam"),
+			TEXT("/Game/FactoryGame/Equipment/BuildGun/Material/HologramColor_Inst.HologramColor_Inst"),
+			TEXT("/Game/FactoryGame/Equipment/BuildGun/Material/Hologram_Blue_Inst.Hologram_Blue_Inst"),
 			TEXT("/Game/FactoryGame/Buildable/Factory/CeilingLight/Material/MI_CeilingLight_01.MI_CeilingLight_01"),
 		};
 		for (const TCHAR* Path : MaterialCandidates)

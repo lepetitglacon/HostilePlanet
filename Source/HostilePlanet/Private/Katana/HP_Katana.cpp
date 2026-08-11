@@ -25,8 +25,11 @@ AHP_Katana::AHP_Katana()
 	// --- Le coup mk1 : même mécanique que le Basher (9 dégâts / 400 / 64), mais LARGE ---
 	mAttackDistance = 450.f;
 	mAttackSweepRadius = 150.f;
-	mSecondSwingMinDelay = 0.32f;
-	mSecondSwingUseCoolDown = 0.75f;
+	// Cadence retendue après test (le 0.32/0.7/0.75 du Basher donnait « un coup par
+	// seconde » au ressenti) : enchaînement rapide, large fenêtre de combo, reprise courte.
+	mSecondSwingMinDelay = 0.22f;
+	mSecondSwingMaxDelay = 1.0f;
+	mSecondSwingUseCoolDown = 0.5f;
 
 	// mDamageTypes est private dans la base -> Friend (Config/AccessTransformers.ini).
 	// Instance native de secours ; au BeginPlay elle est remplacée par la classe de dégâts
@@ -38,7 +41,9 @@ AHP_Katana::AHP_Katana()
 
 	// --- Montages de swing : LES ASSETS DU BASHER, routés 1P/3P par PlayWeightedEquipmentMontage ---
 	// (rappel nommage croisé : le Basher vit dans les dossiers StunSpear). Pas de
-	// Montage_Equipment : ils animent le squelette du Basher, pas le nôtre.
+	// Montage_Equipment (ils animent SON squelette), et PAS le stinger : c'est l'uppercut
+	// qui part du bas — testé, il casse le rythme d'un katana. Deux coups tranchés :
+	// le coup A en premier, le coup B en second.
 	static ConstructorHelpers::FObjectFinder<UAnimMontage> Attack1P_A(
 		TEXT("/Game/FactoryGame/Character/Player/Animation/FirstPerson/StunSpearAttack_Montage.StunSpearAttack_Montage"));
 	static ConstructorHelpers::FObjectFinder<UAnimMontage> Attack1P_B(
@@ -47,8 +52,6 @@ AHP_Katana::AHP_Katana()
 		TEXT("/Game/FactoryGame/Character/Player/Animation/ThirdPerson/StunSpearAttack_01_Montage.StunSpearAttack_01_Montage"));
 	static ConstructorHelpers::FObjectFinder<UAnimMontage> Attack3P_B(
 		TEXT("/Game/FactoryGame/Character/Player/Animation/ThirdPerson/StunSpearAttack_02_Montage.StunSpearAttack_02_Montage"));
-	static ConstructorHelpers::FObjectFinder<UAnimMontage> Stinger1P(
-		TEXT("/Game/FactoryGame/Character/Player/Animation/FirstPerson/StunSpearStinger_01_Montage.StunSpearStinger_01_Montage"));
 
 	if (Attack1P_A.Succeeded() || Attack3P_A.Succeeded())
 	{
@@ -64,15 +67,7 @@ AHP_Katana::AHP_Katana()
 		Swing.Weight = 1.f;
 		if (Attack1P_B.Succeeded()) { Swing.Montage_1P = Attack1P_B.Object; }
 		if (Attack3P_B.Succeeded()) { Swing.Montage_3P = Attack3P_B.Object; }
-		FirstSwingMontages.Montages.Add(Swing);
-	}
-	if (Stinger1P.Succeeded() || Attack3P_B.Succeeded())
-	{
-		FFGWeightedEquipmentMontage Stinger;
-		Stinger.Weight = 1.f;
-		if (Stinger1P.Succeeded())  { Stinger.Montage_1P = Stinger1P.Object; }
-		if (Attack3P_B.Succeeded()) { Stinger.Montage_3P = Attack3P_B.Object; }
-		SecondSwingMontages.Montages.Add(Stinger);
+		SecondSwingMontages.Montages.Add(Swing);
 	}
 
 	// --- La lame visible ---

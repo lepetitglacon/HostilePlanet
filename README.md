@@ -1,371 +1,318 @@
 # Hostile Planet
 
-> Un mod pour [Satisfactory](https://www.satisfactorygame.com/) où **le monde réagit à ton industrialisation**.
-> La faune n'attaque pas parce qu'un minuteur l'a décidé — elle réagit parce que ton usine est
-> devenue une menace pour la planète.
+> A [Satisfactory](https://www.satisfactorygame.com/) mod where **the world reacts to your
+> industry**. Wildlife doesn't attack because a timer said so — it attacks because your factory has
+> become a problem for the planet.
+
+> ⚠️ **Alpha.** Systems are in place and playable, balance is not final, and saves may need to be
+> restarted between versions. Requires SML `^3.12.0` and game build `>=491125`.
 
 ---
 
-## Philosophie
+## What this mod does
 
-Ce mod s'inspire des attaques de biters de **Factorio**, mais **ne cherche pas à les copier**.
-Satisfactory est plus immersif, en 3D, avec une progression plus lente : des vagues d'attaques trop
-fréquentes deviendraient vite pénibles et casseraient le rythme du jeu.
+Vanilla Satisfactory wildlife is scenery: it stands where it spawned and bites you if you walk into
+it. Hostile Planet turns it into an **opponent that keeps score**.
 
-L'objectif est différent :
+- **Your factory generates Threat.** Buildings, power draw and time played feed a global threat
+  level, plus a local pressure map — the planet knows *where* you built, not just *that* you built.
+- **Nests turn that threat into force.** Every hostile creature spawner on the map becomes a nest
+  with a strength gauge that fills faster the more you built nearby.
+- **Attacks come from somewhere.** When nests are charged, they send a raid that physically travels
+  from the nest to a target sector of your base. You can see it coming, intercept it, or lose
+  machines.
+- **Buildings can be broken.** Creatures damage structures; broken machines stop working until
+  repaired.
+- **You can fight back at the source.** Nests have a destructible body. Clearing one calms the
+  region for a long while — but the biome's remaining nests get angrier.
+- **Defending costs production.** Turrets are factory machines, not decorations: they eat ammo off a
+  belt and spit spent casings onto another one.
 
-> **Faire évoluer le monde pour qu'il réagisse à l'industrialisation du joueur.**
-> La guerre est une *conséquence de la pollution industrielle*, pas une mécanique permanente.
-
-Ce n'est pas un tower defense. C'est une **guerre écologique**.
-
-- **Au début** : le monde est sauvage, les créatures sont neutres — comme le Satisfactory actuel.
-- **Puis l'usine grandit** : plus tu consommes d'énergie, produis, construis et exploites, plus tu
-  génères un **Threat Level**.
-- Les créatures finissent par considérer l'usine comme une menace.
-
----
-
-## Le Threat Level
-
-Un niveau de menace global, calculé à partir de l'empreinte industrielle du joueur :
-
-```
-Threat = Production
-       + Consommation électrique
-       + Nombre de bâtiments
-       + Pollution
-       + Temps de jeu
-```
-
-- **Il augmente** avec l'activité industrielle.
-- **Il diminue** si l'usine s'arrête ou si certains bâtiments sont détruits.
-
-Le Threat module l'intensité, la fréquence et la spécialisation des attaques.
+Everything is configurable from the in-game **Mods → Hostile Planet** menu. See
+[Difficulty presets](#difficulty-presets).
 
 ---
 
-## Les nids (le cœur du système)
+## Install
 
-Plutôt que des **vagues périodiques** artificielles, les attaques émergent de **nids** :
+1. Install the [Satisfactory Mod Manager](https://ficsit.app/) and let it install SML.
+2. Install **Hostile Planet** from the Mod Manager (or drop the `.smod` into your mods folder).
+3. Start or load a save. The mod arms itself automatically.
 
-- Chaque nid **accumule des ressources** au fil du temps.
-- Quand il estime avoir assez de force, il lance une **attaque ciblée**.
-- Plus les infrastructures du joueur sont **proches** ou **perturbent son territoire**, plus cette
-  décision arrive **vite**.
-- **Détruire un nid** réduit durablement la pression dans une région ; en laisser plusieurs prospérer
-  crée naturellement des offensives plus importantes.
+Configure it in-game under **Menu → Mods → Hostile Planet**.
 
-Ce modèle rend les attaques moins mécaniques et donne un **vrai choix stratégique** :
-
-1. investir dans des défenses,
-2. partir en expédition pour éliminer des nids,
-3. ou accepter un niveau de menace plus élevé.
-
-Il s'intègre aussi bien mieux à l'exploration propre à Satisfactory qu'un simple minuteur de vagues.
-
-### Pourquoi pas du spawn aléatoire ?
-
-Le spawn aléatoire transforme les ennemis en simple **taxe** : le joueur ne comprend pas pourquoi
-il est attaqué, ne peut pas agir sur la cause et ne peut pas planifier. Ça marche pour un survival,
-pas pour un jeu d'automatisation où le plaisir vient de **comprendre les systèmes**. On finit par
-« toutes les X minutes, une vague arrive » et le joueur construit juste plus de tourelles.
-
-Les nids physiques inversent ça : l'industrie devient un moyen de produire des armes pour
-**conquérir le monde**, pas seulement défendre son usine.
-
-### Les nids évoluent
-
-Les nids ne sont pas figés :
-
-```
-Petit nid  →  Moyen nid  →  Grand nid  →  Ruche
-```
-
-Chaque évolution :
-
-- augmente le **rayon d'influence** ;
-- génère **plus de mobs** ;
-- **essaime** de nouveaux petits nids ;
-- débloque de **nouveaux types d'ennemis**.
-
-Un nid proche ne peut donc pas être ignoré éternellement.
-
-### Les attaques ont une origine visible
-
-Au lieu d'une « vague qui apparaît », le nid **détecte** (pollution, bâtiments proches) puis
-**envoie un groupe** — que le joueur peut **voir sortir physiquement du nid** et suivre jusqu'à son
-origine. Ça change tout dans la perception : l'attaque a une cause, et une adresse.
-
-### La menace par nid
-
-En plus du Threat global, chaque nid a son **niveau de menace local** :
-
-| Niveau | Ce que le nid envoie |
-|---|---|
-| 1 | Scouts |
-| 2 | Petites vagues |
-| 3 | Créatures spécialisées |
-| 4 | Créatures volantes |
-| 5 | Raid massif |
-
-Cette montée est **visible dans le monde** : végétation alien, spores, matière organique,
-tentacules, bâtiments infectés. Le joueur *voit* qu'il faut agir avant que ça n'arrive.
+> **Config changes apply on the next world load.** The mod reads its settings once, when the world
+> starts. Change a value, then reload your save.
 
 ---
 
-## Exploration & structures aliens
+## The systems
 
-Le monde contient plusieurs catégories de structures, du camp facile au donjon de fin de partie :
+### Threat
 
-| Catégorie | Contenu | Récompense |
-|---|---|---|
-| **Petits nids** | Faciles, produisent les créatures de base | Sécuriser la zone |
-| **Ruches** | Plusieurs entrées, défenses naturelles, mini-boss | Ressources aliens |
-| **Structures alien** | Très rares, ne produisent pas forcément de mobs : laboratoire, usine biologique, tour de communication, portail — chacune avec sa mécanique propre | Technologies |
-| **Forteresses** | Immenses donjons multi-salles, boss final | Loot majeur |
+A global gauge (0–100 by default) fed by your building count, power consumption and time played, on
+top of a **local pressure grid** — a nest next to a single miner is not under the same pressure as a
+nest next to your main hub. Threat is what makes nests charge faster.
 
-### Les boss vivent dans des structures
+### Nests
 
-Pas de boss posé « au milieu de la map » : ils sont au fond d'une structure à traverser —
-une vraie **expédition**.
+Hostile spawners already placed on the map are promoted to nests. Each one has:
+
+- a **strength gauge** that fills with local threat;
+- a **faction**, taken from the biome it sits in;
+- a **territory** — build inside it and you feed it;
+- a **destructible body** you can attack. Destroying it is permanent: that spot never becomes a nest
+  again.
+
+Two things happen when a nest dies. Locally, the area gets a long **relief** period where nearby
+nests charge much more slowly — that's the reward for clearing. Globally, the biome's faction holds
+a **grudge**: its remaining nests charge faster, permanently, one step per nest lost. Half-clearing
+a swamp leaves it more dangerous than an untouched one.
+
+### Waves
+
+When nests are charged, the wave director picks the best-placed ones and sends them **together**:
+several nests, several directions, one wave. It then waits for the whole wave to resolve before the
+next one is allowed.
+
+A raid travels at walking pace from its nest to its target. Out of sight it is simulated cheaply; it
+materialises into real creatures as it gets close to you. If it reaches your base while you are
+somewhere else, it does its damage anyway — you come home to broken machines.
+
+An on-screen banner tracks each incoming group: how many, how far, and the damage report when it's
+over.
+
+### Sieges and repairs
+
+Buildings have hit points. A machine reduced to zero stops working until it's fixed. You can repair
+by hand with the repair tool, or automate it with a **maintenance station** that consumes repair kits
+and covers a radius.
+
+### Turrets and the war economy
+
+A turret is built from the same base as a Constructor, which means it behaves like one:
 
 ```
-Entrée → Salle 1 → Salle 2 → Générateur → Boss
+                 ┌───────────────── ammo belt ──────────────────┐
+   Powder ─▶ [ Constructor: recycling ] ─▶ Ammo ─▶ [ TURRET ] ─▶ fire
+                 ▲                                     │
+                 └───────────── casing belt ◀──────────┘   (with losses)
 ```
 
-### La boucle de progression
+- **Input:** a belt feeds it ammunition. No ammo, no shots.
+- **Output:** it ejects spent casings onto another belt.
+- **Recycling:** a casing plus powder makes a new round — so a quiet base runs a nearly closed loop,
+  while a base under fire bleeds metal and forces you to keep an ammo line running.
 
-Les deux piliers (factory et exploration) se nourrissent mutuellement :
+### Weapons
 
-```
-Construire l'usine → produire de meilleures armes → détruire des nids
-      ↑                                                    │
-      └── usine plus grande ← nouvelles technos ← ressources rares
-                    (et les nouveaux nids deviennent plus dangereux)
-```
+A melee weapon with an area-of-effect swing (and a shockwave at higher tiers), and a bolt-action
+precision rifle with a scope, for players who prefer to meet the raid on the road.
 
-### Le spawn : approche hybride
+### Radar
 
-- **~95 % des ennemis** proviennent de nids, ruches ou structures aliens ; les raids **sortent
-  réellement** de ces nids et se déplacent jusqu'à la base.
-- Les **boss** vivent dans des structures uniques à explorer.
-- Quelques **créatures errantes** (faune, prédateurs, patrouilles) existent sans nid, pour que
-  l'exploration reste vivante même dans une zone nettoyée.
-- Des **événements exceptionnels** (migration, météorite alien, éruption biologique…) peuvent
-  ponctuellement faire apparaître des ennemis hors nid, pour renouveler le gameplay sans casser
-  la cohérence.
-
-### Ce qu'on évite
-
-- Des ennemis qui apparaissent **derrière le joueur**.
-- Des vagues « magiques » **sans origine**.
-- Des nids qui **réapparaissent au même endroit** juste après leur destruction.
-- Une difficulté qui se résume à des **sacs à PV**.
+A scanner that shows nearby creature contacts, including the ones that aren't rendered yet — the
+raid crossing the valley toward you shows up before you can see it.
 
 ---
 
-## Les phases de la partie
+## Difficulty presets
 
-| Phase | Nom | Ce qui se passe |
-|---|---|---|
-| **1** | Exploration | Aucune attaque. Le joueur découvre la map. Comme actuellement. |
-| **2** | Harcèlement | Quelques scouts (ex. 2 chiens, 1 crabe, 1 sanglier) attaquent une petite structure extérieure. *« Il faudrait peut-être protéger mes mineurs. »* → découverte des tourelles. |
-| **3** | Colonisation | Les colonies proches deviennent hostiles. Des groupes (~10 mobs, plusieurs directions) **priorisent les générateurs**. Le joueur construit murs et tours. |
-| **4** | Guerre | Les créatures **se spécialisent** (voir rôles ci-dessous). Il faut mixer les défenses. |
-| **5** | Cataclysme | La planète répond : énormes essaims, **boss**, attaques coordonnées. |
+The mod ships with a middle-of-the-road setup. These three presets are complete, tested-shape
+starting points — copy the whole column into **Mods → Hostile Planet**, then reload your save.
+
+| Setting | Section | 🌱 **Colonist**<br>~1 wave / 30 min | ⚙️ **Pioneer**<br>~1 wave / 10 min | 🔥 **War Zone**<br>~1 wave / 5 min |
+|---|---|---:|---:|---:|
+| Minimum phase for assaults | Fauna | **2** | **1** | **0** |
+| Delay between assaults (s) | Fauna | **1520** | **360** | **120** |
+| Nests per wave | Fauna | **2** | **4** | **8** |
+| Simultaneous assaults | Fauna | 8 | 8 | **12** |
+| Assault movement speed | Fauna | **250** | 300 | **400** |
+| Off-screen damage / creature / s | Fauna | **1** | 2 | **4** |
+| Attack threshold | Nests | **70** | 50 | **35** |
+| Strength gained per second | Nests | **0.01** | 0.02 | **0.04** |
+| Strength per threat point / s | Nests | **0.005** | 0.01 | **0.02** |
+| Territory radius | Nests | **10000** | 15000 | **25000** |
+| Building weight | Threat | **0.03** | 0.05 | **0.08** |
+| Power weight | Threat | **0.03** | 0.05 | **0.08** |
+| Playtime weight | Threat | **0.3** | 0.5 | **1.0** |
+| Turret damage per shot | Turrets | **15** | 10 | 10 |
+
+**What each preset feels like**
+
+- 🌱 **Colonist** — nothing happens until you've passed the second Space Elevator phase. Raids are
+  small, come from two nests, walk slowly, and half an hour of quiet sits between them. Threat barely
+  grows. Build your factory; the planet is background noise you'll deal with eventually.
+- ⚙️ **Pioneer** — the intended experience. Roughly every ten minutes, four nests send raids from
+  different directions at whatever sector of your base is worth hitting. Enough pressure that
+  undefended outposts get eaten, enough breathing room that you keep playing Satisfactory.
+- 🔥 **War Zone** — attacks from the first minute of the save. Eight nests per wave, faster
+  creatures, four times the off-screen damage, and threat that climbs whatever you do. Turrets and
+  a maintenance line stop being optional. **Watch your framerate**: eight nests at late-game
+  populations can put well over a hundred creatures on the map at once.
+
+### How the wave rhythm actually works
+
+There is no single "one wave every X minutes" setting, because the cadence is a *result*. The cycle
+is:
+
+```
+wave launches  →  raids walk to their targets  →  they fight (or resolve off-screen)
+                                                        │
+                          last group resolved ──────────┘
+                                    │
+                                    └──▶ "Delay between assaults" starts counting
+                                              │
+                                              └──▶ next wave allowed
+```
+
+So:
+
+```
+period ≈ wave duration + "Delay between assaults"
+
+wave duration ≈ (distance from nest to target ÷ assault speed) + fight time
+              ≈ 4 min with default settings
+```
+
+Which gives, at default assault speed with a 4-nest wave:
+
+| You want | Set "Delay between assaults" to | Resulting period |
+|---|---:|---|
+| A wave every **5 min** | **60 s** | ~5 min |
+| A wave every **10 min** | **360 s** | ~10 min |
+| A wave every **30 min** | **1560 s** | ~30 min |
+
+Two caveats worth knowing:
+
+- **Raising "nests per wave" also spaces waves out.** More groups means the wave takes longer to
+  fully resolve, and the delay only starts after the last one. Bigger and rarer come together — you
+  don't have to trade one for the other.
+- **The delay is a floor, not a promise.** If no nest is charged and in range of anything worth
+  attacking, nothing launches, however long you've waited. Early game, or after you've cleared the
+  nests around you, waves are limited by nest strength instead — that's what the Nests section
+  controls.
 
 ---
 
-## Les biomes = des factions
+## Settings reference
 
-Chaque biome a sa propre faune, donc ses propres menaces. Les attaques dépendent du **biome**, du
-**niveau industriel** et de la **distance**.
+**Threat** — how much your industry bothers the planet.
 
-| Biome | Faction |
-|---|---|
-| Grass Fields | Animaux faibles |
-| Rocky Desert | Créatures rapides |
-| Northern Forest | Insectes |
-| Swamp | Créatures toxiques |
-| Dune Desert | Monstres géants |
-| Red Jungle | Très agressifs |
+| Setting | Default | What it does |
+|---|---:|---|
+| Max threat | 100 | Ceiling of the gauge. Above 100, everything reading threat gets more aggressive. |
+| Rise rate / Fall rate | 100 / 1 | How fast threat tracks your factory up and down. A low fall rate means demolishing doesn't calm the planet immediately. |
+| Building weight | 0.05 | Threat added per placed building. 0 = building bothers nobody. |
+| Power weight | 0.05 | Threat added per MW consumed. |
+| Playtime weight | 0.5 | Threat added per hour played. This is the term that guarantees pressure grows even if you build nothing. |
 
----
+**Fauna** — creature behaviour and wave rhythm.
 
-## Les ennemis — des rôles, pas juste plus de PV
+| Setting | Default | What it does |
+|---|---:|---|
+| Vanilla spawning | on | Let the game spawn its own creatures alongside the mod's. |
+| Delay between assaults | 90 s | Time after a wave fully resolves before the next one may launch. See above. |
+| Nests per wave | 4 | How many nests attack **together**. 1 restores single-attack behaviour. |
+| Simultaneous assaults | 8 | Safety ceiling on groups moving at once, map-wide. 0 disables assaults entirely. |
+| Off-screen damage / creature / s | 2 | Damage to a base attacked while you're elsewhere. |
+| Minimum phase for assaults | 1 | Space Elevator phase before automatic attacks begin. Raise it for a quiet start. |
+| Assault movement speed | 300 | How fast a raid crosses the map (cm/s). This is your reaction time. |
 
-L'idée n'est pas d'augmenter bêtement les points de vie, mais de créer des **rôles** qui forcent à
-diversifier les défenses.
+**Nests** — how fast a nest charges and how hard it hits.
 
-| Rôle | Comportement |
-|---|---|
-| **Scout** | PV faible, très rapide |
-| **Tank** | Très lent, ~10× PV |
-| **Runner** | Extrêmement rapide |
-| **Flying** | Ignore / contourne les murs |
-| **Burrower** | Passe sous les murs, apparaît derrière les défenses |
-| **Acid** | Détruit les bâtiments |
-| **EMP** | Neutralise / désactive les tours |
-| **Bomber (Suicide)** | Explose au contact |
-| **Healer** | Soigne les autres créatures |
-| **Commander** | Buffe le groupe |
+| Setting | Default | What it does |
+|---|---:|---|
+| Strength per second | 0.02 | Base growth, independent of threat. |
+| Strength per threat point / s | 0.01 | Extra growth proportional to local threat. This is the link between your factory and how angry nests get. |
+| Attack threshold | 50 | Strength a nest must reach before it can launch. |
+| Territory radius | 15000 | Area a nest calls its own (cm). Building inside feeds it. |
 
-Certains mobs sont **résistants à certains types d'attaque** → chaque défense a ses forces et faiblesses.
+**Turrets**
 
----
+| Setting | Default | What it does |
+|---|---:|---|
+| Damage per shot | 10 | Damage dealt to a creature. |
+| Range | 3000 | Maximum engagement distance (cm). |
+| Delay between shots | 0.5 s | Shorter means higher rate of fire, and proportionally more ammo. |
 
-## Économie de guerre
+**Maintenance**
 
-Une véritable **nouvelle chaîne industrielle**, avec sa propre logistique (chaque tourelle consomme une
-munition différente).
+| Setting | Default | What it does |
+|---|---:|---|
+| Repair radius | 30000 | Area covered by one maintenance station (cm). |
+| Repair interval | 5 s | Time between repair passes. |
 
-```
-Iron → Steel → Gun Barrel → Turret
-Copper → Powder → Ammo
-```
+**Performance** — these don't change the rules, they buy framerate.
 
-Puis montée en gamme des munitions :
-
-- Explosive Ammo
-- Incendiary
-- Armor Piercing
-- EMP
-- Missiles
-- Laser Cells
-- Plasma
-- …
-
-### La tourelle est un bâtiment de production, pas une déco
-
-C'est le point de bascule du design : une tourelle n'est **pas** un mur qui tire gratuitement, c'est
-une **machine d'usine** (au sens Satisfactory) — dérivée de la même base que le Constructor. Elle a
-donc, nativement :
-
-- une **entrée** : un tapis lui amène des **munitions** (son stock interne se vide à chaque tir) ;
-- une **sortie** : elle recrache les **douilles vides** sur un autre tapis ;
-- une **consommation d'énergie** : plus de munition ou plus de courant ⇒ plus de tir.
-
-Une tourelle sans alimentation n'est donc pas un bâtiment « posé une fois pour toutes » mais un poste
-qu'il faut **brancher à la chaîne logistique** — exactement la tension qu'on veut : défendre coûte de
-la production, et sous pression (Threat élevé) la conso de munitions explose.
-
-### La boucle des douilles : rien ne se perd
-
-Les douilles éjectées ne sont pas un déchet, ce sont **80 % d'une munition neuve**. On les renvoie
-dans un Constructor (ou une machine dédiée) pour les **recycler** :
-
-```
-Douille vide + Poudre  →  Munition        (recyclage : récupère la douille, recoûte juste la charge)
-```
-
-Conséquence voulue :
-
-- **Boucle quasi fermée** en régime calme : on ne rachète que la poudre, pas l'enveloppe métallique.
-- **Fuite sous le feu** : une partie des douilles tombe *hors du tapis* / part avec les cadavres (ou
-  le recyclage a un rendement < 100 %), donc une défense intense **consomme du métal net** et force à
-  garder une production de munitions vive. C'est le robinet économique de la difficulté.
-- Montée en gamme naturelle : chaque type de munition (Explosive, Incendiary, AP…) a **sa** douille et
-  **son** recyclage, donc sa propre sous-chaîne logistique.
-
-```
-                 ┌───────────────── tapis munitions ─────────────────┐
-   Poudre ─▶ [ Constructor: recyclage ] ─▶ Munition ─▶ [ TOURELLE ] ─▶ tir
-                 ▲                                          │
-                 └────────────── tapis douilles ◀───────────┘  (avec pertes)
-```
-
-> **État d'implémentation.** La tourelle est déjà un bâtiment de production (entrée munitions / sortie
-> douilles, consommation à chaque tir). Restent à finaliser : le branchement des connecteurs de tapis
-> (position à ajuster en jeu), la conso d'énergie, et l'équilibrage du rendement de recyclage.
+| Setting | Default | What it does |
+|---|---:|---|
+| Frame budget (ms) | 6 | How much frame time the mod allows itself for wildlife. Lower it if hordes make the game stutter. |
+| Spawns per frame | 5 | Creatures materialised per frame at most. Lower smooths out the arrival of a horde. |
+| Instantiation distance | 25000 | Beyond this, creatures stop being actors and run as cheap simulation (cm). |
+| Full creature distance | 10000 | Within this, a creature gets full AI and animation. The most expensive setting (cm). |
+| Damage effect distance / count | 8000 / 24 | Visual effects on damaged buildings. |
 
 ---
 
-## Les bâtiments
+## FAQ
 
-### Tourelles (progression)
-Mitrailleuse → Canon → Lance-flammes → Laser → Missiles → Artillerie → Railgun
+**Nothing is attacking me. Is it broken?**
+Most likely the phase gate: by default nothing launches before Space Elevator phase 2 (setting value
+`1`). Nests still charge in the meantime — the pressure is building, it just hasn't been released.
 
-### Supports
-- Radar / Détecteur
-- Mur / Mur renforcé / Porte
-- Projecteur
-- Réparateur automatique
-- Bouclier énergétique
-- Stock de munitions
-- Convoyeur de munitions
+**Can I use this on an existing save?**
+Yes. Nests are created from spawners already on the map, so an existing world works. Back it up
+first anyway — this is alpha software.
 
----
+**Does it work in multiplayer / on a dedicated server?**
+Untested. Treat it as single-player for now.
 
-## Nom du mod
+**I destroyed a nest and my area got *more* dangerous.**
+That's the design. Clearing a nest calms its immediate surroundings, but the biome's faction reacts:
+its remaining nests charge faster. Finish what you start, or leave the biome alone.
 
-Le nom évoque la **réaction du monde**, pas le tower defense : **Hostile Planet**.
-
-<details>
-<summary>Autres pistes de noms envisagées</summary>
-
-**Immersifs** : Planetary Resistance, Industrial Reckoning, Nature Strikes Back, The Awakening,
-Planet Under Siege, Adaptive Wildlife, Planetfall Defense
-**Style Satisfactory** : Hostile Expansion, Factory Under Siege, FICSIT Defense Initiative,
-FICSIT War Protocol, Planet Defense Program
-**Marquants** : Planetfall, Overrun, Extinction Protocol, War for Massage-2(A-B)b, Siege
-</details>
+**My framerate drops during a big wave.**
+Lower **Nests per wave**, then **Frame budget** and **Full creature distance** in the Performance
+section. Those three, in that order.
 
 ---
 
-## État du projet
+## Project status
 
-> ⚠️ **Le suivi des tâches vit dans les [issues GitHub](../../issues), et nulle part ailleurs.**
-> Une version = une issue parent (labels `v0.x`) dont les tâches sont des **sub-issues** — GitHub
-> affiche la progression réelle sur le parent. Le découpage et le *pourquoi* de chaque version
-> sont dans [ROADMAP.md](ROADMAP.md). Ne pas chercher de board Trello ni de checklist ici :
-> ils n'existent plus / ne sont pas maintenus.
+Version `0.3.0`, working toward `0.4` (defense). Task tracking lives in the
+[GitHub issues](../../issues): one parent issue per version, tasks as sub-issues.
 
-Versions : [v0.1 #1](../../issues/1) · [v0.2 #2](../../issues/2) · [v0.3 #3](../../issues/3) ·
+Versions: [v0.1 #1](../../issues/1) · [v0.2 #2](../../issues/2) · [v0.3 #3](../../issues/3) ·
 [v0.4 #4](../../issues/4) · [v0.5 #5](../../issues/5) · [v0.6 #6](../../issues/6) ·
 [v0.7 #7](../../issues/7) · [v1.0 #8](../../issues/8)
 
+Planned, not yet built: creature roles (tank, flyer, burrower, EMP…), biome factions with distinct
+rosters, alien structures and bosses, the full turret and ammunition tier ladder.
+
 ---
 
-## Développement
+## Building from source
 
-> 🛠️ **Tout le guide dev est dans [DEV.md](DEV.md)** : règle d'or **code-first** (le max en C++,
-> le min en Blueprint, pour éviter les rebuilds éditeur), boucle de dev, commandes de cheat,
-> détails complets de l'installation (moteur, msvc-wine, ficsit-cli, jeu Heroic/Proton) et
-> dépannage GPU Linux/Proton.
+- **Mod reference:** `HostilePlanet` · **Type:** C++ + Blueprint (GameFeature)
+- **Dependencies:** SML `^3.12.0` · **Game version:** `>=491125`
 
-- **Mod reference** : `HostilePlanet`
-- **Type** : Blueprint + C++ (GameFeature)
-- **Dépendance** : SML `^3.12.0` — **Version du jeu** : `>=491125`
+This repository contains only the mod. It goes into an SML starter project under
+`Mods/HostilePlanet/`, then packages through the editor's **Alpakit** panel into an installable
+`.smod`.
 
-Ce dépôt contient **uniquement le mod**. Il se place dans le starter project SML sous
-`Mods/HostilePlanet/`.
+| Path | Contents |
+|---|---|
+| `Source/HostilePlanet/` | C++ module, one folder per feature |
+| `Content/` | Blueprint assets, including the `GameFeatureData` |
+| `Config/`, `Resources/` | Plugin configuration and icon |
+| `docs/` | Design notes, implementation plans, editor/Blender/Wwise walkthroughs |
+| `*.sh` | Build, package and editor scripts |
 
-### Mise en place
-1. Environnement de modding Satisfactory fonctionnel (moteur CSS + SML + Wwise).
-2. Cloner ce dépôt dans `SatisfactoryModLoader/Mods/HostilePlanet`.
-3. Ouvrir `FactoryGame.uproject` dans l'éditeur Unreal → le module se compile automatiquement.
-   (Sur Linux, pour un simple changement de code : `alpakit.sh`, sans ouvrir l'éditeur — voir
-   [DEV.md](DEV.md).)
+Internal documentation is written in French: [`CLAUDE.md`](CLAUDE.md) for the design vision and code
+rules, [`DEV.md`](DEV.md) for the development loop and environment, [`ROADMAP.md`](ROADMAP.md) for
+the version plan.
 
-### Packaging
-Via le panneau **Alpakit** de l'éditeur (bouton *Alpakit!*) → produit le `.smod` installable par le
-Satisfactory Mod Manager.
+## License
 
-### Structure
-- `Source/HostilePlanet/` — module C++ (`.Build.cs`, `Public/`, `Private/`)
-- `Content/` — assets Blueprint (dont le `GameFeatureData`)
-- `Config/` — configuration du plugin
-- `Resources/Icon128.png` — icône du mod
-- `docs/` — documentation et outils du mod :
-  [`Mob_Hierarchy_Guide.md`](docs/Mob_Hierarchy_Guide.md) (hiérarchie des créatures du jeu),
-  [`blender_satisfactory_mob.py`](docs/blender_satisfactory_mob.py) (générateur de quadrupède riggé
-  pour UE5, à lancer dans Blender)
-- `*.sh` — scripts de build / packaging / éditeur (détaillés dans [DEV.md](DEV.md))
-
-> ℹ️ Tout ce qui concerne le mod (code, docs, scripts, assets) vit **dans ce dossier**. On ne
-> modifie jamais les fichiers du starter project (`Source/FactoryGame/`, `Content/FactoryGame/`) :
-> ce sont des références en lecture seule dont on hérite.
-
-## Licence
-À définir.
+To be defined.

@@ -4,13 +4,40 @@
 #include "Threat/HP_ThreatGrid.h"
 #include "Turrets/HP_TurretComponent.h"
 
+#include "Creature/FGCreature.h"
 #include "Engine/Engine.h"
 #include "Engine/World.h"
+#include "EngineUtils.h" // TActorIterator
+#include "FGHealthComponent.h"
 #include "GameFramework/Actor.h"
 #include "Subsystem/SubsystemActorManager.h"
 #include "TimerManager.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogHPTargeting, Log, All);
+
+AHP_TargetingSubsystem::FBenchCounters AHP_TargetingSubsystem::BenchCounters;
+
+namespace
+{
+	/** Chronomètre de portée : cumule dans un compteur de banc et compte les appels. */
+	struct FScopedTargetingTimer
+	{
+		FScopedTargetingTimer(double& InAccumulator, uint64& InCalls)
+			: Accumulator(InAccumulator), Calls(InCalls), Start(FPlatformTime::Seconds())
+		{
+		}
+
+		~FScopedTargetingTimer()
+		{
+			Accumulator += FPlatformTime::Seconds() - Start;
+			++Calls;
+		}
+
+		double& Accumulator;
+		uint64& Calls;
+		double Start;
+	};
+}
 
 AHP_TargetingSubsystem::AHP_TargetingSubsystem()
 {
@@ -50,6 +77,8 @@ void AHP_TargetingSubsystem::BeginPlay()
 			SweepTimerHandle, this, &AHP_TargetingSubsystem::Sweep, SweepIntervalS, /*bLoop=*/true);
 	}
 
+	RestartIndexTimer();
+
 	UE_LOG(LogHPTargeting, Log, TEXT("[HP][targeting] pret. %d tourelle(s) deja inscrite(s)."), Turrets.Num());
 }
 
@@ -58,11 +87,14 @@ void AHP_TargetingSubsystem::EndPlay(const EEndPlayReason::Type EndPlayReason)
 	if (UWorld* World = GetWorld())
 	{
 		World->GetTimerManager().ClearTimer(SweepTimerHandle);
+		World->GetTimerManager().ClearTimer(IndexTimerHandle);
 	}
 
 	Turrets.Reset();
 	CellDefenders.Reset();
 	TurretCell.Reset();
+	Candidates.Reset();
+	CandidateCells.Reset();
 
 	Super::EndPlay(EndPlayReason);
 }
@@ -199,11 +231,162 @@ void AHP_TargetingSubsystem::Sweep()
 	}
 }
 
+void AHP_TargetingSubsystem::RestartIndexTimer()
+{
+	UWorld* World = GetWorld();
+	if (!World)
+	{
+		return;
+	}
+
+	const float Period = 1.f / FMath::Max(0.5f, Settings.TargetingTickHz);
+	World->GetTimerManager().SetTimer(
+		IndexTimerHandle, this, &AHP_TargetingSubsystem::RebuildIndex, Period, /*bLoop=*/true);
+}
+
+FIntPoint AHP_TargetingSubsystem::IndexCellFor(const FVector& Location) const
+{
+	const float Size = FMath::Max(100.f, Settings.IndexCellSizeCm);
+	return FIntPoint(
+		FMath::FloorToInt(static_cast<float>(Location.X) / Size),
+		FMath::FloorToInt(static_cast<float>(Location.Y) / Size));
+}
+
+void AHP_TargetingSubsystem::RebuildIndex()
+{
+	// Aucune tourelle = aucun index. Une partie où le joueur n'a rien posé du mod ne doit pas payer
+	// une seule microseconde de ciblage.
+	if (Turrets.Num() == 0)
+	{
+		if (Candidates.Num() > 0)
+		{
+			Candidates.Reset();
+			CandidateCells.Reset();
+		}
+		return;
+	}
+
+	UWorld* World = GetWorld();
+	if (!World)
+	{
+		return;
+	}
+
+	FScopedTargetingTimer Timer(BenchCounters.IndexSec, BenchCounters.Rebuilds);
+
+	// Reset() et pas Empty() : on garde la mémoire déjà allouée d'un tick sur l'autre. Une horde
+	// fait grandir les tableaux une fois, pas cinq fois par seconde.
+	Candidates.Reset();
+	for (TPair<FIntPoint, TArray<int32>>& Cell : CandidateCells)
+	{
+		Cell.Value.Reset();
+	}
+
+	// LE parcours du monde. Un seul, ici, pour toutes les tourelles — c'est tout le propos de #54.
+	//
+	// Les cibles NUMÉRIQUES du director (mobs sans acteur) entreront ici au lot 5 (#110) : c'est
+	// une deuxième boucle sur ses records, pas une modification de celle-ci.
+	for (TActorIterator<AFGCreature> It(World); It; ++It)
+	{
+		AFGCreature* Creature = *It;
+		if (!IsValid(Creature))
+		{
+			continue;
+		}
+
+		// Les cadavres restent des acteurs un moment. Le filtre était payé par CHAQUE tourelle pour
+		// CHAQUE créature ; il est désormais payé une fois.
+		const UFGHealthComponent* Health = Creature->GetHealthComponent();
+		if (!Health || Health->IsDead())
+		{
+			continue;
+		}
+
+		FHP_TargetHandle& Handle = Candidates.AddDefaulted_GetRef();
+		Handle.Actor = Creature;
+		Handle.Location = Creature->GetActorLocation();
+	}
+
+	// Hachage : une passe séparée, après remplissage, pour que les indices soient stables (un
+	// AddDefaulted peut réallouer le tableau en cours de route).
+	for (int32 Index = 0; Index < Candidates.Num(); ++Index)
+	{
+		CandidateCells.FindOrAdd(IndexCellFor(Candidates[Index].Location)).Add(Index);
+	}
+
+	// Les cellules vidées ne sont pas retirées : elles se remplissent à nouveau au prochain tick,
+	// et leur nombre est borné par l'étendue occupée, pas par le temps.
+	LastRebuildTime = World->GetTimeSeconds();
+	BenchCounters.LastCandidates = Candidates.Num();
+}
+
+void AHP_TargetingSubsystem::QueryTargets(const FVector& Center, float RadiusCm, TArray<FHP_TargetHandle>& OutTargets) const
+{
+	FScopedTargetingTimer Timer(BenchCounters.QuerySec, BenchCounters.Queries);
+
+	OutTargets.Reset();
+
+	if (Candidates.Num() == 0 || RadiusCm <= 0.f)
+	{
+		return;
+	}
+
+	const FIntPoint MinCell = IndexCellFor(Center - FVector(RadiusCm, RadiusCm, 0.f));
+	const FIntPoint MaxCell = IndexCellFor(Center + FVector(RadiusCm, RadiusCm, 0.f));
+	const float RadiusSq = RadiusCm * RadiusCm;
+
+	for (int32 X = MinCell.X; X <= MaxCell.X; ++X)
+	{
+		for (int32 Y = MinCell.Y; Y <= MaxCell.Y; ++Y)
+		{
+			const TArray<int32>* Bucket = CandidateCells.Find(FIntPoint(X, Y));
+			if (!Bucket)
+			{
+				continue;
+			}
+
+			for (const int32 Index : *Bucket)
+			{
+				const FHP_TargetHandle& Candidate = Candidates[Index];
+
+				// La position est celle de l'indexation, vieille d'un tick au plus. À 5 Hz et 300
+				// cm/s, un mob a bougé de 60 cm : sans effet sur un choix borné par 3000 cm de
+				// portée, et l'appelant revalide de toute façon avant de tirer.
+				if (FVector::DistSquared(Center, Candidate.Location) > RadiusSq)
+				{
+					continue;
+				}
+
+				OutTargets.Add(Candidate);
+			}
+		}
+	}
+
+	// Tri par distance : presque gratuit sur une poignée de candidats, et il évite à chaque tourelle
+	// de refaire le même travail pour trouver « la plus proche ».
+	OutTargets.Sort([&Center](const FHP_TargetHandle& A, const FHP_TargetHandle& B)
+	{
+		return FVector::DistSquared(Center, A.Location) < FVector::DistSquared(Center, B.Location);
+	});
+}
+
+float AHP_TargetingSubsystem::GetIndexAgeSeconds() const
+{
+	const UWorld* World = GetWorld();
+	if (!World || LastRebuildTime < 0.f)
+	{
+		return -1.f;
+	}
+
+	return World->GetTimeSeconds() - LastRebuildTime;
+}
+
 bool AHP_TargetingSubsystem::SetSetting(const FString& Key, float Value)
 {
 	if (Key.Equals(TEXT("tickhz"), ESearchCase::IgnoreCase))
 	{
 		Settings.TargetingTickHz = FMath::Clamp(Value, 0.5f, 60.f);
+		RestartIndexTimer(); // sinon le nouveau réglage ne prendrait effet qu'au rechargement.
 	}
 	else if (Key.Equals(TEXT("cellsize"), ESearchCase::IgnoreCase))
 	{
@@ -262,8 +445,15 @@ TArray<FString> AHP_TargetingSubsystem::GetReport() const
 {
 	TArray<FString> Lines;
 
-	Lines.Add(FString::Printf(TEXT("Ciblage (#54, lot 1) : %d tourelle(s), %d cellule(s) occupee(s)."),
+	Lines.Add(FString::Printf(TEXT("Ciblage (#54) : %d tourelle(s), %d cellule(s) defendue(s)."),
 		Turrets.Num(), CellDefenders.Num()));
+
+	// L'âge de l'index est le premier chiffre à regarder quand les tourelles ne tirent plus : s'il
+	// dépasse un tick de ciblage, c'est la reconstruction qui ne tourne plus, pas la visée.
+	const float Age = GetIndexAgeSeconds();
+	Lines.Add(FString::Printf(TEXT("  index : %d cible(s), %d case(s), age %s"),
+		Candidates.Num(), CandidateCells.Num(),
+		Age < 0.f ? TEXT("jamais construit") : *FString::Printf(TEXT("%.2f s"), Age)));
 
 	// Les cellules d'abord, l'inventaire ensuite : au banc on veut voir la répartition d'un coup
 	// d'œil, pas dérouler 25 lignes avant d'y arriver.

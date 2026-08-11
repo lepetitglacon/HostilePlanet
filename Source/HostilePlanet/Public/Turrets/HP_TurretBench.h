@@ -136,6 +136,9 @@ private:
 	struct FSnapshot
 	{
 		double ScanSec = 0.0, LosSec = 0.0, FireSec = 0.0;
+		/** Ciblage partagé (#107) : construction de l'index, et requêtes des tourelles dedans. */
+		double IndexSec = 0.0, QuerySec = 0.0;
+		int32 Candidates = 0;
 		uint64 Shots = 0;
 		uint64 Frames = 0;
 		double WorldTime = 0.0;

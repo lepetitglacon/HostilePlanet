@@ -1,5 +1,6 @@
 #include "Turrets/HP_TurretBench.h"
 
+#include "Turrets/HP_TargetingSubsystem.h"
 #include "Turrets/HP_TurretComponent.h"
 #include "Fauna/HP_FaunaDirector.h"
 #include "Debug/HP_DebugHud.h"
@@ -113,6 +114,7 @@ AHP_TurretBench* AHP_TurretBench::StartBench(UWorld* World, const FVector& InCen
 	// Compteurs remis à zéro au départ du banc : les totaux d'avant (partie normale) ne doivent pas
 	// polluer la première vague. Photo initiale prise dans SpawnWave.
 	UHP_TurretComponent::ResetBenchCounters();
+	AHP_TargetingSubsystem::ResetBenchCounters();
 
 	// Plancher ambiant : les hostiles déjà chargés dans la zone. La fin de vague se jugera contre
 	// LUI — attendre zéro avec de la faune ambiante autour rendait la vague infinissable.
@@ -221,7 +223,7 @@ void AHP_TurretBench::OpenCsv()
 	// morts qui restent des acteurs, et la foule qui se tasse (#83).
 	const FString Header = TEXT("t_s;vague;mode;vivants;num;vis;inst;van;cadavres;")
 		TEXT("movers;rayon_m;densite_100m2;nocollide;directmove;tirs;kills;")
-		TEXT("scan_ms;los_ms;fire_ms;dirtick_ms;steer_ms;boids_ms;agents;")
+		TEXT("scan_ms;los_ms;fire_ms;index_ms;score_ms;cibles;dirtick_ms;steer_ms;boids_ms;agents;")
 		TEXT("frames;frame_ms;fps;residu_ms\n");
 	FFileHelper::SaveStringToFile(Header, *CsvPath);
 
@@ -277,6 +279,12 @@ void AHP_TurretBench::WriteCsvRow()
 	const double ScanMs = (Now.ScanSec - CsvLast.ScanSec) * 1000.0;
 	const double LosMs = (Now.LosSec - CsvLast.LosSec) * 1000.0;
 	const double FireMs = (Now.FireSec - CsvLast.FireSec) * 1000.0;
+
+	// #107 : `index_ms` est payé UNE FOIS pour toutes les tourelles, `score_ms` est la part de
+	// `scan_ms` passée à interroger l'index. `scan_ms - los_ms - score_ms` est ce qui reste
+	// d'itération pure côté tourelle — c'est ce chiffre-là qui doit être devenu négligeable.
+	const double IndexMs = (Now.IndexSec - CsvLast.IndexSec) * 1000.0;
+	const double ScoreMs = (Now.QuerySec - CsvLast.QuerySec) * 1000.0;
 	const double DirTickMs = (Perf.TickSec - CsvLastDirTickSec) * 1000.0;
 	const double SteerMs = (Perf.SteerSec - CsvLastSteerSec) * 1000.0;
 	const double BoidsMs = (Perf.BoidsSec - CsvLastBoidsSec) * 1000.0;
@@ -285,18 +293,19 @@ void AHP_TurretBench::WriteCsvRow()
 	// Le résidu : ce que la seconde a coûté MOINS ce qu'on a mesuré nous-mêmes. C'est le moteur —
 	// mouvement, collision, rendu des acteurs. S'il domine, le coupable n'est ni les boids ni les
 	// tourelles : c'est l'application du mouvement (#83).
-	const double ResiduMs = (Seconds * 1000.0) - ScanMs - LosMs - FireMs - DirTickMs;
+	// `index_ms` entre dans le résidu : c'est du temps que le mod dépense, au même titre que le scan.
+	const double ResiduMs = (Seconds * 1000.0) - ScanMs - LosMs - FireMs - IndexMs - DirTickMs;
 
 	const FString Row = FString::Printf(
 		TEXT("%.1f;%d;%s;%d;%d;%d;%d;%d;%d;%d;%.1f;%.2f;%d;%d;%llu;%d;")
-		TEXT("%.3f;%.3f;%.3f;%.3f;%.3f;%.3f;%llu;%llu;%.2f;%.1f;%.1f\n"),
+		TEXT("%.3f;%.3f;%.3f;%.3f;%.3f;%d;%.3f;%.3f;%.3f;%llu;%llu;%.2f;%.1f;%.1f\n"),
 		Now.WorldTime - CsvStartTime,
 		CurrentWave,
 		bAssaultMode ? TEXT("assault") : TEXT("poches"),
 		AliveCache, Numeric, Visual, Instantiated, Vanilla,
 		Corpses, Movers, RadiusCm / 100.f, Density, bNoCollide ? 1 : 0, bDirectMove ? 1 : 0,
 		Now.Shots, Kills,
-		ScanMs, LosMs, FireMs, DirTickMs, SteerMs, BoidsMs,
+		ScanMs, LosMs, FireMs, IndexMs, ScoreMs, Now.Candidates, DirTickMs, SteerMs, BoidsMs,
 		Perf.BoidsAgents - CsvLastBoidsAgents,
 		Frames, FrameMs,
 		static_cast<double>(Frames) / Seconds,
@@ -598,6 +607,12 @@ AHP_TurretBench::FSnapshot AHP_TurretBench::TakeSnapshot() const
 	S.LosSec = C.LosSec;
 	S.FireSec = C.FireSec;
 	S.Shots = C.Shots;
+
+	const AHP_TargetingSubsystem::FBenchCounters& T = AHP_TargetingSubsystem::GetBenchCounters();
+	S.IndexSec = T.IndexSec;
+	S.QuerySec = T.QuerySec;
+	S.Candidates = T.LastCandidates;
+
 	S.Frames = FrameCount;
 	S.WorldTime = FPlatformTime::Seconds(); // horloge RÉELLE : la frame time se mesure en temps mur
 	return S;

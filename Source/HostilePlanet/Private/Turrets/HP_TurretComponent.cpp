@@ -422,6 +422,64 @@ AFGCreature* UHP_TurretComponent::AcquireTarget() const
 	}
 
 	const FVector Muzzle = GetMuzzleLocation();
+
+	AHP_TargetingSubsystem* Targeting = AHP_TargetingSubsystem::Get(this);
+	if (!Targeting)
+	{
+		// Le ciblage partagé est censé exister dans toute partie (enregistré par le GameWorldModule).
+		// S'il manque, on retombe sur l'ancien parcours du monde plutôt que de laisser les tourelles
+		// muettes — mais on le DIT, une fois : ce chemin ramène le coût que #54 vient de supprimer.
+		static bool bWarned = false;
+		if (!bWarned)
+		{
+			bWarned = true;
+			UE_LOG(LogTemp, Warning,
+				TEXT("[HP][turret] Ciblage partage introuvable : retour au parcours du monde par tourelle (#54)."));
+		}
+		return AcquireTargetByWorldScan();
+	}
+
+	// La requête ne rend que ce qui est à portée, déjà trié du plus proche au plus loin. Il ne reste
+	// que le filtre cher — la ligne de vue — et on s'arrête au premier qui passe.
+	// Tampon statique réutilisé d'un scan à l'autre : la mémoire est allouée une fois pour toutes au
+	// lieu de l'être 25 fois par tick. Sans danger — l'acquisition ne tourne que sur le game thread
+	// et le tableau est consommé avant de sortir de la fonction.
+	static TArray<FHP_TargetHandle> Targets;
+	Targeting->QueryTargets(Muzzle, Range, Targets);
+
+	for (const FHP_TargetHandle& Target : Targets)
+	{
+		AFGCreature* Creature = Target.Actor.Get();
+		if (!IsValid(Creature))
+		{
+			// Cible sans acteur (record numérique) ou acteur mort depuis l'indexation : la première
+			// n'est visable qu'au lot 5 (#110), la seconde ne l'est plus.
+			continue;
+		}
+
+		if (!HasLineOfSight(Muzzle, Creature))
+		{
+			continue;
+		}
+
+		return Creature; // premier candidat visible = le plus proche visible : le tri l'a garanti.
+	}
+
+	return nullptr;
+}
+
+AFGCreature* UHP_TurretComponent::AcquireTargetByWorldScan() const
+{
+	// L'ANCIEN CHEMIN, gardé comme filet de sécurité (voir AcquireTarget) : un parcours complet des
+	// acteurs créature, par tourelle et par scan. C'est exactement ce que #54 supprime — 21,6 ms/s
+	// mesurées au banc à 25 tourelles × 500 mobs.
+	UWorld* World = GetWorld();
+	if (!World)
+	{
+		return nullptr;
+	}
+
+	const FVector Muzzle = GetMuzzleLocation();
 	const float RangeSq = Range * Range;
 
 	AFGCreature* Best = nullptr;

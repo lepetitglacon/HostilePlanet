@@ -4,7 +4,51 @@
 #include "Subsystem/ModSubsystem.h"
 #include "HP_TargetingSubsystem.generated.h"
 
+class AFGCreature;
 class UHP_TurretComponent;
+
+/**
+ * UNE CIBLE POSSIBLE, quelle que soit sa nature.
+ *
+ * Un mob près du joueur est un acteur ; loin de lui, c'est une ligne de tableau du director
+ * (`FHP_MobRecord`, forme `Numeric`) sans acteur ni collision. Une tourelle doit pouvoir viser les
+ * deux — sinon une tourelle éloignée ne tire sur rien. D'où cette poignée : elle porte de quoi
+ * scorer (position), de quoi frapper (l'acteur OU l'identifiant du record), et rien d'autre.
+ *
+ * ⚠️ AU LOT 2 (#107), seules les cibles-ACTEURS sont indexées : `MobId` reste à 0 et `GroupKey`
+ * vide. Les records numériques entrent au lot 5 (#110), qui est exactement là pour ça. La forme de
+ * la structure est posée dès maintenant pour que ce lot-là n'ait rien à retoucher chez les
+ * appelants.
+ */
+USTRUCT()
+struct FHP_TargetHandle
+{
+	GENERATED_BODY()
+
+	/** Renseigné pour les formes Visual / Instantiated / Vanilla. Null pour un mob purement numérique. */
+	UPROPERTY()
+	TWeakObjectPtr<AFGCreature> Actor;
+
+	/** Identité du record côté director. 0 = cible sans record (lot 2, ou créature hors director). */
+	UPROPERTY()
+	uint64 MobId = 0;
+
+	/** Groupe d'appartenance, pour retrouver le record sans le chercher. */
+	UPROPERTY()
+	FName GroupKey;
+
+	/**
+	 * Position résolue AU MOMENT DE L'INDEXATION, pas à la lecture.
+	 *
+	 * C'est le « gather » du gather → compute → apply : on copie les positions une fois, puis on
+	 * score sur la copie. Redemander `GetActorLocation()` à chaque comparaison remettrait un accès
+	 * UObject dans la boucle chaude, ce que l'index est justement là pour supprimer.
+	 */
+	UPROPERTY()
+	FVector Location = FVector::ZeroVector;
+
+	bool IsValidTarget() const { return Actor.IsValid() || MobId != 0; }
+};
 
 /**
  * Réglages du ciblage, tous surchargeables à chaud par `/turret targeting set`.
@@ -150,8 +194,46 @@ public:
 	/** Toutes les clés réglables avec leur valeur courante, prêtes à afficher. */
 	TArray<FString> GetSettingsReport() const;
 
-	/** État complet : tourelles, cellules, réglages. Sortie de `/turret targeting`. */
+	/** État complet : tourelles, cellules, index, réglages. Sortie de `/turret targeting`. */
 	TArray<FString> GetReport() const;
+
+	// --- L'index partagé (#107) ---------------------------------------------------------
+
+	/**
+	 * Les cibles à portée de `Center`, les plus proches d'abord.
+	 *
+	 * C'EST LA REQUÊTE QUI REMPLACE LE PARCOURS DU MONDE. Elle ne touche que les cellules du
+	 * hachage couvertes par `RadiusCm` — 2×2 cellules pour une tourelle de portée standard, jamais
+	 * la carte entière. Vingt tourelles font donc vingt lectures de tableau, pas vingt parcours.
+	 *
+	 * Ne filtre NI la ligne de vue (l'appelant décide, c'est le poste cher) NI les cibles déjà
+	 * prises (lot 6, #111). Le tri par distance est fait ici parce qu'il est presque gratuit sur
+	 * une poignée de candidats et qu'il évite à chaque tourelle de le refaire.
+	 */
+	void QueryTargets(const FVector& Center, float RadiusCm, TArray<FHP_TargetHandle>& OutTargets) const;
+
+	int32 GetCandidateCount() const { return Candidates.Num(); }
+
+	/** Âge de l'index (s). Au-delà d'un tick de ciblage, c'est que la reconstruction ne tourne plus. */
+	float GetIndexAgeSeconds() const;
+
+	/**
+	 * Compteurs de banc, mêmes règles que ceux de `UHP_TurretComponent` : cumuls depuis le dernier
+	 * reset, le banc échantillonne des DELTAS. Statiques parce que le banc ne connaît pas le monde
+	 * au moment où il les lit.
+	 */
+	struct FBenchCounters
+	{
+		double IndexSec = 0.0;   // cumul RebuildIndex
+		double QuerySec = 0.0;   // cumul QueryTargets (la part « score » du scan)
+		uint64 Rebuilds = 0;
+		uint64 Queries = 0;
+		int32 LastCandidates = 0;
+	};
+
+	static const FBenchCounters& GetBenchCounters() { return BenchCounters; }
+
+	static void ResetBenchCounters() { BenchCounters = FBenchCounters(); }
 
 protected:
 	virtual void BeginPlay() override;
@@ -189,6 +271,40 @@ private:
 
 	/** Cellule où chaque tourelle est actuellement rangée, pour la retirer sans balayer la carte. */
 	TMap<TWeakObjectPtr<UHP_TurretComponent>, FIntPoint> TurretCell;
+
+	// --- L'index partagé ----------------------------------------------------------------
+
+	/**
+	 * Reconstruit l'index complet : un parcours du monde, payé UNE FOIS pour toutes les tourelles.
+	 *
+	 * Reconstruction totale plutôt qu'entretien incrémental : les cibles bougent toutes, tout le
+	 * temps. Repartir de zéro coûte ~1500 insertions de hachage (quelques dizaines de µs) et se
+	 * raisonne, là où un index entretenu accumulerait des entrées fantômes au premier oubli de
+	 * notification.
+	 *
+	 * Ne fait RIEN s'il n'y a aucune tourelle : une partie sans tourelle du mod ne paie pas le
+	 * ciblage.
+	 */
+	void RebuildIndex();
+
+	/** Cellule du hachage de ciblage (maille `IndexCellSizeCm`) — PAS la cellule de menace. */
+	FIntPoint IndexCellFor(const FVector& Location) const;
+
+	/** (Ré)arme le timer de reconstruction sur `TargetingTickHz`. */
+	void RestartIndexTimer();
+
+	/** Candidats de la dernière reconstruction, à plat. Les cellules pointent dedans par index. */
+	TArray<FHP_TargetHandle> Candidates;
+
+	/** Hachage spatial : cellule → indices dans `Candidates`. */
+	TMap<FIntPoint, TArray<int32>> CandidateCells;
+
+	/** Temps monde de la dernière reconstruction, pour dire l'âge de l'index. */
+	float LastRebuildTime = -1.f;
+
+	FTimerHandle IndexTimerHandle;
+
+	static FBenchCounters BenchCounters;
 
 	FTimerHandle SweepTimerHandle;
 

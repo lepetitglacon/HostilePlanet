@@ -268,8 +268,16 @@ private:
 	/** Temps monde du dernier tir effectif, base de calcul de GetReloadFraction. */
 	float LastFireTime = -1000.f;
 
-	/** Créature vivante la plus proche dans Range, avec ligne de vue. Null si aucune. */
+	/**
+	 * Créature vivante la plus proche dans Range, avec ligne de vue. Null si aucune.
+	 *
+	 * Depuis #107, les candidats viennent de `AHP_TargetingSubsystem` : une requête sur l'index
+	 * partagé au lieu d'un parcours du monde par tourelle.
+	 */
 	AFGCreature* AcquireTarget() const;
+
+	/** L'ancien chemin (parcours complet du monde), filet de sécurité si le ciblage partagé manque. */
+	AFGCreature* AcquireTargetByWorldScan() const;
 
 	/** Le tir est-il dégagé jusqu'à la créature ? */
 	bool HasLineOfSight(const FVector& From, const AFGCreature* Target) const;

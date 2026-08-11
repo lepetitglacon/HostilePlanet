@@ -31,9 +31,80 @@ static const FKey& HP_PanelToggleKey()
 	return EKeys::F7;
 }
 
+namespace
+{
+	/**
+	 * Le champ de saisie qui a le focus clavier, s'il est d'un type qu'on sait lire/écrire.
+	 * Match EXACT (un cast vers SEditableText depuis p.ex. SEditableTextBox planterait : l'un
+	 * CONTIENT l'autre, il n'en hérite pas). Les deux types ci-dessous sont ceux qu'on a
+	 * effectivement observés au log ; si un jour la boîte de chat en expose un troisième, il
+	 * faudra le lire avant de l'ajouter — pas le deviner.
+	 */
+	TSharedPtr<SWidget> FocusedEditableText(FSlateApplication& SlateApp, bool& bOutSingleLine)
+	{
+		const TSharedPtr<SWidget> Focused = SlateApp.GetKeyboardFocusedWidget();
+		if (!Focused.IsValid())
+		{
+			return nullptr;
+		}
+		const FName Type = Focused->GetType();
+		bOutSingleLine = (Type == TEXT("SEditableText"));
+		if (bOutSingleLine || Type == TEXT("SMultiLineEditableText"))
+		{
+			return Focused;
+		}
+		return nullptr;
+	}
+
+	FString ReadEditableText(const TSharedPtr<SWidget>& Widget, bool bSingleLine)
+	{
+		return bSingleLine
+			? StaticCastSharedPtr<SEditableText>(Widget)->GetText().ToString()
+			: StaticCastSharedPtr<SMultiLineEditableText>(Widget)->GetText().ToString();
+	}
+
+	void WriteEditableText(const TSharedPtr<SWidget>& Widget, bool bSingleLine, const FString& NewText)
+	{
+		const FText AsText = FText::FromString(NewText);
+		if (bSingleLine)
+		{
+			StaticCastSharedPtr<SEditableText>(Widget)->SetText(AsText);
+		}
+		else
+		{
+			StaticCastSharedPtr<SMultiLineEditableText>(Widget)->SetText(AsText);
+		}
+	}
+}
+
 FHP_ChatInputProcessor::FHP_ChatInputProcessor(UHP_ChatDevSubsystem* InOwner)
 	: Owner(InOwner)
 {
+}
+
+void FHP_ChatInputProcessor::Tick(const float DeltaTime, FSlateApplication& SlateApp, TSharedRef<ICursor> Cursor)
+{
+	// Le popup se pilote par SONDAGE et non par touche : le texte de la boîte change aussi par
+	// collage, effacement maintenu, etc. Lire l'état une fois par frame couvre tous les cas, et le
+	// popup ne se reconstruit que quand le contenu change réellement (voir FHP_CommandPopup::Show).
+	UHP_ChatDevSubsystem* Sub = Owner.Get();
+	if (!Sub)
+	{
+		return;
+	}
+
+	bool bSingle = false;
+	const TSharedPtr<SWidget> Focused = FocusedEditableText(SlateApp, bSingle);
+	if (!Focused.IsValid())
+	{
+		Sub->TickCommandPopup(false, FString(), FVector2D::ZeroVector);
+		return;
+	}
+
+	// Même compromis que pour l'historique : n'importe quel champ de saisie du jeu passe ici, mais
+	// seul un texte "/xxx" ouvre le popup — personne ne renomme un train en "/quelquechose".
+	Sub->TickCommandPopup(true, ReadEditableText(Focused, bSingle),
+		FVector2D(Focused->GetCachedGeometry().GetAbsolutePosition()));
 }
 
 bool FHP_ChatInputProcessor::HandleKeyDownEvent(FSlateApplication& SlateApp, const FKeyEvent& InKeyEvent)
@@ -58,9 +129,9 @@ bool FHP_ChatInputProcessor::HandleKeyDownEvent(FSlateApplication& SlateApp, con
 		return false;
 	}
 
-	if (Key != EKeys::Up && Key != EKeys::Down && Key != EKeys::Tab)
+	if (Key != EKeys::Up && Key != EKeys::Down && Key != EKeys::Tab && Key != EKeys::Escape)
 	{
-		return false; // on ne s'intéresse qu'à ces trois touches
+		return false; // on ne s'intéresse qu'à ces quatre touches
 	}
 
 	UHP_ChatDevSubsystem* Sub = Owner.Get();
@@ -70,48 +141,27 @@ bool FHP_ChatInputProcessor::HandleKeyDownEvent(FSlateApplication& SlateApp, con
 	}
 
 	// Le widget focus pendant la frappe est le SEditableText (mono-ligne) interne de la boîte de chat.
-	const TSharedPtr<SWidget> Focused = SlateApp.GetKeyboardFocusedWidget();
+	bool bSingle = false;
+	const TSharedPtr<SWidget> Focused = FocusedEditableText(SlateApp, bSingle);
 	if (!Focused.IsValid())
-	{
-		return false;
-	}
-
-	const FName Type = Focused->GetType();
-
-	// Match EXACT (un cast vers SEditableText depuis p.ex. SEditableTextBox planterait : l'un
-	// CONTIENT l'autre, il n'en hérite pas). Les deux types ci-dessous sont ceux qu'on a
-	// effectivement observés au log ; si un jour la boîte de chat en expose un troisième, il
-	// faudra le lire avant de l'ajouter — pas le deviner.
-	const bool bSingle = (Type == TEXT("SEditableText"));
-	const bool bMulti = (Type == TEXT("SMultiLineEditableText"));
-	if (!bSingle && !bMulti)
 	{
 		return false; // pas un champ de saisie -> on laisse passer
 	}
 
-	// Lecture / écriture du texte, en abstrayant mono-ligne vs multi-ligne.
-	auto ReadText = [&]() -> FString
-	{
-		return bSingle
-			? StaticCastSharedPtr<SEditableText>(Focused)->GetText().ToString()
-			: StaticCastSharedPtr<SMultiLineEditableText>(Focused)->GetText().ToString();
-	};
-	auto WriteText = [&](const FString& NewText)
-	{
-		const FText AsText = FText::FromString(NewText);
-		if (bSingle)
-		{
-			StaticCastSharedPtr<SEditableText>(Focused)->SetText(AsText);
-		}
-		else
-		{
-			StaticCastSharedPtr<SMultiLineEditableText>(Focused)->SetText(AsText);
-		}
-	};
+	const FString Current = ReadEditableText(Focused, bSingle);
 
-	const FString Current = ReadText();
+	// --- Échap : ferme le popup (le chat, lui, reste ouvert) ------------------------------
+	if (Key == EKeys::Escape)
+	{
+		if (Sub->IsCommandPopupOpen())
+		{
+			Sub->DismissCommandPopup();
+			return true; // consommé : le prochain Échap, popup fermé, fermera le chat normalement
+		}
+		return false;
+	}
 
-	// --- Tab : autocomplétion de commande -------------------------------------------------
+	// --- Tab : complète la commande surlignée du popup ------------------------------------
 	if (Key == EKeys::Tab)
 	{
 		// Ne touche pas aux autres champs de saisie : on n'agit que sur une commande "/...".
@@ -120,21 +170,29 @@ bool FHP_ChatInputProcessor::HandleKeyDownEvent(FSlateApplication& SlateApp, con
 			return false;
 		}
 
-		FString Completed;
-		TArray<FString> Candidates;
-		if (Sub->AutocompleteCommand(Current, Completed, Candidates))
+		FString Selected;
+		if (Sub->GetCommandPopupSelected(Selected))
 		{
-			WriteText(Completed);
-			if (Candidates.Num() > 1)
-			{
-				Sub->PrintLocalChatLine(FString::Printf(TEXT("Commandes : %s"), *FString::Join(Candidates, TEXT("  "))));
-			}
+			// L'espace final enchaîne sur les arguments ; le texte contenant un espace, le popup
+			// se ferme de lui-même au prochain Tick.
+			WriteEditableText(Focused, bSingle, FString::Printf(TEXT("/%s "), *Selected));
+		}
+		else
+		{
+			// Popup fermé par Échap (ou pas encore ouvert) : Tab le (r)ouvre au prochain Tick.
+			Sub->ReopenCommandPopup();
 		}
 		// On consomme Tab dans tous les cas (sinon Tab changerait le focus du widget).
 		return true;
 	}
 
-	// --- Haut / Bas : navigation dans l'historique ----------------------------------------
+	// --- Haut / Bas : sélection du popup s'il est ouvert, sinon historique ----------------
+	if (Sub->IsCommandPopupOpen())
+	{
+		Sub->MoveCommandPopupSelection(Key == EKeys::Up ? -1 : +1);
+		return true;
+	}
+
 	// Garde-fou : on n'intercepte que si la boîte est vide ou contient une commande "/...",
 	// pour ne pas détourner Haut/Bas dans un champ de renommage, une recherche, etc.
 	if (!Current.IsEmpty() && !Current.StartsWith(TEXT("/")))
@@ -149,7 +207,7 @@ bool FHP_ChatInputProcessor::HandleKeyDownEvent(FSlateApplication& SlateApp, con
 
 	if (bHandled)
 	{
-		WriteText(OutText);
+		WriteEditableText(Focused, bSingle, OutText);
 		return true;
 	}
 	return false;

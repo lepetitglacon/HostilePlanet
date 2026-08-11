@@ -29,7 +29,8 @@ public:
 	explicit FHP_ChatInputProcessor(UHP_ChatDevSubsystem* InOwner);
 
 	//~ IInputProcessor
-	virtual void Tick(const float DeltaTime, FSlateApplication& SlateApp, TSharedRef<ICursor> Cursor) override {}
+	/** Alimente le popup d'autocomplétion : lit le texte du chat à chaque frame (voir .cpp). */
+	virtual void Tick(const float DeltaTime, FSlateApplication& SlateApp, TSharedRef<ICursor> Cursor) override;
 	virtual bool HandleKeyDownEvent(FSlateApplication& SlateApp, const FKeyEvent& InKeyEvent) override;
 	virtual const TCHAR* GetDebugName() const override { return TEXT("HP_ChatInputProcessor"); }
 

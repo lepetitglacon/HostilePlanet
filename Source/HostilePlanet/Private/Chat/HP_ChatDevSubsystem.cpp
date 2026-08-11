@@ -1,9 +1,9 @@
 #include "Chat/HP_ChatDevSubsystem.h"
 
 #include "Chat/HP_ChatInputProcessor.h"
+#include "Chat/HP_CommandPopup.h"
 
 #include "FGPlayerController.h"
-#include "FGChatManager.h"
 #include "Command/ChatCommandLibrary.h"
 #include "Command/ChatCommandInstance.h"
 
@@ -53,6 +53,8 @@ void UHP_ChatDevSubsystem::Deinitialize()
 	}
 	InputProcessor.Reset();
 	bProcessorRegistered = false;
+
+	FHP_CommandPopup::Hide();
 
 	Super::Deinitialize();
 }
@@ -176,61 +178,19 @@ bool UHP_ChatDevSubsystem::NavigateNewer(const FString& CurrentText, FString& Ou
 }
 
 // ---------------------------------------------------------------------------------------------
-// Autocomplétion
+// Popup d'autocomplétion
 // ---------------------------------------------------------------------------------------------
 
-namespace
+void UHP_ChatDevSubsystem::GatherCommandCandidates(const FString& Token, TArray<FHP_ChatCommandCandidate>& Out) const
 {
-	/** Plus long préfixe commun (insensible à la casse) d'une liste de chaînes. */
-	FString LongestCommonPrefix(const TArray<FString>& Items)
-	{
-		if (Items.Num() == 0)
-		{
-			return FString();
-		}
-		FString Prefix = Items[0];
-		for (int32 i = 1; i < Items.Num(); ++i)
-		{
-			const FString& S = Items[i];
-			int32 j = 0;
-			const int32 Max = FMath::Min(Prefix.Len(), S.Len());
-			while (j < Max && FChar::ToLower(Prefix[j]) == FChar::ToLower(S[j]))
-			{
-				++j;
-			}
-			Prefix = Prefix.Left(j);
-			if (Prefix.IsEmpty())
-			{
-				break;
-			}
-		}
-		return Prefix;
-	}
-}
-
-bool UHP_ChatDevSubsystem::AutocompleteCommand(const FString& CurrentText, FString& OutCompleted, TArray<FString>& OutCandidates)
-{
-	if (!CurrentText.StartsWith(TEXT("/")))
-	{
-		return false;
-	}
-
-	// On ne complète que le NOM de commande (avant le premier espace).
-	const FString AfterSlash = CurrentText.RightChop(1);
-	if (AfterSlash.Contains(TEXT(" ")))
-	{
-		return false; // déjà en train de taper des arguments : rien à compléter pour l'instant
-	}
-	const FString Token = AfterSlash; // peut être vide -> liste toutes les commandes
-
 	AChatCommandSubsystem* Commands = AChatCommandSubsystem::Get(LocalPC.Get());
 	if (!Commands)
 	{
-		return false;
+		return;
 	}
 
-	// Rassemble tous les noms + alias qui commencent par le token tapé.
-	TArray<FString> Matches;
+	// Un candidat par nom OU alias qui matche : "/h" doit proposer "hist" même si le nom canonique
+	// de la commande est autre chose. L'usage affiché est celui de la commande porteuse.
 	for (AChatCommandInstance* Cmd : Commands->GetRegisteredCommands())
 	{
 		if (!Cmd)
@@ -239,10 +199,14 @@ bool UHP_ChatDevSubsystem::AutocompleteCommand(const FString& CurrentText, FStri
 		}
 		auto Consider = [&](const FString& Name)
 		{
-			if (!Name.IsEmpty() && Name.StartsWith(Token, ESearchCase::IgnoreCase))
+			if (Name.IsEmpty() || !Name.StartsWith(Token, ESearchCase::IgnoreCase))
 			{
-				Matches.AddUnique(Name);
+				return;
 			}
+			FHP_ChatCommandCandidate Candidate;
+			Candidate.Name = Name;
+			Candidate.Usage = Cmd->Usage.ToString();
+			Out.AddUnique(Candidate); // l'égalité ne porte que sur le nom (cf. operator==)
 		};
 		Consider(Cmd->CommandName);
 		for (const FString& Alias : Cmd->Aliases)
@@ -251,36 +215,118 @@ bool UHP_ChatDevSubsystem::AutocompleteCommand(const FString& CurrentText, FStri
 		}
 	}
 
-	if (Matches.Num() == 0)
+	Out.Sort([](const FHP_ChatCommandCandidate& A, const FHP_ChatCommandCandidate& B)
 	{
-		return false;
-	}
-
-	Matches.Sort();
-
-	if (Matches.Num() == 1)
-	{
-		// Complétion unique : on ajoute un espace pour enchaîner sur les arguments.
-		OutCompleted = FString::Printf(TEXT("/%s "), *Matches[0]);
-		return true;
-	}
-
-	// Plusieurs candidats : on complète jusqu'au plus long préfixe commun et on renvoie la liste.
-	OutCompleted = FString::Printf(TEXT("/%s"), *LongestCommonPrefix(Matches));
-	OutCandidates = MoveTemp(Matches);
-	return true;
+		return A.Name < B.Name;
+	});
 }
 
-void UHP_ChatDevSubsystem::PrintLocalChatLine(const FString& Line) const
+void UHP_ChatDevSubsystem::TickCommandPopup(bool bChatInputFocused, const FString& CurrentText, const FVector2D& InputTopLeftAbs)
 {
-	AFGChatManager* ChatManager = AFGChatManager::Get(LocalPC.Get());
-	if (!ChatManager)
+	// Le popup n'a de sens que pendant la frappe d'un NOM de commande : chat au focus, texte "/xxx"
+	// sans espace. Dès qu'on tape des arguments (ou qu'on ferme le chat), il disparaît.
+	if (!bChatInputFocused || !CurrentText.StartsWith(TEXT("/")))
 	{
+		CloseCommandPopup();
+		return;
+	}
+	const FString Token = CurrentText.RightChop(1);
+	if (Token.Contains(TEXT(" ")))
+	{
+		CloseCommandPopup();
 		return;
 	}
 
-	FChatMessageStruct Msg;
-	Msg.MessageText = FText::FromString(Line);
-	Msg.MessageType = EFGChatMessageType::CMT_SystemMessage;
-	ChatManager->AddChatMessageToReceived(Msg);
+	// Fermé par Échap : il le reste tant que le texte n'a pas changé.
+	if (bPopupDismissed)
+	{
+		if (Token == PopupDismissedToken)
+		{
+			return;
+		}
+		bPopupDismissed = false;
+	}
+
+	if (!bPopupOpen || Token != PopupToken)
+	{
+		// La sélection SUIT la commande surlignée quand la liste se refiltre : si "hist" était
+		// surligné et qu'il matche toujours, il reste surligné — pas de saut visuel en tapant.
+		FString PreviousSelected;
+		if (bPopupOpen && PopupEntries.IsValidIndex(PopupSelected))
+		{
+			PreviousSelected = PopupEntries[PopupSelected].Name;
+		}
+
+		PopupEntries.Reset();
+		GatherCommandCandidates(Token, PopupEntries);
+		if (PopupEntries.Num() == 0)
+		{
+			CloseCommandPopup();
+			return;
+		}
+
+		PopupToken = Token;
+		PopupSelected = 0;
+		if (!PreviousSelected.IsEmpty())
+		{
+			const int32 Found = PopupEntries.IndexOfByPredicate([&PreviousSelected](const FHP_ChatCommandCandidate& C)
+			{
+				return C.Name == PreviousSelected;
+			});
+			if (Found != INDEX_NONE)
+			{
+				PopupSelected = Found;
+			}
+		}
+		bPopupOpen = true;
+	}
+
+	FHP_CommandPopup::Show(PopupEntries, PopupSelected, InputTopLeftAbs);
+}
+
+void UHP_ChatDevSubsystem::MoveCommandPopupSelection(int32 Delta)
+{
+	if (!bPopupOpen || PopupEntries.Num() == 0)
+	{
+		return;
+	}
+	PopupSelected = (PopupSelected + Delta + PopupEntries.Num()) % PopupEntries.Num();
+	// Pas de Show() ici : le Tick du processor rafraîchit le popup à la frame suivante.
+}
+
+bool UHP_ChatDevSubsystem::GetCommandPopupSelected(FString& OutName) const
+{
+	if (!bPopupOpen || !PopupEntries.IsValidIndex(PopupSelected))
+	{
+		return false;
+	}
+	OutName = PopupEntries[PopupSelected].Name;
+	return true;
+}
+
+void UHP_ChatDevSubsystem::DismissCommandPopup()
+{
+	if (!bPopupOpen)
+	{
+		return;
+	}
+	PopupDismissedToken = PopupToken;
+	CloseCommandPopup();
+	bPopupDismissed = true; // APRÈS CloseCommandPopup, qui remet le drapeau à zéro
+}
+
+void UHP_ChatDevSubsystem::ReopenCommandPopup()
+{
+	// Il suffit d'oublier le renvoi d'Échap : le prochain Tick rouvrira le popup sur le texte courant.
+	bPopupDismissed = false;
+}
+
+void UHP_ChatDevSubsystem::CloseCommandPopup()
+{
+	bPopupOpen = false;
+	bPopupDismissed = false;
+	PopupToken.Reset();
+	PopupEntries.Reset();
+	PopupSelected = 0;
+	FHP_CommandPopup::Hide();
 }

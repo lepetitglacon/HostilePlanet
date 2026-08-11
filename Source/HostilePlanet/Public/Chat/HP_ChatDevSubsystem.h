@@ -7,11 +7,21 @@
 class AFGPlayerController;
 class FHP_ChatInputProcessor;
 
+/** Un candidat d'autocomplétion : un nom (ou alias) de commande et sa ligne d'usage. */
+struct FHP_ChatCommandCandidate
+{
+	FString Name;
+	FString Usage;
+
+	bool operator==(const FHP_ChatCommandCandidate& Other) const { return Name == Other.Name; }
+};
+
 /**
  * Outil de DEV : donne au chat du jeu un confort "terminal".
  *
  *  - Historique des commandes envoyées, rappelable avec Haut / Bas (comme un shell).
- *  - Autocomplétion des commandes de chat avec Tab (lit le registre SML vivant, zéro hardcode).
+ *  - Popup d'autocomplétion : taper "/" ouvre la liste des commandes qui matchent (lue dans le
+ *    registre SML vivant, zéro hardcode), Haut/Bas surligne, Tab complète, Échap ferme.
  *
  * Pourquoi un UGameInstanceSubsystem (et pas un Blueprint) : le jeu n'expose AUCUNE classe C++
  * pour le widget de saisie du chat (c'est un widget Blueprint piloté par le HUD). On contourne
@@ -57,24 +67,40 @@ public:
 	/** Sort du mode navigation (appelé quand un message est envoyé). */
 	void ResetNavigation();
 
-	// --- Autocomplétion (appelée par l'input processor) ---------------------
+	// --- Popup d'autocomplétion (piloté par l'input processor) ---------------
 
 	/**
-	 * Complète un "/xxx" en cours de frappe à partir du registre de commandes SML.
-	 * @param CurrentText   Texte courant de la boîte (doit commencer par "/").
-	 * @param OutCompleted  Texte complété à réinjecter.
-	 * @param OutCandidates Si plusieurs commandes matchent, la liste (pour l'afficher au joueur).
-	 * @return true si OutCompleted a été rempli.
+	 * Appelé à CHAQUE frame par le Tick du processor : décide si le popup doit être visible et
+	 * avec quel contenu, à partir du texte courant de la boîte de chat.
+	 * @param bChatInputFocused  false = le chat n'a pas le focus (popup fermé).
+	 * @param CurrentText        Texte courant de la boîte.
+	 * @param InputTopLeftAbs    Coin haut-gauche de la boîte, en coordonnées absolues Slate.
 	 */
-	bool AutocompleteCommand(const FString& CurrentText, FString& OutCompleted, TArray<FString>& OutCandidates);
+	void TickCommandPopup(bool bChatInputFocused, const FString& CurrentText, const FVector2D& InputTopLeftAbs);
 
-	/** Affiche localement une ligne d'info dans le chat (liste des candidats d'autocomplétion). */
-	void PrintLocalChatLine(const FString& Line) const;
+	bool IsCommandPopupOpen() const { return bPopupOpen; }
+
+	/** Haut/Bas quand le popup est ouvert : déplace la sélection (avec bouclage). */
+	void MoveCommandPopupSelection(int32 Delta);
+
+	/** Nom de la commande surlignée. false si le popup est fermé. */
+	bool GetCommandPopupSelected(FString& OutName) const;
+
+	/** Échap : ferme le popup jusqu'à ce que le texte change (ou qu'un Tab le rouvre). */
+	void DismissCommandPopup();
+
+	/** Tab quand le popup a été fermé par Échap : le rouvre sur le texte courant. */
+	void ReopenCommandPopup();
 
 private:
 	void OnPlayerControllerBegunPlay(AFGPlayerController* PC);
 	void OnChatMessageEntered(const FString& Message, bool& bShouldSend);
 	void EnsureInputProcessorRegistered();
+
+	/** Candidats du registre SML dont le nom (ou un alias) commence par Token. Triés. */
+	void GatherCommandCandidates(const FString& Token, TArray<FHP_ChatCommandCandidate>& Out) const;
+
+	void CloseCommandPopup();
 
 	/** Historique persistant en mémoire pour la session. */
 	UPROPERTY()
@@ -88,6 +114,23 @@ private:
 
 	/** Dernier PlayerController local vu (pour résoudre le monde côté autocomplétion). */
 	TWeakObjectPtr<AFGPlayerController> LocalPC;
+
+	// --- État du popup d'autocomplétion --------------------------------------
+
+	/** Candidats affichés, dans l'ordre du popup. */
+	TArray<FHP_ChatCommandCandidate> PopupEntries;
+
+	/** Index surligné dans PopupEntries. */
+	int32 PopupSelected = 0;
+
+	/** Token (texte après le "/") pour lequel PopupEntries a été calculé. */
+	FString PopupToken;
+
+	bool bPopupOpen = false;
+
+	/** Échap : le popup reste fermé tant que le token n'a pas changé. */
+	bool bPopupDismissed = false;
+	FString PopupDismissedToken;
 
 	FDelegateHandle PCBegunPlayHandle;
 	TSharedPtr<FHP_ChatInputProcessor> InputProcessor;

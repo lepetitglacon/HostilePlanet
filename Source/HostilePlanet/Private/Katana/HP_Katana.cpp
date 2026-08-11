@@ -27,11 +27,11 @@ AHP_Katana::AHP_Katana()
 	// --- Le coup mk1 : même mécanique que le Basher (9 dégâts / 400 / 64), mais LARGE ---
 	mAttackDistance = 450.f;
 	mAttackSweepRadius = 150.f;
-	// Cadence retendue après test (le 0.32/0.7/0.75 du Basher donnait « un coup par
-	// seconde » au ressenti) : enchaînement rapide, large fenêtre de combo, reprise courte.
-	mSecondSwingMinDelay = 0.22f;
-	mSecondSwingMaxDelay = 1.0f;
-	mSecondSwingUseCoolDown = 0.5f;
+	// UNE attaque, cooldown fixe (AttackCooldown) : la fenêtre du second coup de la base
+	// est rendue VIDE (max < min) pour que son état interne ne déclenche jamais de stinger.
+	mSecondSwingMinDelay = 10.f;
+	mSecondSwingMaxDelay = 0.f;
+	mSecondSwingUseCoolDown = 0.f;
 
 	// mDamageTypes est private dans la base -> Friend (Config/AccessTransformers.ini).
 	// Instance native de secours ; au BeginPlay elle est remplacée par la classe de dégâts
@@ -42,10 +42,9 @@ AHP_Katana::AHP_Katana()
 	mDamageTypes.Add(FallbackDamage);
 
 	// --- Montages de swing, routés 1P/3P par PlayWeightedEquipmentMontage ---
-	// Premier coup FIXE (le coup tranché du Basher), second coup TIRÉ AU SORT parmi
-	// cinq variantes — Right_02 du Basher + les quatre coups du combo du Zapper
-	// (ShockShankAttack_01..04, animations de BRAS du dossier FirstPerson ; celles du
-	// dossier de l'arme animent le squelette du Basher, testé et écarté). Pondération
+	// UNE attaque : chaque coup TIRE AU SORT parmi six tranchés — les deux du Basher +
+	// les quatre du combo du Zapper (animations de BRAS du dossier FirstPerson ; celles
+	// du dossier de l'arme animent le squelette du Basher, testé et écarté). Pondération
 	// égale : c'est le rôle natif de la liste (le vanilla fait pareil). Pas le stinger :
 	// l'uppercut qui part du bas casse le rythme d'un katana.
 	static ConstructorHelpers::FObjectFinder<UAnimMontage> Attack1P_A(
@@ -90,7 +89,7 @@ AHP_Katana::AHP_Katana()
 		// 3P : on alterne les deux tranchés troisième personne disponibles.
 		UAnimMontage* Montage3P = (i % 2 == 0) ? Attack3P_B.Object : Attack3P_A.Object;
 		if (Montage3P) { Swing.Montage_3P = Montage3P; }
-		SecondSwingMontages.Montages.Add(Swing);
+		FirstSwingMontages.Montages.Add(Swing); // un seul pool : chaque coup pioche dedans
 	}
 
 	// --- La lame visible ---
@@ -174,10 +173,15 @@ void AHP_Katana::Multicast_PlaySwingEffects_Implementation(bool secondSwing)
 {
 	Super::Multicast_PlaySwingEffects_Implementation(secondSwing);
 
+	// Un seul pool : chaque coup pioche une variante, quel que soit le flag de la base
+	// (sa fenêtre de second coup est neutralisée dans le constructeur).
 	FFGWeightedEquipmentMontage PickedMontage;
-	PlayWeightedEquipmentMontage(secondSwing ? SecondSwingMontages : FirstSwingMontages, PickedMontage);
+	PlayWeightedEquipmentMontage(FirstSwingMontages, PickedMontage);
 
-	UAkAudioEvent* Sound = secondSwing && SecondSwingSound ? SecondSwingSound.Get() : SwingSound.Get();
+	// Les deux events en alternance : rejouer le même trop vite se fait couper par son
+	// limiteur d'instances Wwise.
+	UAkAudioEvent* Sound = bNextSoundIsSecond && SecondSwingSound ? SecondSwingSound.Get() : SwingSound.Get();
+	bNextSoundIsSecond = !bNextSoundIsSecond;
 	if (Sound)
 	{
 		UAkGameplayStatics::PostAkEventAtLocation(GetWorld(), Sound, GetActorLocation(), GetActorRotation());
@@ -204,30 +208,16 @@ void AHP_Katana::SetGripRotation(const FRotator& NewRotation)
 
 void AHP_Katana::HandleDefaultEquipmentActionEvent(EDefaultEquipmentAction action, EDefaultEquipmentActionEvent actionEvent)
 {
-	// CADENCE : le clic est ignoré tant que l'animation n'a pas repris la main. Sans ce
-	// garde-fou, dégâts et salves partent à la vitesse de la souris alors que les bras ne
-	// jouent que deux coups. Fenêtres = celles de la base (min/maxDelay, cooldown), pour
-	// que notre compteur et son état interne racontent la même histoire.
+	// CADENCE : une attaque, cooldown fixe. Le clic pendant le cooldown n'existe pas —
+	// sans ce garde-fou, dégâts et salves partiraient à la vitesse de la souris.
 	if (action == EDefaultEquipmentAction::PrimaryFire && actionEvent == EDefaultEquipmentActionEvent::Pressed)
 	{
 		const float Now = GetWorld() ? GetWorld()->GetTimeSeconds() : 0.f;
 		if (Now < NextAllowedSwingTime)
 		{
-			return; // trop tôt : le clic n'existe pas
+			return;
 		}
-		if (ComboIndex == 0 || Now > ComboDeadline)
-		{
-			// Premier coup (ou combo expiré) : le second est permis dans [min, max].
-			ComboIndex = 1;
-			NextAllowedSwingTime = Now + mSecondSwingMinDelay;
-			ComboDeadline = Now + mSecondSwingMaxDelay;
-		}
-		else
-		{
-			// Second coup : le combo est fini, place au cooldown.
-			ComboIndex = 0;
-			NextAllowedSwingTime = Now + mSecondSwingUseCoolDown;
-		}
+		NextAllowedSwingTime = Now + AttackCooldown;
 	}
 
 	// La base gère tout le coup de mêlée (swing, balayage, dégâts).
@@ -270,19 +260,6 @@ void AHP_Katana::SpawnSlashWave()
 	{
 		Wave->Init(Controller, WaveRange, WaveSpeed + VelocityBoost, WaveDamage, WaveHalfWidth);
 	}
-}
-
-void AHP_Katana::SetSecondSwingMontage1P(UAnimMontage* Montage)
-{
-	if (SecondSwingMontages.Montages.Num() == 0)
-	{
-		SecondSwingMontages.Montages.AddDefaulted();
-		SecondSwingMontages.Montages[0].Weight = 1.f;
-	}
-	// Épingler un montage remplace tout le pool aléatoire : le cheat sert à isoler UNE
-	// animation pour la juger. Rééquiper l'arme restaure le pool par défaut.
-	SecondSwingMontages.Montages.SetNum(1);
-	SecondSwingMontages.Montages[0].Montage_1P = Montage;
 }
 
 void AHP_Katana::SetFirstSwingMontage1P(UAnimMontage* Montage)

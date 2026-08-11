@@ -44,7 +44,8 @@ AHP_KatanaCommand::AHP_KatanaCommand()
 	Usage = FText::FromString(TEXT(
 		"/katana wave [portee] [vitesse] [degats] [demi_largeur] - tire une onde de coupe\n"
 		"/katana salve [on|off] - le coup de l'arme equipee lance (ou non) une onde\n"
-		"/katana anim [0..4] - choisit le montage du 2e coup (teste en jeu)\n"
+		"/katana anim [0..6] - epingle une animation d'attaque (teste en jeu)\n"
+		"/katana cd [secondes] - lit/regle le cooldown fixe entre deux coups\n"
 		"/katana grip - lit le calage du mesh ; grip offset X Y Z | grip rot P Y R le regle"));
 	MinNumberOfArguments = 1;
 	bOnlyUsableByPlayer = true;
@@ -139,17 +140,14 @@ EExecutionStatus AHP_KatanaCommand::ExecuteCommand_Implementation(UCommandSender
 			return EExecutionStatus::UNCOMPLETED;
 		}
 		constexpr int32 CandidateCount = UE_ARRAY_COUNT(GSwingCandidates);
-		// /katana anim <i> -> 2e coup ; /katana anim first <i> -> 1er coup
-		const bool bFirstSwing = Arguments.Num() >= 2 && Arguments[1].Equals(TEXT("first"), ESearchCase::IgnoreCase);
-		const int32 IndexArg = bFirstSwing ? 2 : 1;
-		if (Arguments.Num() <= IndexArg)
+		if (Arguments.Num() < 2)
 		{
 			Sender->SendChatMessage(FString::Printf(
-				TEXT("/katana anim [first] <0..%d> : 0=Right_02, 1=coup A (defaut 1er), 2-5=ShockShank 01-04, 6=stinger."),
+				TEXT("/katana anim <0..%d> : epingle UNE animation (0=Right_02, 1=coup A, 2-5=ShockShank 01-04, 6=stinger). Reequiper restaure le pool aleatoire."),
 				CandidateCount - 1), FLinearColor::Yellow);
 			return EExecutionStatus::COMPLETED;
 		}
-		const int32 Index = FCString::Atoi(*Arguments[IndexArg]);
+		const int32 Index = FCString::Atoi(*Arguments[1]);
 		if (Index < 0 || Index >= CandidateCount)
 		{
 			Sender->SendChatMessage(FString::Printf(TEXT("Index hors bornes (0..%d)."), CandidateCount - 1), FLinearColor::Red);
@@ -161,17 +159,27 @@ EExecutionStatus AHP_KatanaCommand::ExecuteCommand_Implementation(UCommandSender
 			Sender->SendChatMessage(FString::Printf(TEXT("Montage %d introuvable en jeu."), Index), FLinearColor::Red);
 			return EExecutionStatus::UNCOMPLETED;
 		}
-		if (bFirstSwing)
+		Katana->SetFirstSwingMontage1P(Montage);
+		Sender->SendChatMessage(
+			FString::Printf(TEXT("Attaque epinglee -> [%d] %s. Dis a Claude lesquelles garder dans le pool."),
+				Index, *Montage->GetName()),
+			FLinearColor::Green);
+		return EExecutionStatus::COMPLETED;
+	}
+
+	if (Arguments[0].Equals(TEXT("cd"), ESearchCase::IgnoreCase))
+	{
+		if (!Katana)
 		{
-			Katana->SetFirstSwingMontage1P(Montage);
+			Sender->SendChatMessage(TEXT("Aucun katana en main."), FLinearColor::Red);
+			return EExecutionStatus::UNCOMPLETED;
 		}
-		else
+		if (Arguments.Num() >= 2)
 		{
-			Katana->SetSecondSwingMontage1P(Montage);
+			Katana->AttackCooldown = FMath::Clamp(FCString::Atof(*Arguments[1]), 0.05f, 10.f);
 		}
 		Sender->SendChatMessage(
-			FString::Printf(TEXT("%s coup -> [%d] %s. Teste le combo, dis a Claude lesquels garder."),
-				bFirstSwing ? TEXT("1er") : TEXT("2e"), Index, *Montage->GetName()),
+			FString::Printf(TEXT("Cooldown d'attaque : %.2f s. A figer dans AHP_Katana une fois cale."), Katana->AttackCooldown),
 			FLinearColor::Green);
 		return EExecutionStatus::COMPLETED;
 	}

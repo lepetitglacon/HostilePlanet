@@ -42,15 +42,18 @@ public:
 	FVector GetGripOffset() const { return GripOffset; }
 	FRotator GetGripRotation() const { return GripRotation; }
 
-	/** Cheat /katana anim : remplace le montage 1P d'un coup, pour choisir en jeu
-	 *  celui qui part de gauche à droite au lieu de deviner sur le nom des assets. */
-	void SetSecondSwingMontage1P(class UAnimMontage* Montage);
+	/** Cheat /katana anim : épingle UN montage 1P (remplace le pool aléatoire), pour
+	 *  juger une animation isolément. Rééquiper l'arme restaure le pool. */
 	void SetFirstSwingMontage1P(class UAnimMontage* Montage);
 
 	/** Dégâts du coup de mêlée (référence : Zapper 5, Basher 9). Appliqués au BeginPlay
 	 *  sur l'instance de type de dégâts (énergie vanilla). */
 	UPROPERTY(EditDefaultsOnly, Category = "HostilePlanet|Katana")
 	float MeleeDamage = 7.f;
+
+	/** Cooldown fixe entre deux coups (s). Réglable en jeu : /katana cd <secondes>. */
+	UPROPERTY(EditDefaultsOnly, Category = "HostilePlanet|Katana")
+	float AttackCooldown = 0.6f;
 
 	/** mk2/mk3 : chaque coup lance une onde de coupe. false sur le mk1. */
 	UPROPERTY(EditDefaultsOnly, Category = "HostilePlanet|Katana|Salve")
@@ -77,13 +80,9 @@ protected:
 	 *  Basher vanilla joue ses montages — lui depuis son Blueprint, nous depuis le C++. */
 	virtual void Multicast_PlaySwingEffects_Implementation(bool secondSwing) override;
 
-	/** Montages du coup normal (les assets du Basher, routés 1P/3P par la base). */
+	/** Le pool d'attaques : chaque coup tire au sort une variante (routage 1P/3P natif). */
 	UPROPERTY(EditDefaultsOnly, Category = "HostilePlanet|Katana|Anim")
 	FFGWeightedEquipmentMontageArray FirstSwingMontages;
-
-	/** Montages du second coup (le stinger du Basher). */
-	UPROPERTY(EditDefaultsOnly, Category = "HostilePlanet|Katana|Anim")
-	FFGWeightedEquipmentMontageArray SecondSwingMontages;
 
 private:
 	/** Lance une onde de coupe depuis la pointe de la lame (os WaveSocket). */
@@ -107,16 +106,13 @@ private:
 	UPROPERTY(EditDefaultsOnly, Category = "HostilePlanet|Katana")
 	FRotator GripRotation = FRotator(90.f, 0.f, 0.f);
 
-	/** Cadence : les clics pendant l'animation sont IGNORÉS. Deux coups rapprochés
-	 *  (min/maxDelay de la base) puis le cooldown — sinon dégâts et salves se spamment
-	 *  plus vite que les bras ne bougent. */
+	/** Cadence : les clics pendant le cooldown sont IGNORÉS. UNE attaque, cooldown fixe —
+	 *  le système de second coup du Basher est neutralisé (décision du 2026-08-11). */
 	float NextAllowedSwingTime = 0.f;
 
-	/** Échéance du second coup : passé ce temps, le prochain clic redevient un premier coup. */
-	float ComboDeadline = 0.f;
-
-	/** 0 = le prochain coup accepté est un premier coup, 1 = un second coup. */
-	int32 ComboIndex = 0;
+	/** Alternance des deux events sonores : le même event Wwise rejoué trop vite se fait
+	 *  couper par son limiteur d'instances. */
+	bool bNextSoundIsSecond = false;
 
 	/** Son de coupe (placeholder : la décharge du stun rebar — les montages vanilla du
 	 *  Basher sont muets chez nous, leurs sons ne passent pas par leurs notifies). */

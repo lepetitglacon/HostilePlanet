@@ -5,13 +5,15 @@
 #include "HP_KatanaCommand.generated.h"
 
 /**
- * Cheat du chantier katana : pilote l'onde de coupe SANS posséder l'arme,
- * pour valider la mécanique isolément avant de la brancher sur l'équipement.
+ * Cheats du chantier katana.
  *
- * Usage en jeu :  /katana wave [portee_cm] [vitesse_cm_s] [degats] [demi_largeur_cm]
- *   ex : /katana wave                    -> défauts (10 m, 2500 cm/s, 9 dégâts, 150 cm)
- *        /katana wave 500 2500 9 100    -> la future salve du mk2
- *        /katana wave 1000 2500 50 200  -> mk3 qui one-shot les hogs, pour voir la trouée
+ *   /katana wave [portee_cm] [vitesse_cm_s] [degats] [demi_largeur_cm]
+ *       l'onde de coupe nue, sans posséder l'arme.
+ *       ex : /katana wave 1000 2500 50 200 -> mk3 qui one-shot les hogs
+ *   /katana salve [on|off]
+ *       le coup du katana ÉQUIPÉ lance (ou non) une onde — le futur mk2, testable avant lui.
+ *   /katana grip [offset X Y Z | rot P Y R]
+ *       cale le mesh dans la main, valeurs à figer ensuite dans AHP_Katana.
  */
 UCLASS()
 class HOSTILEPLANET_API AHP_KatanaCommand : public AChatCommandInstance

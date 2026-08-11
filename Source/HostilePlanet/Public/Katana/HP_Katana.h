@@ -1,0 +1,85 @@
+#pragma once
+
+#include "CoreMinimal.h"
+#include "Equipment/FGEquipmentStunSpear.h"
+#include "HP_Katana.generated.h"
+
+class USkeletalMesh;
+class USkeletalMeshComponent;
+
+/**
+ * LE KATANA (mk1) : l'arme de mêlée AOE du mod.
+ *
+ * Hérite d'AFGEquipmentStunSpear — la classe C++ du Xeno-Basher (attention au piège de
+ * nommage : en interne, StunSpear = le Basher et ShockShank = le Zapper). On récupère
+ * gratuitement toute la mécanique de coup : l'entrée clic, le balayage devant le joueur
+ * (mAttackDistance × mAttackSweepRadius), l'application des mDamageTypes aux touches, et
+ * la tenue de l'arme (mArmAnimation = AE_StunSpear, posé par le constructeur de la base).
+ *
+ * Ce que le mk1 change : un balayage BEAUCOUP plus large (150 cm de demi-largeur contre
+ * 64 au Basher) — c'est ça, « l'AOE de mêlée » — et son propre mesh (Blender,
+ * docs/recette_katana_blender_ue5.md).
+ *
+ * mk2/mk3 : la même classe avec bLaunchWave = true — chaque coup lance en plus une onde
+ * de coupe (AHP_SlashWave) depuis l'os WaveSocket de la lame. Les réglages sont déjà là,
+ * pilotables par /katana salve pour tester avant que les sous-classes existent.
+ *
+ * mDamageTypes est private dans la base → Friend via Config/AccessTransformers.ini.
+ */
+UCLASS()
+class HOSTILEPLANET_API AHP_Katana : public AFGEquipmentStunSpear
+{
+	GENERATED_BODY()
+
+public:
+	AHP_Katana();
+
+	virtual void BeginPlay() override;
+
+	/** Recale le mesh dans la main, en jeu (/katana grip offset). */
+	void SetGripOffset(const FVector& NewOffset);
+	void SetGripRotation(const FRotator& NewRotation);
+	FVector GetGripOffset() const { return GripOffset; }
+	FRotator GetGripRotation() const { return GripRotation; }
+
+	/** mk2/mk3 : chaque coup lance une onde de coupe. false sur le mk1. */
+	UPROPERTY(EditDefaultsOnly, Category = "HostilePlanet|Katana|Salve")
+	bool bLaunchWave = false;
+
+	/** Portée de l'onde (cm). mk2 = 500, mk3 = 1000. */
+	UPROPERTY(EditDefaultsOnly, Category = "HostilePlanet|Katana|Salve")
+	float WaveRange = 500.f;
+
+	UPROPERTY(EditDefaultsOnly, Category = "HostilePlanet|Katana|Salve")
+	float WaveSpeed = 2500.f;
+
+	UPROPERTY(EditDefaultsOnly, Category = "HostilePlanet|Katana|Salve")
+	float WaveDamage = 9.f;
+
+	/** Demi-largeur de l'onde (cm). mk2 ~100, mk3 ~200. */
+	UPROPERTY(EditDefaultsOnly, Category = "HostilePlanet|Katana|Salve")
+	float WaveHalfWidth = 100.f;
+
+protected:
+	virtual void HandleDefaultEquipmentActionEvent(EDefaultEquipmentAction action, EDefaultEquipmentActionEvent actionEvent) override;
+
+private:
+	/** Lance une onde de coupe depuis la pointe de la lame (os WaveSocket). */
+	void SpawnSlashWave();
+
+	/** La lame visible — SKELETAL, comme tout équipement en main (un static est invisible). */
+	UPROPERTY(VisibleDefaultsOnly, Category = "HostilePlanet|Katana")
+	TObjectPtr<USkeletalMeshComponent> KatanaMeshComponent;
+
+	/** Le mesh custom, chargé au BeginPlay (même pattern que le fusil de précision). */
+	UPROPERTY(EditDefaultsOnly, Category = "HostilePlanet|Katana")
+	TSoftObjectPtr<USkeletalMesh> WeaponMeshAsset;
+
+	/** Calage du mesh dans la main : AE_StunSpear pose la main pour le Basher vanilla,
+	 *  pas pour notre géométrie. Réglé en jeu puis figé ici. */
+	UPROPERTY(EditDefaultsOnly, Category = "HostilePlanet|Katana")
+	FVector GripOffset = FVector::ZeroVector;
+
+	UPROPERTY(EditDefaultsOnly, Category = "HostilePlanet|Katana")
+	FRotator GripRotation = FRotator::ZeroRotator;
+};

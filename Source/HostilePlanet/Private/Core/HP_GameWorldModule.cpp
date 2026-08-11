@@ -27,6 +27,7 @@
 #include "Narrative/HP_VoiceSubsystem.h"
 #include "Scanner/HP_RadarCommand.h"
 #include "Katana/HP_KatanaCommand.h"
+#include "Katana/HP_KatanaSchematic.h"
 
 UHP_GameWorldModule::UHP_GameWorldModule()
 {
@@ -67,6 +68,7 @@ UHP_GameWorldModule::UHP_GameWorldModule()
 	mSchematics.Add(UHP_MaintenanceKitSchematic::StaticClass());
 	mSchematics.Add(UHP_MaintenanceStationSchematic::StaticClass()); // #60 : le poste de maintenance
 	mSchematics.Add(UHP_RepairToolSchematic::StaticClass()); // #45 : l'outil de reparation a main
+	mSchematics.Add(UHP_KatanaSchematic::StaticClass()); // katana mk1 : l'arme de melee AOE (chaine auto Schematic -> Recipe -> Descriptor)
 
 	// Subsystem persistant (AModSubsystem + IFGSaveInterface) : SML le spawn/restaure par nom.
 	// C'est ce qui fait survivre la valeur de Threat à un save/load.

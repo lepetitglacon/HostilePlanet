@@ -963,6 +963,18 @@ private:
 	 */
 	void SnapGroupToPathStart(FHP_CreatureGroup& Group) const;
 
+	/** Le spawner d'un nid, retrouvé depuis sa clé stable. Null si le nid n'est pas chargé. */
+	class AFGCreatureSpawner* FindSpawnerForNestKey(FName NestKey) const;
+
+	/** Fait du nid source un invoker navmesh le temps de son assaut : sans tuiles, pas de chemin. */
+	void SetAssaultInvoker(FName AssaultKey, FName SourceNestKey);
+
+	/** Rend les invokers des assauts qui n'existent plus. Balayage, pas libération par appelant. */
+	void SweepAssaultInvokers();
+
+	/** Nid source → invoker allumé, par assaut vivant. Runtime pur : rien à sauvegarder. */
+	TMap<FName, TWeakObjectPtr<class AFGCreatureSpawner>> AssaultInvokers;
+
 	/** Consomme les waypoints passés (2D, rayon large) — `Group.Position` doit être à jour. */
 	void AdvanceApproachWaypoint(FHP_CreatureGroup& Group) const;
 

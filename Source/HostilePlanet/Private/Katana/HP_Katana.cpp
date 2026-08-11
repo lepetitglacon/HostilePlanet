@@ -257,3 +257,16 @@ void AHP_Katana::SetSecondSwingMontage1P(UAnimMontage* Montage)
 	}
 	SecondSwingMontages.Montages[0].Montage_1P = Montage;
 }
+
+void AHP_Katana::SetFirstSwingMontage1P(UAnimMontage* Montage)
+{
+	if (FirstSwingMontages.Montages.Num() == 0)
+	{
+		FirstSwingMontages.Montages.AddDefaulted();
+		FirstSwingMontages.Montages[0].Weight = 1.f;
+	}
+	// Une seule variante pendant la calibration : les entrées surnuméraires fausseraient
+	// le test (le jeu tire au poids parmi elles).
+	FirstSwingMontages.Montages.SetNum(1);
+	FirstSwingMontages.Montages[0].Montage_1P = Montage;
+}

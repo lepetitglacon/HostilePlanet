@@ -42,9 +42,10 @@ public:
 	FVector GetGripOffset() const { return GripOffset; }
 	FRotator GetGripRotation() const { return GripRotation; }
 
-	/** Cheat /katana anim : remplace le montage 1P du second coup, pour choisir en jeu
+	/** Cheat /katana anim : remplace le montage 1P d'un coup, pour choisir en jeu
 	 *  celui qui part de gauche à droite au lieu de deviner sur le nom des assets. */
 	void SetSecondSwingMontage1P(class UAnimMontage* Montage);
+	void SetFirstSwingMontage1P(class UAnimMontage* Montage);
 
 	/** Dégâts du coup de mêlée (référence : Zapper 5, Basher 9). Appliqués au BeginPlay
 	 *  sur l'instance de type de dégâts (énergie vanilla). */

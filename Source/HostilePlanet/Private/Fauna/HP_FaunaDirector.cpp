@@ -29,6 +29,7 @@
 #include "Components/SkeletalMeshComponent.h"
 #include "Components/LineBatchComponent.h" // calque du corridor (/wave debug) — DrawDebug* est mort en Shipping
 #include "NavigationSystem.h" // corridor d'approche des assauts : l'appel navmesh unique
+#include "NavigationData.h"   // FPathFindingQuery/Result : router sur LA navmesh de l'espèce
 #include "FGPlayerController.h" // Server_SpawnAttentionPingActor : le vrai ping du jeu
 #include "GameFramework/Controller.h" // possession/dépossession des mobs Vanilla
 #include "GameFramework/PlayerController.h" // positions des joueurs pour les fenêtres
@@ -401,6 +402,17 @@ void AHP_FaunaDirector::EndPlay(const EEndPlayReason::Type EndPlayReason)
 	// une coupure survivrait à la partie et étoufferait la faune dès le chargement de la suivante,
 	// avant même qu'un director existe pour le dire.
 	SetVanillaSpawnEnabled(true);
+
+	// Même raison pour les invokers : on a allumé une génération de tuiles sur des spawners DU JEU.
+	// Vider la table suffit à ce que le balayage n'y revienne plus, mais il faut rendre l'état.
+	for (const TPair<FName, TWeakObjectPtr<AFGCreatureSpawner>>& Pair : AssaultInvokers)
+	{
+		if (AFGCreatureSpawner* Spawner = Pair.Value.Get())
+		{
+			Spawner->RegisterAsNavigationInvoker(false);
+		}
+	}
+	AssaultInvokers.Empty();
 
 	if (UWorld* World = GetWorld())
 	{
@@ -1712,9 +1724,15 @@ int32 AHP_FaunaDirector::LaunchAssault(FName SourceNestKey, const FVector& Origi
 		Assault.Mobs.Add(MakeMobRecord(Species));
 	}
 
-	// Le corridor d'approche se tente dès le DÉPART : le nid est un invoker navmesh, le chemin
-	// rendu couvre donc au moins la sortie du nid — l'assaut part par un chemin praticable au lieu
-	// de traverser la géométrie. Échec (nid dans une cellule déchargée) = pas grave : la fenêtre
+	// ⚠️ L'INVOKER D'ABORD, LE CHEMIN ENSUITE. Le commentaire d'origine affirmait « le nid est un
+	// invoker navmesh » — il ne l'était pas : rien ne l'avait jamais allumé. On le fait maintenant,
+	// et AVANT de calculer, pour que la demande de tuiles soit déjà partie. Les tuiles n'arrivent
+	// pas dans la même frame ; c'est le recalcul à 0,5 Hz qui récoltera le vrai corridor.
+	SetAssaultInvoker(Assault.Key, SourceNestKey);
+
+	// Le corridor d'approche se tente dès le DÉPART : le chemin rendu couvre au moins la sortie du
+	// nid — l'assaut part par un chemin praticable au lieu de traverser la géométrie. Échec (nid
+	// dans une cellule déchargée, tuiles pas encore générées) = pas grave : la fenêtre
 	// d'instanciation recalculera à l'approche, là où ça se voit.
 	ComputeApproachPath(Assault);
 
@@ -1917,6 +1935,7 @@ void AHP_FaunaDirector::AssaultTick(float DeltaSeconds)
 		}
 	}
 
+	SweepAssaultInvokers();
 	AutoAssaultTick();
 	UpdateWaveBanner();
 }
@@ -2457,6 +2476,89 @@ bool AHP_FaunaDirector::RemoveResidentGroup(FName NestKey)
 // matérialisation, boids — suit ses waypoints. Effet gameplay recherché : l'axe d'approche devient
 // stable et lisible (« ils passent par le défilé nord ») — c'est là qu'on pose ses tourelles.
 
+AFGCreatureSpawner* AHP_FaunaDirector::FindSpawnerForNestKey(FName NestKey) const
+{
+	if (NestKey.IsNone())
+	{
+		return nullptr;
+	}
+
+	// On remonte le registre des nids plutôt que de garder une table clé→spawner : les nids vont et
+	// viennent avec le world partition, et une table à maintenir finirait par mentir. Une centaine
+	// d'entrées parcourues une fois par assaut, c'est gratuit.
+	for (const TWeakObjectPtr<UHP_NestComponent>& Weak : UHP_NestComponent::GetAll())
+	{
+		const UHP_NestComponent* Nest = Weak.Get();
+		if (IsValid(Nest) && AHP_NestDirector::MakeNestKey(Nest->GetOwner()) == NestKey)
+		{
+			return Nest->GetLinkedSpawner();
+		}
+	}
+	return nullptr;
+}
+
+void AHP_FaunaDirector::SetAssaultInvoker(FName AssaultKey, FName SourceNestKey)
+{
+	// POURQUOI FORCER LA NAVMESH ICI. Le jeu ne génère de navmesh qu'autour d'invokers
+	// (`bGenerateNavigationOnlyAroundNavigationInvokers=True`) : un nid dans une grotte que le
+	// joueur n'a jamais visitée n'a AUCUNE tuile. Router un assaut depuis ce nid revient alors à
+	// demander un chemin sur une carte vide — l'appel échoue, le filet terrain prend la main, et les
+	// araignées sortent de la montagne en ligne droite au lieu de suivre le boyau.
+	//
+	// Coffee Stain a déjà l'outil : `AFGCreatureSpawner::RegisterAsNavigationInvoker` — c'est
+    // exactement ce que le jeu fait pour ses propres créatures. On l'allume sur le nid SOURCE, et
+	// seulement pendant que son assaut vit (voir `SweepAssaultInvokers`) : générer des tuiles est
+	// cher, et le faire pour les ~112 nids connus serait une catastrophe de perf.
+	AFGCreatureSpawner* Spawner = FindSpawnerForNestKey(SourceNestKey);
+	if (!IsValid(Spawner))
+	{
+		// ⚠️ ÉCHEC BRUYANT. Un invoker qu'on croit allumé et qui ne l'est pas produit exactement le
+		// même symptôme qu'une navmesh absente — et on chercherait la panne du mauvais côté.
+		UE_LOG(LogHPFauna, Warning,
+			TEXT("[HP] Assaut %s : spawner du nid %s introuvable — AUCUN invoker navmesh allume."),
+			*ShortGroupKey(AssaultKey), *ShortGroupKey(SourceNestKey));
+		return;
+	}
+
+	Spawner->RegisterAsNavigationInvoker(true);
+	AssaultInvokers.Add(AssaultKey, Spawner);
+
+	UE_LOG(LogHPFauna, Log, TEXT("[HP] Assaut %s : invoker navmesh allume sur %s."),
+		*ShortGroupKey(AssaultKey), *Spawner->GetName());
+}
+
+void AHP_FaunaDirector::SweepAssaultInvokers()
+{
+	// UN SEUL POINT DE LIBÉRATION, et il balaie au lieu de se fier aux appelants. Un assaut se
+	// termine à quatre endroits différents (anéanti, rien à casser, dissous, groupe disparu) ; une
+	// libération posée sur chacun serait oubliée au cinquième. Ici, la règle est vérifiable d'un
+	// coup d'oeil : pas de groupe vivant portant cette clé = on rend l'invoker.
+	if (AssaultInvokers.Num() == 0)
+	{
+		return;
+	}
+
+	TArray<FName> Released;
+	for (const TPair<FName, TWeakObjectPtr<AFGCreatureSpawner>>& Pair : AssaultInvokers)
+	{
+		const FHP_CreatureGroup* Group = Groups.Find(Pair.Key);
+		if (Group && Group->Role == EHP_GroupRole::Assault)
+		{
+			continue;
+		}
+		if (AFGCreatureSpawner* Spawner = Pair.Value.Get())
+		{
+			Spawner->RegisterAsNavigationInvoker(false);
+		}
+		Released.Add(Pair.Key);
+	}
+
+	for (const FName& Key : Released)
+	{
+		AssaultInvokers.Remove(Key);
+	}
+}
+
 void AHP_FaunaDirector::SnapGroupToPathStart(FHP_CreatureGroup& Group) const
 {
 	if (!Group.ApproachPath.IsValidIndex(0))
@@ -2506,70 +2608,162 @@ bool AHP_FaunaDirector::ComputeApproachPath(FHP_CreatureGroup& Group)
 
 	// Départ posé au sol.
 	//
-	// ⚠️ MARGE COURTE (30 m), MÊME RAISON QUE LA MATÉRIALISATION — et le point d'appel qui avait été
-	// OUBLIÉ quand le piège a été réparé le 2026-08-09. Avec les 200 m par défaut, la trace part très
-	// au-dessus du nid et trouve « le premier sol depuis le ciel », c'est-à-dire la SURFACE : pour un
-	// nid de GROTTE, le départ du corridor atterrissait sur le flanc de montagne au-dessus de la
-	// grotte. Trois conséquences en cascade, toutes observées en jeu :
-	//   1. l'appel navmesh partait d'un point qui n'est pas dans l'îlot du nid — il échouait, donc
-	//      « il n'y a pas de call navmesh » du point de vue joueur ;
-	//   2. le filet terrain prenait la main et traçait la ligne droite depuis la montagne : les
-	//      araignées DESCENDAIENT la pente au lieu de sortir de la grotte et de la contourner ;
-	//   3. `Group.Position` étant recalé sur ce départ, le groupe entier était TÉLÉPORTÉ sur la
-	//      montagne, et se matérialisait donc là-haut.
-	// Avec 30 m, le Z du nid fait autorité : un nid de grotte part du plancher de sa grotte.
+	// ⚠️ MARGE MINUSCULE (2 m) ICI, ET PAS LES 30 m DE LA MATÉRIALISATION. La marge doit couvrir
+	// l'écart de sol attendu SOUS LE POINT DEMANDÉ, rien de plus :
+	//   - la matérialisation tire ses points dans un disque de formation de 30 m de rayon, où le sol
+	//     peut légitimement monter de plusieurs mètres → il lui faut de la marge (30 m) ;
+	//   - ici le point est la position du groupe ELLE-MÊME, sans aucun décalage. Le sol est sous ses
+	//     pieds. Toute marge au-delà de la pente d'un pas ne sert qu'à une chose : passer AU-DESSUS
+	//     du plafond de la grotte et faire tomber la trace sur la montagne — ou pire, la faire
+	//     démarrer DANS la roche, où elle ne rend plus rien d'exploitable.
+	// 30 m était encore trop : le plafond d'un boyau est bien plus bas que ça.
 	bool bGround = false;
-	const FVector Start = ProjectToGround(World, Group.Position, bGround, 3000.f);
+	const FVector Start = ProjectToGround(World, Group.Position, bGround, 200.f);
 	if (!bGround)
 	{
-		// Le plus souvent une cellule non chargée — on retentera. Ne PAS retomber sur la marge
+		// Le plus souvent une cellule non chargée — on retentera. Ne PAS retomber sur une marge
 		// longue en secours : elle rendrait justement le toit de la grotte.
 		return false;
 	}
 
 	// L'APPEL NAVMESH — un seul, du point d'entrée vers la cible.
 	//
-	// ⚠️ LA NAVMESH DU JEU N'EXISTE QUE PAR ÎLOTS (`bGenerateNavigationOnlyAroundNavigationInvokers`
-	// dans DefaultEngine.ini) : autour des spawners/nids et des créatures actives. Un chemin de
-	// 500 m est donc presque toujours PARTIEL — il s'arrête au bord des tuiles générées. On le
-	// garde : même partiel il pose l'approche au SOL et contourne le relief local, et le calcul
-	// est RETENTÉ tant que la fenêtre est ouverte — les mobs matérialisés font grandir la navmesh,
-	// chaque upgrade allonge le corridor.
-	// POURQUOI l'appel navmesh a échoué, quand il échoue. « Pas de navmesh ici » recouvre trois
-	// pannes très différentes — pas de système, départ hors des tuiles générées, ou tuiles présentes
-	// mais aucun chemin vers la cible — et elles ne se réparent pas de la même façon. Sans ce mot,
-	// le joueur (et le dev) concluent « le call navmesh n'est pas fait », ce qui est faux.
+	// ⚠️ LA NAVMESH D'UN AGENT EST GLOBALE ; CE QUI EST LOCAL, CE SONT SES TUILES.
+	// `FGCritterNavMesh` est UNE donnée de navigation qui couvre toute la carte — la grotte et la
+	// surface sont la même navmesh, et un seul appel suffit à aller de l'une à l'autre. Il n'y a
+	// donc RIEN à recoudre entre plusieurs navmesh. Mais avec
+	// `bGenerateNavigationOnlyAroundNavigationInvokers=True`, elle n'est PEUPLÉE qu'autour des
+	// invokers : un chemin de 500 m est presque toujours PARTIEL, il s'arrête au bord de l'îlot.
+	//
+	// ⚠️ ET LES CRÉATURES NE SONT PAS DES INVOKERS. Une version de ce commentaire promettait que
+	// « les mobs matérialisés font grandir la navmesh » : c'est FAUX — dans tout `Source/FactoryGame`,
+	// le seul invoker est `AFGCreatureSpawner`. Le corridor ne s'allonge donc pas tout seul pendant
+	// le trajet. Le partage assumé : la navmesh sert la SORTIE du nid (l'îlot qu'on vient d'allumer,
+	// le seul endroit où le relief est piégeur — grotte, corniche, boyau), le filet terrain fait le
+	// reste à ciel ouvert, où une ligne collée au sol suffit.
+	// POURQUOI l'appel navmesh a échoué, quand il échoue. « Pas de navmesh ici » recouvre quatre
+	// pannes très différentes — pas de système, espèce sans navmesh, départ hors des tuiles
+	// générées, ou tuiles présentes mais aucun chemin vers la cible — et elles ne se réparent pas de
+	// la même façon. Sans ce mot, le joueur (et le dev) concluent « le call navmesh n'est pas
+	// fait », ce qui est faux : il est fait, et il est refusé.
 	const TCHAR* NavFailure = TEXT("pas de systeme de navigation");
 
 	if (UNavigationSystemV1* NavSys = UNavigationSystemV1::GetCurrent(World))
 	{
-		NavFailure = TEXT("depart hors navmesh (aucune tuile generee a cet endroit)");
-		FNavLocation StartNav;
-		// ⚠️ EXTENT VERTICAL SERRÉ (10 m), et pas les 200 m d'avant. Une tolérance de 200 m en Z
-		// autorise la projection à quitter la grotte pour accrocher la navmesh de la SURFACE — le
-		// même saut que la marge de trace, par une autre porte. Le départ est déjà posé au sol : la
-		// navmesh, si elle existe ici, est à quelques mètres, pas à deux cents.
-		if (NavSys->ProjectPointToNavigation(Start, StartNav, FVector(3000.f, 3000.f, 1000.f)))
+		// ⚠️ IL N'Y A PAS *UNE* NAVMESH DANS CE JEU, IL Y EN A SIX. Coffee Stain déclare six agents
+		// de navigation dans DefaultEngine.ini — Critter, Default, Alpha, Elite, Giraffe, Turtle —
+		// chacun avec SA classe de données (`FGCritterNavMesh`, `FGDefaultNavMesh`…) et son gabarit
+		// (le Critter fait 20 cm de rayon et 70 de haut, le Default 85,5 × 144). Une araignée ne
+		// marche donc PAS sur la même navmesh qu'un hog.
+		//
+		// Or `ProjectPointToNavigation` et `FindPathToLocationSynchronously` sans agent tapent dans
+		// la navmesh PAR DÉFAUT. On demandait donc « où peut marcher un bipède de 1,44 m » pour
+		// router des araignées de grotte — et la réponse, dans un boyau, est « nulle part ». D'où le
+		// `depart hors navmesh` du log, alors que la navmesh des araignées existait à cet endroit.
+		//
+		// La classe de l'espèce sait à quel agent elle appartient (`mNavAgentName`), et
+		// `GetAdjustedNavAgentProps` rend le gabarit ajusté (échelle de la créature comprise). On
+		// route donc sur SA navmesh à elle.
+		FNavAgentProperties AgentProps;
+		bool bHaveAgent = false;
+		FName AgentName = TEXT("(defaut)");
+		if (SpeciesTable.IsValidIndex(Group.SpeciesIndex))
 		{
-			NavFailure = TEXT("navmesh trouvee au depart, mais aucun chemin rendu vers la cible");
-			const UNavigationPath* Path = NavSys->FindPathToLocationSynchronously(
-				World, StartNav.Location, Group.Destination);
-			if (Path && Path->IsValid() && Path->PathPoints.Num() >= 2)
+			if (const UClass* SpeciesClass = SpeciesTable[Group.SpeciesIndex].LoadSynchronous())
 			{
-				Group.ApproachPath = Path->PathPoints;
-				Group.ApproachIndex = 0;
-				Group.bApproachFromNavmesh = true;
-				SnapGroupToPathStart(Group);
-				if (!bHadPath || !bWasNavmesh)
+				if (const AFGCreature* SpeciesCDO = SpeciesClass->GetDefaultObject<AFGCreature>())
 				{
-					UE_LOG(LogHPFauna, Log,
-						TEXT("[HP] Assaut %s : corridor navmesh %s — %d points, %.0f m."),
-						*ShortGroupKey(Group.Key),
-						Path->IsPartial() ? TEXT("PARTIEL") : TEXT("complet"),
-						Group.ApproachPath.Num(), Path->GetPathLength() / 100.f);
+					bHaveAgent = SpeciesCDO->GetAdjustedNavAgentProps(AgentProps, World);
+					if (bHaveAgent)
+					{
+						AgentName = SpeciesCDO->GetNavAgentName();
+					}
 				}
-				return true;
 			}
+		}
+
+		// Sans agent lisible on retombe sur la navmesh par défaut — c'est le comportement d'avant,
+		// donc au pire on ne régresse pas ; mais on le DIT, parce qu'un repli silencieux ici est
+		// précisément ce qui a coûté deux sessions.
+		ANavigationData* NavData = bHaveAgent
+			? NavSys->GetNavDataForProps(AgentProps, Start)
+			: NavSys->GetDefaultNavDataInstance(FNavigationSystem::DontCreate);
+
+		NavFailure = TEXT("aucune navmesh pour l'agent de cette espece");
+		if (NavData)
+		{
+			NavFailure = TEXT("depart hors navmesh (aucune tuile generee a cet endroit)");
+			FNavLocation StartNav;
+			// ⚠️ EXTENT VERTICAL SERRÉ (10 m), et pas les 200 m d'avant. Une tolérance de 200 m en Z
+			// autorise la projection à quitter la grotte pour accrocher la navmesh de la SURFACE —
+			// le même saut que la marge de trace, par une autre porte. Le départ est déjà posé au
+			// sol : la navmesh, si elle existe ici, est à quelques mètres, pas à deux cents.
+			if (NavSys->ProjectPointToNavigation(Start, StartNav, FVector(3000.f, 3000.f, 1000.f), NavData))
+			{
+				NavFailure = TEXT("navmesh trouvee au depart, mais aucun chemin rendu vers la cible");
+
+				// Chemins PARTIELS explicitement autorisés : la navmesh n'existe que par îlots, un
+				// trajet de 500 m n'est presque jamais complet. Un chemin qui sort de la grotte et
+				// s'arrête à la sortie vaut infiniment mieux que pas de chemin du tout.
+				FPathFindingQuery Query(/*Owner=*/nullptr, *NavData, StartNav.Location, Group.Destination);
+				Query.SetAllowPartialPaths(true);
+
+				const FPathFindingResult Result = NavSys->FindPathSync(Query);
+				if (Result.IsSuccessful() && Result.Path.IsValid()
+					&& Result.Path->GetPathPoints().Num() >= 2)
+				{
+					Group.ApproachPath.Reset(Result.Path->GetPathPoints().Num());
+					for (const FNavPathPoint& Point : Result.Path->GetPathPoints())
+					{
+						Group.ApproachPath.Add(Point.Location);
+					}
+					Group.ApproachIndex = 0;
+					Group.bApproachFromNavmesh = true;
+					SnapGroupToPathStart(Group);
+					if (!bHadPath || !bWasNavmesh)
+					{
+						UE_LOG(LogHPFauna, Log,
+							TEXT("[HP] Assaut %s : corridor navmesh %s sur l'agent %s — %d points, %.0f m."),
+							*ShortGroupKey(Group.Key),
+							Result.Path->IsPartial() ? TEXT("PARTIEL") : TEXT("complet"),
+							*AgentName.ToString(),
+							Group.ApproachPath.Num(), Result.Path->GetLength() / 100.f);
+					}
+					return true;
+				}
+			}
+		}
+	}
+
+	// ---- POURQUOI ON A ÉCHOUÉ : LES CHIFFRES, PAS UNE HYPOTHÈSE ----------------
+	//
+	// « depart hors navmesh » ne dit pas OÙ est la navmesh par rapport à nous, et c'est précisément
+	// la question qui départage les deux causes possibles — le départ est trop HAUT (trace partie
+	// au-dessus du plafond de la grotte, ou carrément dans la roche), ou il n'y a réellement aucune
+	// tuile générée ici. Une seconde projection VOLONTAIREMENT très large répond : si elle trouve la
+	// navmesh 30 m plus bas, le départ était dans le plafond ; si elle ne trouve rien à 300 m à la
+	// ronde, l'invoker n'a pas produit de tuiles.
+	//
+	// Elle ne sert QU'AU DIAGNOSTIC — jamais au routage, sinon on réintroduit le saut vers la
+	// surface qu'on vient de fermer. Et seulement quand on a déjà échoué, une fois par changement
+	// d'état : ce n'est pas une requête payée à 0,5 Hz pour rien.
+	if (!bHadPath || bWasNavmesh)
+	{
+		if (const UNavigationSystemV1* NavSys = UNavigationSystemV1::GetCurrent(World))
+		{
+			FNavLocation Wide;
+			const bool bWideHit = NavSys->ProjectPointToNavigation(
+				Start, Wide, FVector(30000.f, 30000.f, 30000.f));
+
+			UE_LOG(LogHPFauna, Warning,
+				TEXT("[HP] DIAG %s : nid Z=%.0f, depart Z=%.0f (sol %s) | navmesh la plus proche (recherche 300 m) : %s"),
+				*ShortGroupKey(Group.Key), Group.Position.Z, Start.Z,
+				bGround ? TEXT("trouve") : TEXT("ABSENT"),
+				bWideHit
+					? *FString::Printf(TEXT("Z=%.0f, soit %+.0f m en %s"),
+						Wide.Location.Z, (Wide.Location.Z - Start.Z) / 100.f,
+						(Wide.Location.Z > Start.Z) ? TEXT("HAUT") : TEXT("BAS"))
+					: TEXT("AUCUNE — pas de tuile generee dans 300 m"));
 		}
 	}
 

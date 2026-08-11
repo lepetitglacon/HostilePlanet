@@ -11,13 +11,17 @@
 
 namespace
 {
-	/** Candidats pour le montage 1P du second coup (/katana anim <i>). Choisis en jeu :
-	 *  les noms d'assets ne disent pas dans quel sens part le coup. */
-	static const TCHAR* GSecondSwingCandidates[] = {
+	/** Candidats pour les montages 1P des coups (/katana anim [first] <i>). Choisis en jeu :
+	 *  les noms d'assets ne disent pas dans quel sens part le coup. Uniquement des montages
+	 *  du dossier FirstPerson : ceux du dossier de l'ARME animent le squelette du Basher,
+	 *  pas les bras (testé — le katana « se remet en place sans bouger »). */
+	static const TCHAR* GSwingCandidates[] = {
 		TEXT("/Game/FactoryGame/Character/Player/Animation/FirstPerson/StunSpearAttack_Right_02_Montage.StunSpearAttack_Right_02_Montage"),
-		TEXT("/Game/FactoryGame/Equipment/StunSpear/Animation/StunSpearAttack_Left_Montage.StunSpearAttack_Left_Montage"),
-		TEXT("/Game/FactoryGame/Equipment/StunSpear/Animation/StunSpearAttack_Right_Montage.StunSpearAttack_Right_Montage"),
 		TEXT("/Game/FactoryGame/Character/Player/Animation/FirstPerson/StunSpearAttack_Montage.StunSpearAttack_Montage"),
+		TEXT("/Game/FactoryGame/Character/Player/Animation/FirstPerson/ShockShankAttack_01_Montage.ShockShankAttack_01_Montage"),
+		TEXT("/Game/FactoryGame/Character/Player/Animation/FirstPerson/ShockShankAttack_02_Montage.ShockShankAttack_02_Montage"),
+		TEXT("/Game/FactoryGame/Character/Player/Animation/FirstPerson/ShockShankAttack_03_Montage.ShockShankAttack_03_Montage"),
+		TEXT("/Game/FactoryGame/Character/Player/Animation/FirstPerson/ShockShankAttack_04_Montage.ShockShankAttack_04_Montage"),
 		TEXT("/Game/FactoryGame/Character/Player/Animation/FirstPerson/StunSpearStinger_01_Montage.StunSpearStinger_01_Montage"),
 	};
 	/** Retrouve le katana actuellement équipé par le joueur (ou nullptr). */
@@ -134,30 +138,40 @@ EExecutionStatus AHP_KatanaCommand::ExecuteCommand_Implementation(UCommandSender
 			Sender->SendChatMessage(TEXT("Aucun katana en main."), FLinearColor::Red);
 			return EExecutionStatus::UNCOMPLETED;
 		}
-		constexpr int32 CandidateCount = UE_ARRAY_COUNT(GSecondSwingCandidates);
-		if (Arguments.Num() < 2)
+		constexpr int32 CandidateCount = UE_ARRAY_COUNT(GSwingCandidates);
+		// /katana anim <i> -> 2e coup ; /katana anim first <i> -> 1er coup
+		const bool bFirstSwing = Arguments.Num() >= 2 && Arguments[1].Equals(TEXT("first"), ESearchCase::IgnoreCase);
+		const int32 IndexArg = bFirstSwing ? 2 : 1;
+		if (Arguments.Num() <= IndexArg)
 		{
 			Sender->SendChatMessage(FString::Printf(
-				TEXT("/katana anim <0..%d> : change le montage du 2e coup. 0=Right_02 (defaut), 1=Left, 2=Right, 3=coup A, 4=stinger."),
+				TEXT("/katana anim [first] <0..%d> : 0=Right_02, 1=coup A (defaut 1er), 2-5=ShockShank 01-04, 6=stinger."),
 				CandidateCount - 1), FLinearColor::Yellow);
 			return EExecutionStatus::COMPLETED;
 		}
-		const int32 Index = FCString::Atoi(*Arguments[1]);
+		const int32 Index = FCString::Atoi(*Arguments[IndexArg]);
 		if (Index < 0 || Index >= CandidateCount)
 		{
 			Sender->SendChatMessage(FString::Printf(TEXT("Index hors bornes (0..%d)."), CandidateCount - 1), FLinearColor::Red);
 			return EExecutionStatus::BAD_ARGUMENTS;
 		}
-		UAnimMontage* Montage = LoadObject<UAnimMontage>(nullptr, GSecondSwingCandidates[Index]);
+		UAnimMontage* Montage = LoadObject<UAnimMontage>(nullptr, GSwingCandidates[Index]);
 		if (!Montage)
 		{
 			Sender->SendChatMessage(FString::Printf(TEXT("Montage %d introuvable en jeu."), Index), FLinearColor::Red);
 			return EExecutionStatus::UNCOMPLETED;
 		}
-		Katana->SetSecondSwingMontage1P(Montage);
+		if (bFirstSwing)
+		{
+			Katana->SetFirstSwingMontage1P(Montage);
+		}
+		else
+		{
+			Katana->SetSecondSwingMontage1P(Montage);
+		}
 		Sender->SendChatMessage(
-			FString::Printf(TEXT("2e coup -> [%d] %s. Teste le combo, dis a Claude lequel part de gauche a droite."),
-				Index, *Montage->GetName()),
+			FString::Printf(TEXT("%s coup -> [%d] %s. Teste le combo, dis a Claude lesquels garder."),
+				bFirstSwing ? TEXT("1er") : TEXT("2e"), Index, *Montage->GetName()),
 			FLinearColor::Green);
 		return EExecutionStatus::COMPLETED;
 	}

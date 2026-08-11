@@ -2,7 +2,7 @@
 
 > **Objectif** : faire entrer le mesh du katana (`SK_HP_Katana.fbx`) dans le `Content/` du mod
 > sous forme de Skeletal Mesh utilisable par le futur équipement `AHP_Katana` (mk1/mk2/mk3).
-> **Statut** : brouillon — FBX exporté, import à faire
+> **Statut** : brouillon — FBX exporté, import en cours
 > **Dernière mise à jour** : 2026-08-11
 
 ## Contexte
@@ -86,7 +86,7 @@ Dans la fenêtre **FBX Import Options** :
 |---|---|---|
 | **Skeletal Mesh** | ✅ coché | un équipement en main exige un `USkeletalMeshComponent` — un static mesh est invisible en 1P **et** 3P |
 | **Import Mesh** | ✅ | |
-| **Skeleton** | **None** (laisser vide) | on crée le squelette du katana ; ne rien réutiliser |
+| **Skeleton** | **None** — ⚠️ UE **pré-remplit** ce champ avec `SK_HP_PrecisionRifle_Skeleton` (trouvé dans le dossier). Cliquer le menu déroulant et le **vider** (croix « Clear » / entrée `None` en haut de la liste) **avant** de cliquer Import | chaque arme a son squelette ; fusionner dans celui du fusil échoue (« FAILED TO MERGE BONES ») |
 | **Import Materials** | ❌ décoché | les matériaux seront posés par le C++ (assets vanilla, par index de slot) |
 | **Import Textures** | ❌ décoché | idem |
 | **Import Animations** | ❌ décoché | aucune animation dans le FBX |
@@ -154,6 +154,15 @@ Manager inclut le commit.)
 
 ## Pièges & précisions
 
+- **« FAILED TO MERGE BONES … Would you like to regenerate the Skeleton from this mesh? »**
+  → le champ **Skeleton** de l'import s'était auto-rempli avec le squelette du fusil, et les
+  hiérarchies (`Root`+`WaveSocket` vs `Root`+`Main_Body`+…) ne se fusionnent pas → répondre
+  **No**, supprimer les assets katana éventuellement créés par cet import raté, relancer
+  l'import en **vidant le champ Skeleton** (étape 3). Ne JAMAIS répondre Yes : la
+  régénération réécrit `SK_HP_PrecisionRifle_Skeleton` à partir du katana et casse le fusil.
+  Si Yes a déjà été cliqué : fermer l'éditeur **sans** Save All ; si c'est déjà sauvegardé,
+  restaurer le squelette du fusil depuis git :
+  `git -C /home/esteban/SatisfactoryModding/hp-worktrees/defense-v04 checkout -- Content/Weapons/SK_HP_PrecisionRifle_Skeleton.uasset`
 - **« The bone size is too small to create Physics Asset »** → normal ici : skinning rigide,
   pièces fines, `WaveSocket` sans sommets → rien ne qualifie pour le ragdoll, dont une arme
   en main n'a pas besoin → ignorer. ⚠️ Ce message apparaîtrait **aussi** si le mesh était
@@ -184,3 +193,6 @@ L'onde des mk2/mk3 naîtra de l'os `WaveSocket`.
 - 2026-08-11 — création : modèle Blender construit via MCP (katana 1,05 m, lame courbée
   section losange, habaki/tsuba/tsuka/kashira, 3 slots, os Root + WaveSocket), FBX exporté
   (29 Ko, 0 sommet orphelin), rendus de contrôle ; procédure d'import rédigée
+- 2026-08-11 — « FAILED TO MERGE BONES » rencontré à l'import : UE avait pré-rempli le champ
+  Skeleton avec celui du fusil → réponse No, champ à vider explicitement ; étape 3 et Pièges
+  mis à jour

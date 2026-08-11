@@ -52,21 +52,35 @@ void AHP_SlashWave::Init(AController* InInstigatorController, float InRange, flo
 	}
 	DamageType->mDamageAmount = Damage;
 
-	// Le visuel : croissant Blender + matériau émissif instancié (le pattern éprouvé du
-	// réticule du fusil — la faute « Strenght » est dans l'asset du jeu). Le mesh est
-	// modélisé pour 100 cm de demi-largeur -> échelle Y proportionnelle.
+	// Le visuel : croissant Blender + un matériau d'ÉNERGIE du jeu. Premier choix : le
+	// matériau du projectile du spitter (translucide, fait pour un mesh d'énergie qui
+	// voyage) ; repli sur le beam VFX générique, puis sur l'émissif du CeilingLight
+	// (celui-ci rend gris opaque sur une grande surface — constaté en jeu, dernier
+	// recours seulement). Les SetParameterValue sur un nom absent sont des no-op :
+	// on pose les noms usuels sans craindre le matériau retenu.
 	if (UStaticMesh* ArcMesh = LoadObject<UStaticMesh>(nullptr,
 		TEXT("/HostilePlanet/Weapons/SM_HP_SlashArc.SM_HP_SlashArc")))
 	{
 		ArcMeshComponent->SetStaticMesh(ArcMesh);
 		ArcMeshComponent->SetRelativeScale3D(FVector(1.f, HalfWidth / 100.f, 1.f));
-		if (UMaterialInterface* BaseMaterial = LoadObject<UMaterialInterface>(nullptr,
-			TEXT("/Game/FactoryGame/Buildable/Factory/CeilingLight/Material/MI_CeilingLight_01.MI_CeilingLight_01")))
+
+		static const TCHAR* MaterialCandidates[] = {
+			TEXT("/Game/FactoryGame/VFX/Character/Creature/Spitter/M_Spitter_ProjectileQuad.M_Spitter_ProjectileQuad"),
+			TEXT("/Game/FactoryGame/VFX/Material/M_Beam.M_Beam"),
+			TEXT("/Game/FactoryGame/Buildable/Factory/CeilingLight/Material/MI_CeilingLight_01.MI_CeilingLight_01"),
+		};
+		for (const TCHAR* Path : MaterialCandidates)
 		{
-			ArcMaterial = UMaterialInstanceDynamic::Create(BaseMaterial, this);
-			ArcMaterial->SetVectorParameterValue(TEXT("Emissive Color"), FLinearColor(0.15f, 0.85f, 1.f));
-			ArcMaterial->SetScalarParameterValue(TEXT("Emissive Strenght"), 40.f);
-			ArcMeshComponent->SetMaterial(0, ArcMaterial);
+			if (UMaterialInterface* BaseMaterial = LoadObject<UMaterialInterface>(nullptr, Path))
+			{
+				ArcMaterial = UMaterialInstanceDynamic::Create(BaseMaterial, this);
+				ArcMaterial->SetVectorParameterValue(TEXT("Color"), FLinearColor(0.15f, 0.85f, 1.f));
+				ArcMaterial->SetVectorParameterValue(TEXT("Emissive Color"), FLinearColor(0.15f, 0.85f, 1.f));
+				ArcMaterial->SetScalarParameterValue(TEXT("Emissive Strenght"), 40.f);
+				ArcMeshComponent->SetMaterial(0, ArcMaterial);
+				UE_LOG(LogHPKatana, Log, TEXT("[HP] Onde : materiau retenu %s"), Path);
+				break;
+			}
 		}
 	}
 	else

@@ -173,6 +173,32 @@ void AHP_Katana::SetGripRotation(const FRotator& NewRotation)
 
 void AHP_Katana::HandleDefaultEquipmentActionEvent(EDefaultEquipmentAction action, EDefaultEquipmentActionEvent actionEvent)
 {
+	// CADENCE : le clic est ignoré tant que l'animation n'a pas repris la main. Sans ce
+	// garde-fou, dégâts et salves partent à la vitesse de la souris alors que les bras ne
+	// jouent que deux coups. Fenêtres = celles de la base (min/maxDelay, cooldown), pour
+	// que notre compteur et son état interne racontent la même histoire.
+	if (action == EDefaultEquipmentAction::PrimaryFire && actionEvent == EDefaultEquipmentActionEvent::Pressed)
+	{
+		const float Now = GetWorld() ? GetWorld()->GetTimeSeconds() : 0.f;
+		if (Now < NextAllowedSwingTime)
+		{
+			return; // trop tôt : le clic n'existe pas
+		}
+		if (ComboIndex == 0 || Now > ComboDeadline)
+		{
+			// Premier coup (ou combo expiré) : le second est permis dans [min, max].
+			ComboIndex = 1;
+			NextAllowedSwingTime = Now + mSecondSwingMinDelay;
+			ComboDeadline = Now + mSecondSwingMaxDelay;
+		}
+		else
+		{
+			// Second coup : le combo est fini, place au cooldown.
+			ComboIndex = 0;
+			NextAllowedSwingTime = Now + mSecondSwingUseCoolDown;
+		}
+	}
+
 	// La base gère tout le coup de mêlée (swing, balayage, dégâts).
 	Super::HandleDefaultEquipmentActionEvent(action, actionEvent);
 
@@ -198,10 +224,10 @@ void AHP_Katana::SpawnSlashWave()
 	}
 	AController* Controller = OwnerPawn->GetController();
 
-	// Naissance à la pointe de la lame (os WaveSocket du mesh), direction = la visée.
-	FVector SpawnLocation = KatanaMeshComponent ? KatanaMeshComponent->GetSocketLocation(TEXT("WaveSocket"))
-	                                            : OwnerPawn->GetActorLocation() + FVector(0.f, 0.f, 50.f);
+	// Naissance DEVANT LE JOUEUR, à hauteur de poitrine, plein axe de visée — pas au bout
+	// de la lame : pendant un swing la pointe part dans tous les sens et l'onde suivait.
 	const FRotator AimRotation = Controller ? Controller->GetControlRotation() : OwnerPawn->GetActorRotation();
+	const FVector SpawnLocation = OwnerPawn->GetActorLocation() + FVector(0.f, 0.f, 50.f) + AimRotation.Vector() * 100.f;
 
 	FActorSpawnParameters SpawnParams;
 	SpawnParams.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;

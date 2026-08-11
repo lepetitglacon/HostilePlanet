@@ -61,9 +61,9 @@ public:
 	UPROPERTY(EditDefaultsOnly, Category = "HostilePlanet|Katana|Salve")
 	float WaveDamage = 9.f;
 
-	/** Demi-largeur de l'onde (cm). mk2 ~100, mk3 ~200. */
+	/** Demi-largeur de l'onde (cm) — l'envergure du croissant suit. */
 	UPROPERTY(EditDefaultsOnly, Category = "HostilePlanet|Katana|Salve")
-	float WaveHalfWidth = 100.f;
+	float WaveHalfWidth = 175.f;
 
 protected:
 	virtual void HandleDefaultEquipmentActionEvent(EDefaultEquipmentAction action, EDefaultEquipmentActionEvent actionEvent) override;
@@ -97,6 +97,19 @@ private:
 	UPROPERTY(EditDefaultsOnly, Category = "HostilePlanet|Katana")
 	FVector GripOffset = FVector::ZeroVector;
 
+	/** Calibré en jeu au /katana grip le 2026-08-11 : la lame Blender (+X) demande ce
+	 *  redressement dans hand_rSocket. */
 	UPROPERTY(EditDefaultsOnly, Category = "HostilePlanet|Katana")
-	FRotator GripRotation = FRotator::ZeroRotator;
+	FRotator GripRotation = FRotator(90.f, 0.f, 0.f);
+
+	/** Cadence : les clics pendant l'animation sont IGNORÉS. Deux coups rapprochés
+	 *  (min/maxDelay de la base) puis le cooldown — sinon dégâts et salves se spamment
+	 *  plus vite que les bras ne bougent. */
+	float NextAllowedSwingTime = 0.f;
+
+	/** Échéance du second coup : passé ce temps, le prochain clic redevient un premier coup. */
+	float ComboDeadline = 0.f;
+
+	/** 0 = le prochain coup accepté est un premier coup, 1 = un second coup. */
+	int32 ComboIndex = 0;
 };

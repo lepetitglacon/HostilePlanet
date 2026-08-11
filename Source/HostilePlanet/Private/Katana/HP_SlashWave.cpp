@@ -2,9 +2,13 @@
 
 #include "DamageTypes/FGPointDamageType.h"
 #include "Components/SceneComponent.h"
+#include "Components/StaticMeshComponent.h"
+#include "Engine/StaticMesh.h"
 #include "Engine/World.h"
 #include "GameFramework/Controller.h"
 #include "GameFramework/Pawn.h"
+#include "Materials/MaterialInstanceDynamic.h"
+#include "Materials/MaterialInterface.h"
 
 DEFINE_LOG_CATEGORY(LogHPKatana);
 
@@ -16,6 +20,14 @@ AHP_SlashWave::AHP_SlashWave()
 	// besoin que d'un transform pour voyager.
 	RootComponent = CreateDefaultSubobject<USceneComponent>(TEXT("RootComponent"));
 	RootComponent->SetMobility(EComponentMobility::Movable);
+
+	// Le croissant visible : décor pur, aucune collision (les dégâts viennent du sweep).
+	ArcMeshComponent = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("SlashArc"));
+	ArcMeshComponent->SetMobility(EComponentMobility::Movable);
+	ArcMeshComponent->SetupAttachment(RootComponent);
+	ArcMeshComponent->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	ArcMeshComponent->SetGenerateOverlapEvents(false);
+	ArcMeshComponent->SetCastShadow(false);
 }
 
 void AHP_SlashWave::Init(AController* InInstigatorController, float InRange, float InSpeed, float InDamage, float InHalfWidth)
@@ -26,9 +38,41 @@ void AHP_SlashWave::Init(AController* InInstigatorController, float InRange, flo
 	Damage = InDamage;
 	HalfWidth = InHalfWidth;
 
-	// NewObject et pas ConstructorHelpers : on est hors constructeur, et le montant
-	// de dégâts est passé à ProcessDamage -> pas besoin d'un asset configuré.
-	DamageType = NewObject<UFGPointDamageType>(this);
+	// Type de dégâts : la classe énergie VANILLA (celle du Basher) si elle charge — elle
+	// porte les effets d'impact du jeu — sinon un UFGPointDamageType nu. LoadClass au
+	// runtime, PAS ConstructorHelpers hors constructeur (crash au chargement).
+	if (UClass* EnergyClass = LoadClass<UFGDamageType>(nullptr,
+		TEXT("/Game/FactoryGame/-Shared/Blueprint/DamageTypes/BP_PointDamageType_Energy.BP_PointDamageType_Energy_C")))
+	{
+		DamageType = NewObject<UFGDamageType>(this, EnergyClass);
+	}
+	else
+	{
+		DamageType = NewObject<UFGPointDamageType>(this);
+	}
+	DamageType->mDamageAmount = Damage;
+
+	// Le visuel : croissant Blender + matériau émissif instancié (le pattern éprouvé du
+	// réticule du fusil — la faute « Strenght » est dans l'asset du jeu). Le mesh est
+	// modélisé pour 100 cm de demi-largeur -> échelle Y proportionnelle.
+	if (UStaticMesh* ArcMesh = LoadObject<UStaticMesh>(nullptr,
+		TEXT("/HostilePlanet/Weapons/SM_HP_SlashArc.SM_HP_SlashArc")))
+	{
+		ArcMeshComponent->SetStaticMesh(ArcMesh);
+		ArcMeshComponent->SetRelativeScale3D(FVector(1.f, HalfWidth / 100.f, 1.f));
+		if (UMaterialInterface* BaseMaterial = LoadObject<UMaterialInterface>(nullptr,
+			TEXT("/Game/FactoryGame/Buildable/Factory/CeilingLight/Material/MI_CeilingLight_01.MI_CeilingLight_01")))
+		{
+			ArcMaterial = UMaterialInstanceDynamic::Create(BaseMaterial, this);
+			ArcMaterial->SetVectorParameterValue(TEXT("Emissive Color"), FLinearColor(0.15f, 0.85f, 1.f));
+			ArcMaterial->SetScalarParameterValue(TEXT("Emissive Strenght"), 40.f);
+			ArcMeshComponent->SetMaterial(0, ArcMaterial);
+		}
+	}
+	else
+	{
+		UE_LOG(LogHPKatana, Log, TEXT("[HP] SM_HP_SlashArc absent : onde invisible (fonctionnelle). Importer le croissant (recette katana)."));
+	}
 }
 
 void AHP_SlashWave::Tick(float DeltaSeconds)
@@ -75,6 +119,24 @@ void AHP_SlashWave::Tick(float DeltaSeconds)
 
 	SetActorLocation(End);
 	Traveled += Step;
+
+	// Animation du croissant : une pulsation d'échelle et un léger roulis — l'onde vit
+	// moins d'une demi-seconde, l'œil n'a besoin que d'une trace lumineuse qui vibre.
+	if (ArcMeshComponent && ArcMeshComponent->GetStaticMesh())
+	{
+		AnimTime += DeltaSeconds;
+		const float Pulse = 1.f + 0.12f * FMath::Sin(AnimTime * 40.f);
+		const float WidthScale = HalfWidth / 100.f;
+		ArcMeshComponent->SetRelativeScale3D(FVector(Pulse, WidthScale * Pulse, Pulse));
+		ArcMeshComponent->SetRelativeRotation(FRotator(0.f, 0.f, 8.f * FMath::Sin(AnimTime * 25.f)));
+		// La trace s'éteint en fin de course.
+		if (ArcMaterial)
+		{
+			const float Fade = 1.f - FMath::Clamp(Traveled / Range, 0.f, 1.f);
+			ArcMaterial->SetScalarParameterValue(TEXT("Emissive Strenght"), 10.f + 30.f * Fade);
+		}
+	}
+
 	if (Traveled >= Range - UE_KINDA_SMALL_NUMBER)
 	{
 		Destroy();

@@ -4,6 +4,7 @@
 
 #include "DamageTypes/FGPointDamageType.h"
 
+#include "Animation/AnimMontage.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Engine/SkeletalMesh.h"
 #include "Engine/World.h"
@@ -28,11 +29,51 @@ AHP_Katana::AHP_Katana()
 	mSecondSwingUseCoolDown = 0.75f;
 
 	// mDamageTypes est private dans la base -> Friend (Config/AccessTransformers.ini).
-	// Énergie ponctuelle, le canal de dégâts du Basher : aggro/flinch/mort vanilla.
-	UFGPointDamageType* MeleeDamage = CreateDefaultSubobject<UFGPointDamageType>(TEXT("KatanaMeleeDamage"));
-	MeleeDamage->mDamageAmount = 7.f; // entre le Zapper (5) et le Basher (9) : c'est l'early
-	MeleeDamage->mShouldDamageDestructible = true;
-	mDamageTypes.Add(MeleeDamage);
+	// Instance native de secours ; au BeginPlay elle est remplacée par la classe de dégâts
+	// énergie VANILLA (celle du Basher), qui porte les effets d'impact du jeu.
+	UFGPointDamageType* FallbackDamage = CreateDefaultSubobject<UFGPointDamageType>(TEXT("KatanaMeleeDamage"));
+	FallbackDamage->mDamageAmount = MeleeDamage; // entre le Zapper (5) et le Basher (9) : c'est l'early
+	FallbackDamage->mShouldDamageDestructible = true;
+	mDamageTypes.Add(FallbackDamage);
+
+	// --- Montages de swing : LES ASSETS DU BASHER, routés 1P/3P par PlayWeightedEquipmentMontage ---
+	// (rappel nommage croisé : le Basher vit dans les dossiers StunSpear). Pas de
+	// Montage_Equipment : ils animent le squelette du Basher, pas le nôtre.
+	static ConstructorHelpers::FObjectFinder<UAnimMontage> Attack1P_A(
+		TEXT("/Game/FactoryGame/Character/Player/Animation/FirstPerson/StunSpearAttack_Montage.StunSpearAttack_Montage"));
+	static ConstructorHelpers::FObjectFinder<UAnimMontage> Attack1P_B(
+		TEXT("/Game/FactoryGame/Character/Player/Animation/FirstPerson/StunSpearAttack_Right_02_Montage.StunSpearAttack_Right_02_Montage"));
+	static ConstructorHelpers::FObjectFinder<UAnimMontage> Attack3P_A(
+		TEXT("/Game/FactoryGame/Character/Player/Animation/ThirdPerson/StunSpearAttack_01_Montage.StunSpearAttack_01_Montage"));
+	static ConstructorHelpers::FObjectFinder<UAnimMontage> Attack3P_B(
+		TEXT("/Game/FactoryGame/Character/Player/Animation/ThirdPerson/StunSpearAttack_02_Montage.StunSpearAttack_02_Montage"));
+	static ConstructorHelpers::FObjectFinder<UAnimMontage> Stinger1P(
+		TEXT("/Game/FactoryGame/Character/Player/Animation/FirstPerson/StunSpearStinger_01_Montage.StunSpearStinger_01_Montage"));
+
+	if (Attack1P_A.Succeeded() || Attack3P_A.Succeeded())
+	{
+		FFGWeightedEquipmentMontage Swing;
+		Swing.Weight = 1.f;
+		if (Attack1P_A.Succeeded()) { Swing.Montage_1P = Attack1P_A.Object; }
+		if (Attack3P_A.Succeeded()) { Swing.Montage_3P = Attack3P_A.Object; }
+		FirstSwingMontages.Montages.Add(Swing);
+	}
+	if (Attack1P_B.Succeeded() || Attack3P_B.Succeeded())
+	{
+		FFGWeightedEquipmentMontage Swing;
+		Swing.Weight = 1.f;
+		if (Attack1P_B.Succeeded()) { Swing.Montage_1P = Attack1P_B.Object; }
+		if (Attack3P_B.Succeeded()) { Swing.Montage_3P = Attack3P_B.Object; }
+		FirstSwingMontages.Montages.Add(Swing);
+	}
+	if (Stinger1P.Succeeded() || Attack3P_B.Succeeded())
+	{
+		FFGWeightedEquipmentMontage Stinger;
+		Stinger.Weight = 1.f;
+		if (Stinger1P.Succeeded())  { Stinger.Montage_1P = Stinger1P.Object; }
+		if (Attack3P_B.Succeeded()) { Stinger.Montage_3P = Attack3P_B.Object; }
+		SecondSwingMontages.Montages.Add(Stinger);
+	}
 
 	// --- La lame visible ---
 	KatanaMeshComponent = CreateDefaultSubobject<USkeletalMeshComponent>(TEXT("Katana_skl"));
@@ -89,6 +130,27 @@ void AHP_Katana::BeginPlay()
 		KatanaMeshComponent->SetRelativeLocation(GripOffset);
 		KatanaMeshComponent->SetRelativeRotation(GripRotation);
 	}
+
+	// Bascule des dégâts sur la classe énergie VANILLA (celle de l'instance du Basher) :
+	// elle porte les effets d'impact du jeu (étincelles, son) en plus du canal de dégâts.
+	// LoadClass au BeginPlay (PAS ConstructorHelpers hors constructeur — crash au chargement).
+	if (UClass* EnergyClass = LoadClass<UFGDamageType>(nullptr,
+		TEXT("/Game/FactoryGame/-Shared/Blueprint/DamageTypes/BP_PointDamageType_Energy.BP_PointDamageType_Energy_C")))
+	{
+		UFGDamageType* EnergyDamage = NewObject<UFGDamageType>(this, EnergyClass);
+		EnergyDamage->mDamageAmount = MeleeDamage;
+		EnergyDamage->mShouldDamageDestructible = true;
+		mDamageTypes.Empty();
+		mDamageTypes.Add(EnergyDamage);
+	}
+}
+
+void AHP_Katana::Multicast_PlaySwingEffects_Implementation(bool secondSwing)
+{
+	Super::Multicast_PlaySwingEffects_Implementation(secondSwing);
+
+	FFGWeightedEquipmentMontage PickedMontage;
+	PlayWeightedEquipmentMontage(secondSwing ? SecondSwingMontages : FirstSwingMontages, PickedMontage);
 }
 
 void AHP_Katana::SetGripOffset(const FVector& NewOffset)

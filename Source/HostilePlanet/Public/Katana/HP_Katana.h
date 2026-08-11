@@ -42,6 +42,11 @@ public:
 	FVector GetGripOffset() const { return GripOffset; }
 	FRotator GetGripRotation() const { return GripRotation; }
 
+	/** Dégâts du coup de mêlée (référence : Zapper 5, Basher 9). Appliqués au BeginPlay
+	 *  sur l'instance de type de dégâts (énergie vanilla). */
+	UPROPERTY(EditDefaultsOnly, Category = "HostilePlanet|Katana")
+	float MeleeDamage = 7.f;
+
 	/** mk2/mk3 : chaque coup lance une onde de coupe. false sur le mk1. */
 	UPROPERTY(EditDefaultsOnly, Category = "HostilePlanet|Katana|Salve")
 	bool bLaunchWave = false;
@@ -62,6 +67,18 @@ public:
 
 protected:
 	virtual void HandleDefaultEquipmentActionEvent(EDefaultEquipmentAction action, EDefaultEquipmentActionEvent actionEvent) override;
+
+	/** Le signal « un coup vient de partir » de la base (RPC multicast). C'est ici que le
+	 *  Basher vanilla joue ses montages — lui depuis son Blueprint, nous depuis le C++. */
+	virtual void Multicast_PlaySwingEffects_Implementation(bool secondSwing) override;
+
+	/** Montages du coup normal (les assets du Basher, routés 1P/3P par la base). */
+	UPROPERTY(EditDefaultsOnly, Category = "HostilePlanet|Katana|Anim")
+	FFGWeightedEquipmentMontageArray FirstSwingMontages;
+
+	/** Montages du second coup (le stinger du Basher). */
+	UPROPERTY(EditDefaultsOnly, Category = "HostilePlanet|Katana|Anim")
+	FFGWeightedEquipmentMontageArray SecondSwingMontages;
 
 private:
 	/** Lance une onde de coupe depuis la pointe de la lame (os WaveSocket). */

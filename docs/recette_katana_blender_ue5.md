@@ -40,7 +40,8 @@ les conventions du modèle sont identiques, seule la géométrie change.
 |---|---|
 | [fbx/SK_HP_Katana.fbx](fbx/SK_HP_Katana.fbx) | mesh + armature, prêt à importer (~29 Ko) |
 | [fbx/katana_hp.blend](fbx/katana_hp.blend) | la scène Blender, pour retoucher |
-| [img/katana_hp_profil.png](img/katana_hp_profil.png) · [img/katana_hp_troisquarts.png](img/katana_hp_troisquarts.png) | rendus de contrôle |
+| [fbx/SM_HP_SlashArc.fbx](fbx/SM_HP_SlashArc.fbx) · [fbx/slasharc_hp.blend](fbx/slasharc_hp.blend) | le croissant de la salve (Static Mesh, ~18 Ko) |
+| [img/katana_hp_profil.png](img/katana_hp_profil.png) · [img/katana_hp_troisquarts.png](img/katana_hp_troisquarts.png) · [img/slasharc_hp.png](img/slasharc_hp.png) | rendus de contrôle |
 
 ## Prérequis
 
@@ -122,7 +123,25 @@ au sol et dans les conteneurs. **Même FBX, deuxième import** :
 
 **Résultat attendu** : `SM_HP_Katana` (Static Mesh) à côté de `SK_HP_Katana`.
 
-### Étape 6 — Sauvegarder et fermer
+### Étape 6 — Importer le croissant de la salve (SM_HP_SlashArc)
+
+Le visuel de l'onde de coupe des mk2/mk3 : un croissant que `AHP_SlashWave` habille d'un
+matériau émissif et anime par code. Sans lui, l'onde reste invisible mais fonctionne
+(une ligne « SM_HP_SlashArc absent » l'indique dans le log).
+
+1. Toujours dans `/HostilePlanet/Weapons`, **Import** → choisir :
+
+```
+/home/esteban/SatisfactoryModding/hp-worktrees/defense-v04/docs/fbx/SM_HP_SlashArc.fbx
+```
+
+2. Dans les options : **décocher `Skeletal Mesh`** (c'est un Static Mesh, il n'a pas
+   d'armature), **Import Materials / Textures décochés**, Uniform Scale `1.0` ;
+3. **Ne PAS le renommer** : le C++ le cherche sous le nom exact `SM_HP_SlashArc`.
+
+**Résultat attendu** : `SM_HP_SlashArc` (Static Mesh), ~197 cm d'envergure en Y.
+
+### Étape 7 — Sauvegarder et fermer
 
 **File → Save All** (`Ctrl+Shift+S`), puis fermer l'éditeur.
 
@@ -135,10 +154,10 @@ ls -la /home/esteban/SatisfactoryModding/hp-worktrees/defense-v04/Content/Weapon
 → `SK_HP_Katana.uasset`, `SK_HP_Katana_Skeleton.uasset`, `SM_HP_Katana.uasset` présents,
 à côté des trois assets du fusil.
 
-### Étape 7 — Committer les uasset
+### Étape 8 — Committer les uasset
 
 ```bash
-cd /home/esteban/SatisfactoryModding/hp-worktrees/defense-v04 && git add Content/Weapons/ && git commit -m "assets: katana importe (SK_HP_Katana + squelette + SM pour l'item)"
+cd /home/esteban/SatisfactoryModding/hp-worktrees/defense-v04 && git add Content/Weapons/ && git commit -m "assets: croissant de salve importe (SM_HP_SlashArc)"
 ```
 
 **Résultat attendu** : commit créé. (Committer avant tout ship : l'empreinte du Worktree
@@ -196,3 +215,6 @@ L'onde des mk2/mk3 naîtra de l'os `WaveSocket`.
 - 2026-08-11 — « FAILED TO MERGE BONES » rencontré à l'import : UE avait pré-rempli le champ
   Skeleton avec celui du fusil → réponse No, champ à vider explicitement ; étape 3 et Pièges
   mis à jour
+- 2026-08-11 — import du katana fait et validé en jeu (mk1 craftable, AOE OK). Lot v1
+  animations+VFX : croissant SM_HP_SlashArc modélisé/exporté (étape 6 ajoutée), montages de
+  swing du Basher joués depuis le C++, dégâts basculés sur BP_PointDamageType_Energy_C

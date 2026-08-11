@@ -21,8 +21,10 @@ class UFGDamageType;
  *  - dégâts appliqués via UFGPointDamageType::ProcessDamage, le même canal que le
  *    Xeno-Basher -> aggro, flinch et mort vanilla sans code en plus.
  *
- * Aucun visuel pour l'instant : le gameplay se valide avec /katana wave + des hogs
- * en ligne. La coquille VFX (Niagara/plane émissif) viendra dans une étape dédiée.
+ * Visuel : un croissant de coupe (SM_HP_SlashArc, modélisé sous Blender) recouvert d'un
+ * matériau émissif instancié — la technique du jeu lui-même pour ses projectiles
+ * d'énergie (le spitter = un quad émissif déplacé par code). Animé dans Tick (pulsation
+ * + roulis). Si le mesh n'est pas importé, l'onde reste invisible mais fonctionne.
  */
 UCLASS()
 class HOSTILEPLANET_API AHP_SlashWave : public AActor
@@ -62,6 +64,17 @@ private:
 	/** Type de dégâts appliqué (énergie ponctuelle, comme le Basher). Créé dans Init. */
 	UPROPERTY()
 	TObjectPtr<UFGDamageType> DamageType;
+
+	/** Le croissant visible. Créé au constructeur, mesh chargé dans Init. */
+	UPROPERTY()
+	TObjectPtr<class UStaticMeshComponent> ArcMeshComponent;
+
+	/** Le matériau émissif instancié (MI_CeilingLight_01 + Emissive Color/Strenght). */
+	UPROPERTY()
+	TObjectPtr<class UMaterialInstanceDynamic> ArcMaterial;
+
+	/** Horloge d'animation du croissant (pulsation/roulis). */
+	float AnimTime = 0.f;
 
 	/** Qui a lancé l'onde : sert d'instigator aux dégâts et n'est jamais frappé. */
 	TWeakObjectPtr<AController> InstigatorController;

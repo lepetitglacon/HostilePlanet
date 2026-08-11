@@ -441,11 +441,26 @@ void AHP_FaunaDirector::EndPlay(const EEndPlayReason::Type EndPlayReason)
 
 	// Même raison pour les invokers : on a allumé une génération de tuiles sur des spawners DU JEU.
 	// Vider la table suffit à ce que le balayage n'y revienne plus, mais il faut rendre l'état.
-	for (const TPair<FName, TWeakObjectPtr<AFGCreatureSpawner>>& Pair : AssaultInvokers)
+	//
+	// ⚠️ SAUF quand le monde s'en va (quitter vers le bureau, retour au menu, changement de carte) :
+	// `RegisterAsNavigationInvoker` passe par le système de navigation, qui est déjà démonté à ce
+	// moment-là — l'appel plante en lisant un pointeur nul (EXCEPTION_ACCESS_VIOLATION 0x1a0).
+	// Il n'y a de toute façon plus rien à rendre : la nav meurt avec le monde.
+	const bool bWorldGoingAway =
+		EndPlayReason == EEndPlayReason::EndPlayInEditor ||
+		EndPlayReason == EEndPlayReason::LevelTransition ||
+		EndPlayReason == EEndPlayReason::RemovedFromWorld ||
+		EndPlayReason == EEndPlayReason::Quit ||
+		(GetWorld() && GetWorld()->bIsTearingDown);
+
+	if (!bWorldGoingAway)
 	{
-		if (AFGCreatureSpawner* Spawner = Pair.Value.Get())
+		for (const TPair<FName, TWeakObjectPtr<AFGCreatureSpawner>>& Pair : AssaultInvokers)
 		{
-			Spawner->RegisterAsNavigationInvoker(false);
+			if (AFGCreatureSpawner* Spawner = Pair.Value.Get())
+			{
+				Spawner->RegisterAsNavigationInvoker(false);
+			}
 		}
 	}
 	AssaultInvokers.Empty();

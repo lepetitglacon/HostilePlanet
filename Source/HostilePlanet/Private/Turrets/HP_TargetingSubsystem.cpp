@@ -162,14 +162,14 @@ void AHP_TargetingSubsystem::RefreshCell(UHP_TurretComponent* Turret)
 		return;
 	}
 
-	const AActor* Owner = Turret->GetOwner();
-	if (!IsValid(Owner))
+	const AActor* TurretOwner = Turret->GetOwner(); // pas « Owner » : masquerait AActor::Owner (C4458 en Shipping MSVC)
+	if (!IsValid(TurretOwner))
 	{
 		return;
 	}
 
 	const TWeakObjectPtr<UHP_TurretComponent> Key(Turret);
-	const FIntPoint NewCell = FHP_ThreatGrid::LocationToCell(Owner->GetActorLocation());
+	const FIntPoint NewCell = FHP_ThreatGrid::LocationToCell(TurretOwner->GetActorLocation());
 
 	if (const FIntPoint* PreviousCell = TurretCell.Find(Key))
 	{

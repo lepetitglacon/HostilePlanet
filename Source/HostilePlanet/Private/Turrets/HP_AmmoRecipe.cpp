@@ -29,4 +29,11 @@ UHP_AmmoRecipe::UHP_AmmoRecipe()
 	// Assembleur : deux entrées, c'est la machine du mélange douille + poudre.
 	mProducedIn.Add(TSoftClassPtr<UObject>(
 		FSoftObjectPath(TEXT("/Game/FactoryGame/Buildable/Factory/AssemblerMk1/Build_AssemblerMk1.Build_AssemblerMk1_C"))));
+
+	// Établi pour le dépannage, exactement comme la douille (UHP_CasingRecipe) : à sec en plein
+	// assaut, on doit pouvoir recharger quelques munitions à la main sans attendre une chaîne de
+	// production. L'assembleur reste la seule voie viable à l'échelle — 2 s par lot de 2 à la main,
+	// personne n'alimente une tourelle comme ça.
+	mProducedIn.Add(TSoftClassPtr<UObject>(
+		FSoftObjectPath(TEXT("/Game/FactoryGame/Buildable/-Shared/WorkBench/BP_WorkBenchComponent.BP_WorkBenchComponent_C"))));
 }

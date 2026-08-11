@@ -5,8 +5,8 @@
 #include "HP_AmmoRecipe.generated.h"
 
 /**
- * Douille + Poudre noire → Munition (#58), à l'assembleur. LA recette de munition, il n'y en a
- * pas d'autre.
+ * Douille + Poudre noire → Munition (#58), à l'assembleur — et à l'établi pour le dépannage. LA
+ * recette de munition, il n'y en a pas d'autre.
  *
  * C'est la boucle entière du mod : la tourelle tire une munition et éjecte sa douille, la douille
  * repart à l'assembleur, on la recharge de poudre, elle redevient une munition. On ne produit du

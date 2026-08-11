@@ -35,7 +35,7 @@ public class HostilePlanet : ModuleRules
 			"RenderCore",
 			"CinematicCamera",
 			"Foliage",
-			//"Niagara",
+			"Niagara", // particules de la salve du katana (systeme vanilla attache a l'onde)
 			//"EnhancedInput",
 			//"GameplayCameras",
 			//"TemplateSequence",

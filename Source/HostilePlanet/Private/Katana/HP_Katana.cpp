@@ -4,6 +4,8 @@
 
 #include "DamageTypes/FGPointDamageType.h"
 
+#include "AkAudioEvent.h"
+#include "AkGameplayStatics.h"
 #include "Animation/AnimMontage.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Engine/SkeletalMesh.h"
@@ -126,6 +128,11 @@ void AHP_Katana::BeginPlay()
 		KatanaMeshComponent->SetRelativeRotation(GripRotation);
 	}
 
+	// Son de coupe : chargé une fois ici (LoadClass/LoadObject au BeginPlay, jamais
+	// ConstructorHelpers hors constructeur).
+	SwingSound = LoadObject<UAkAudioEvent>(nullptr,
+		TEXT("/Game/WwiseAudio/Events/Equipment/RebarGun/Play_RebarGun_StunFire.Play_RebarGun_StunFire"));
+
 	// Bascule des dégâts sur la classe énergie VANILLA (celle de l'instance du Basher) :
 	// elle porte les effets d'impact du jeu (étincelles, son) en plus du canal de dégâts.
 	// LoadClass au BeginPlay (PAS ConstructorHelpers hors constructeur — crash au chargement).
@@ -146,6 +153,11 @@ void AHP_Katana::Multicast_PlaySwingEffects_Implementation(bool secondSwing)
 
 	FFGWeightedEquipmentMontage PickedMontage;
 	PlayWeightedEquipmentMontage(secondSwing ? SecondSwingMontages : FirstSwingMontages, PickedMontage);
+
+	if (SwingSound)
+	{
+		UAkGameplayStatics::PostAkEventAtLocation(GetWorld(), SwingSound, GetActorLocation(), GetActorRotation());
+	}
 }
 
 void AHP_Katana::SetGripOffset(const FVector& NewOffset)

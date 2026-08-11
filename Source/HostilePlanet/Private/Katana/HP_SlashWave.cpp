@@ -11,6 +11,9 @@
 #include "GameFramework/Pawn.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Materials/MaterialInterface.h"
+#include "NiagaraComponent.h"
+#include "NiagaraFunctionLibrary.h"
+#include "NiagaraSystem.h"
 
 DEFINE_LOG_CATEGORY(LogHPKatana);
 
@@ -68,9 +71,12 @@ void AHP_SlashWave::Init(AController* InInstigatorController, float InRange, flo
 		ArcMeshComponent->SetRelativeScale3D(FVector(1.f, HalfWidth / 100.f, 1.f));
 
 		static const TCHAR* MaterialCandidates[] = {
-			TEXT("/Game/FactoryGame/Equipment/BuildGun/Material/HologramColor_Inst.HologramColor_Inst"),
+			// Le dome d'energie de l'Alien Power Augmenter : translucide, ANIME, applique
+			// a un mesh statique par le jeu lui-meme — exactement le rendu « onde ».
+			TEXT("/Game/FactoryGame/VFX/Factory/AlienPower/MI_AlienPower_Dome_01.MI_AlienPower_Dome_01"),
+			// Replis : le tourbillon du portail, puis l'hologramme (gris mais visible).
+			TEXT("/Game/FactoryGame/Buildable/Factory/Portal/Material/MI_Portal_Inst.MI_Portal_Inst"),
 			TEXT("/Game/FactoryGame/Equipment/BuildGun/Material/Hologram_Blue_Inst.Hologram_Blue_Inst"),
-			TEXT("/Game/FactoryGame/Buildable/Factory/CeilingLight/Material/MI_CeilingLight_01.MI_CeilingLight_01"),
 		};
 		for (const TCHAR* Path : MaterialCandidates)
 		{
@@ -102,57 +108,23 @@ void AHP_SlashWave::Init(AController* InInstigatorController, float InRange, flo
 	}
 	HitSound = LoadObject<UAkAudioEvent>(nullptr,
 		TEXT("/Game/WwiseAudio/Events/Character/Enemy/Spitter/Play_E_Spitter_Projectile_Land.Play_E_Spitter_Projectile_Land"));
-}
 
-void AHP_SlashWave::SpawnGhost()
-{
-	if (!ArcMeshComponent || !ArcMeshComponent->GetStaticMesh())
+	// Les particules : le système Niagara du projectile du spitter, attaché au croissant.
+	// Chemin PLAUSIBLE (déduit du dossier de son matériau — les systèmes Niagara ne sont
+	// pas distribués dans le starter project, impossible de vérifier sur disque) : si le
+	// jeu ne le trouve pas, on le lit dans le log et on cherchera un autre chemin.
+	if (UNiagaraSystem* TrailSystem = LoadObject<UNiagaraSystem>(nullptr,
+		TEXT("/Game/FactoryGame/VFX/Character/Creature/Spitter/NS_Spitter_SingleShot_01.NS_Spitter_SingleShot_01")))
 	{
-		return;
+		TrailComponent = UNiagaraFunctionLibrary::SpawnSystemAttached(
+			TrailSystem, RootComponent, NAME_None,
+			FVector::ZeroVector, FRotator::ZeroRotator,
+			EAttachLocation::SnapToTarget, /*bAutoDestroy*/ true);
+		UE_LOG(LogHPKatana, Log, TEXT("[HP] Onde : particules NS_Spitter_SingleShot_01 attachees."));
 	}
-	UStaticMeshComponent* Ghost = NewObject<UStaticMeshComponent>(this);
-	Ghost->SetStaticMesh(ArcMeshComponent->GetStaticMesh());
-	if (ArcMaterial)
+	else
 	{
-		Ghost->SetMaterial(0, ArcMaterial);
-	}
-	Ghost->SetCollisionEnabled(ECollisionEnabled::NoCollision);
-	Ghost->SetGenerateOverlapEvents(false);
-	Ghost->SetCastShadow(false);
-	Ghost->SetMobility(EComponentMobility::Movable);
-	Ghost->SetupAttachment(RootComponent);
-	Ghost->RegisterComponent();
-	// Transform ABSOLU : le fantôme reste sur place pendant que l'onde file.
-	Ghost->SetAbsolute(true, true, true);
-	Ghost->SetWorldLocationAndRotation(GetActorLocation(), GetActorRotation());
-	const FVector Scale = ArcMeshComponent->GetComponentScale() * 0.9f;
-	Ghost->SetWorldScale3D(Scale);
-
-	FGhost Entry;
-	Entry.Component = Ghost;
-	Entry.SpawnTime = GetWorld() ? GetWorld()->GetTimeSeconds() : 0.f;
-	Entry.BaseScale = Scale;
-	Ghosts.Add(Entry);
-}
-
-void AHP_SlashWave::UpdateGhosts(float Now)
-{
-	constexpr float GhostLifetime = 0.25f;
-	for (int32 i = Ghosts.Num() - 1; i >= 0; --i)
-	{
-		UStaticMeshComponent* Ghost = Ghosts[i].Component.Get();
-		const float Age = Now - Ghosts[i].SpawnTime;
-		if (!Ghost || Age >= GhostLifetime)
-		{
-			if (Ghost)
-			{
-				Ghost->DestroyComponent();
-			}
-			Ghosts.RemoveAtSwap(i);
-			continue;
-		}
-		// Le sillage rétrécit en vieillissant — l'onde laisse une trace qui se referme.
-		Ghost->SetWorldScale3D(Ghosts[i].BaseScale * (1.f - Age / GhostLifetime));
+		UE_LOG(LogHPKatana, Log, TEXT("[HP] Onde : NS_Spitter_SingleShot_01 introuvable a ce chemin — pas de particules ce coup-ci."));
 	}
 }
 
@@ -204,14 +176,6 @@ void AHP_SlashWave::Tick(float DeltaSeconds)
 
 	SetActorLocation(End);
 	Traveled += Step;
-
-	// La traînée : un fantôme posé tous les 120 cm, qui rétrécit sur place.
-	if (Traveled - LastGhostDistance >= 120.f)
-	{
-		LastGhostDistance = Traveled;
-		SpawnGhost();
-	}
-	UpdateGhosts(World->GetTimeSeconds());
 
 	// Animation du croissant : une pulsation d'échelle et un léger roulis — l'onde vit
 	// moins d'une demi-seconde, l'œil n'a besoin que d'une trace lumineuse qui vibre.

@@ -116,4 +116,9 @@ private:
 
 	/** 0 = le prochain coup accepté est un premier coup, 1 = un second coup. */
 	int32 ComboIndex = 0;
+
+	/** Son de coupe (placeholder : la décharge du stun rebar — les montages vanilla du
+	 *  Basher sont muets chez nous, leurs sons ne passent pas par leurs notifies). */
+	UPROPERTY()
+	TObjectPtr<class UAkAudioEvent> SwingSound;
 };

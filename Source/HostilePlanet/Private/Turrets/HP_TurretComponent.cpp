@@ -1,6 +1,7 @@
 #include "Turrets/HP_TurretComponent.h"
 
 #include "Core/HP_ModConfiguration.h"
+#include "Turrets/HP_TargetingSubsystem.h"
 
 #include "Creature/FGCreature.h"
 #include "FGHealthComponent.h"
@@ -164,6 +165,14 @@ void UHP_TurretComponent::BeginPlay()
 	// AVANT StartFiring() : la cadence de tir est lue au moment d'armer le timer.
 	ApplyConfig();
 
+	// Inscription au ciblage partagé (#54, lot 1) ICI et pas dans StartFiring() : celui-ci sort
+	// avant en pilotage externe, et c'est ce détour qui laissait les vraies tourelles-machines hors
+	// du registre historique `ActiveTurrets`.
+	if (AHP_TargetingSubsystem* Targeting = AHP_TargetingSubsystem::Get(this))
+	{
+		Targeting->RegisterTurret(this);
+	}
+
 	StartFiring();
 }
 
@@ -172,6 +181,11 @@ void UHP_TurretComponent::EndPlay(const EEndPlayReason::Type EndPlayReason)
 	if (UWorld* World = GetWorld())
 	{
 		World->GetTimerManager().ClearTimer(FireTimerHandle);
+	}
+
+	if (AHP_TargetingSubsystem* Targeting = AHP_TargetingSubsystem::Get(this))
+	{
+		Targeting->UnregisterTurret(this);
 	}
 
 	ActiveTurrets.Remove(TWeakObjectPtr<UHP_TurretComponent>(this));

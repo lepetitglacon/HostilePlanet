@@ -1,5 +1,6 @@
 #include "Turrets/HP_TurretCommand.h"
 
+#include "Turrets/HP_TargetingSubsystem.h"
 #include "Turrets/HP_TurretComponent.h"
 #include "Turrets/HP_TurretSchematic.h"
 #include "Turrets/HP_BuildableTurret.h"
@@ -16,7 +17,7 @@
 AHP_TurretCommand::AHP_TurretCommand()
 {
 	CommandName = TEXT("turret");
-	Usage = FText::FromString(TEXT("/turret | /turret unlock | /turret ammo [n] | /turret off [all] | /turret stats | /turret set <range|dmg|rate|debug> <v> | /turret bench <T> [vague] [s] | bench ramp <T> [vague] | bench sim <T> <M> [s] | bench off"));
+	Usage = FText::FromString(TEXT("/turret | /turret unlock | /turret ammo [n] | /turret off [all] | /turret stats | /turret set <range|dmg|rate|debug> <v> | /turret targeting [set <cle> <v>] | /turret bench <T> [vague] [s] | bench ramp <T> [vague] | bench sim <T> <M> [s] | bench off"));
 	MinNumberOfArguments = 0;
 	bOnlyUsableByPlayer = true;
 }
@@ -89,6 +90,53 @@ EExecutionStatus AHP_TurretCommand::ExecuteCommand_Implementation(UCommandSender
 		Sender->SendChatMessage(
 			TEXT("Tourelle debloquee. Menu de construction (Q) > Organisation > Tours."),
 			FLinearColor::Green);
+		return EExecutionStatus::COMPLETED;
+	}
+
+	// /turret targeting [set <cle> <valeur>] -> etat du ciblage partage (#54, lot 1).
+	//
+	// Le seul moyen de verifier que le registre ne ment pas : il doit lister TOUTES les tourelles
+	// vivantes, y compris les tourelles-machines que l'ancien registre `ActiveTurrets` ratait.
+	if (Arguments.Num() >= 1 && Arguments[0].Equals(TEXT("targeting"), ESearchCase::IgnoreCase))
+	{
+		AHP_TargetingSubsystem* Targeting = AHP_TargetingSubsystem::Get(PlayerController->GetWorld());
+		if (!Targeting)
+		{
+			Sender->SendChatMessage(TEXT("Ciblage introuvable (subsystem non enregistre ?)."), FLinearColor::Red);
+			return EExecutionStatus::UNCOMPLETED;
+		}
+
+		if (Arguments.Num() >= 2 && Arguments[1].Equals(TEXT("set"), ESearchCase::IgnoreCase))
+		{
+			if (Arguments.Num() < 4)
+			{
+				Sender->SendChatMessage(
+					TEXT("Usage : /turret targeting set <tickhz|cellsize|maxtraces|losttl|losmove|losgrace|presentation|maxpertarget|asynclos> <valeur>"),
+					FLinearColor::Red);
+				return EExecutionStatus::UNCOMPLETED;
+			}
+
+			const float Value = FCString::Atof(*Arguments[3]);
+			if (!Targeting->SetSetting(Arguments[2], Value))
+			{
+				Sender->SendChatMessage(
+					FString::Printf(TEXT("Reglage inconnu : %s"), *Arguments[2]), FLinearColor::Red);
+				return EExecutionStatus::UNCOMPLETED;
+			}
+
+			// On reaffiche la ligne complete : le clamp a pu corriger la valeur saisie, et le voir
+			// vaut mieux que de le decouvrir au banc.
+			for (const FString& Line : Targeting->GetSettingsReport())
+			{
+				Sender->SendChatMessage(Line, FLinearColor::Green);
+			}
+			return EExecutionStatus::COMPLETED;
+		}
+
+		for (const FString& Line : Targeting->GetReport())
+		{
+			Sender->SendChatMessage(Line, FLinearColor::Yellow);
+		}
 		return EExecutionStatus::COMPLETED;
 	}
 

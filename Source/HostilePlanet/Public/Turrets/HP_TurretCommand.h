@@ -14,6 +14,9 @@
  * - /turret off all             retire toutes les tourelles
  * - /turret stats               état de toutes les tourelles (portée, dégâts, kills)
  * - /turret set <k> <v>         règle range|dmg|rate|debug sur TOUTES les tourelles, à chaud
+ * - /turret targeting           état du ciblage partagé (#54) : tourelles inscrites, cellules
+ *                               défendues, réglages courants
+ * - /turret targeting set <k> <v>   règle le ciblage à chaud (tickhz, maxtraces, presentation…)
  * - /turret bench <T> [vague] [s]   LE BANC (#81) : T tourelles en anneau + vagues sans fin (poches
  *                                   noai pilotées en boids — un coût CONTRÔLÉ)
  * - /turret bench assault <T> <M> [dist_m]  les vagues sont de VRAIS ASSAUTS du director : c'est

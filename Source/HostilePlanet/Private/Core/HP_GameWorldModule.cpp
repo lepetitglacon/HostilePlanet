@@ -6,6 +6,7 @@
 #include "Threat/HP_ThreatSubsystem.h"
 #include "Siege/HP_DamageCommand.h"
 #include "Integrity/HP_RepairCommand.h"
+#include "Turrets/HP_TargetingSubsystem.h"
 #include "Turrets/HP_TurretCommand.h"
 #include "Turrets/HP_TurretSchematic.h"
 #include "Turrets/HP_ComponentsSchematic.h"
@@ -91,4 +92,7 @@ UHP_GameWorldModule::UHP_GameWorldModule()
 	// Voix d'ADO : guette l'UI du joueur puis joue la replique d'intro 5 s apres. Spawn local
 	// (la popup de message est locale au joueur), aucune replication.
 	ModSubsystems.Add(AHP_VoiceSubsystem::StaticClass());
+	// Ciblage partage des tourelles (#54). APRES le director de faune : c'est lui qui alimentera
+	// l'index des cibles (#107). Au lot 1 il ne fait que tenir le registre des tourelles.
+	ModSubsystems.Add(AHP_TargetingSubsystem::StaticClass());
 }

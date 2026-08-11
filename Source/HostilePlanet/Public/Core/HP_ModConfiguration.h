@@ -109,6 +109,18 @@ struct FHP_TurretsConfig
 
 	UPROPERTY(BlueprintReadWrite, Category = "HostilePlanet|Config")
 	float FireInterval = 0.5f;
+
+	/**
+	 * Tourelles autorisées à tirer sur la même cible avant qu'elle soit considérée « prise » (#111).
+	 * Règle de jeu, pas de performance : c'est ce qui empêche dix tourelles de vider leur chargeur
+	 * sur le même mob pendant que les autres avancent.
+	 */
+	UPROPERTY(BlueprintReadWrite, Category = "HostilePlanet|Config")
+	int32 MaxTurretsPerTarget = 2;
+
+	/** Délai avant qu'une cible perdue de vue soit relâchée (s) (#111). */
+	UPROPERTY(BlueprintReadWrite, Category = "HostilePlanet|Config")
+	float LosLostGraceS = 1.f;
 };
 
 /** Section « Maintenance » — UHP_RepairAgentComponent (un par poste). */
@@ -153,6 +165,34 @@ struct FHP_PerformanceConfig
 
 	UPROPERTY(BlueprintReadWrite, Category = "HostilePlanet|Config")
 	int32 VfxMaxSimultaneous = 24;
+
+	// --- Ciblage des tourelles (#54) ---------------------------------------------------
+	// Ces six-là n'achètent QUE des images par seconde : à scénario identique, les tourelles
+	// tuent les mêmes créatures avec les mêmes munitions.
+
+	/** Reconstructions de l'index de ciblage par seconde. Rien à voir avec la cadence de tir. */
+	UPROPERTY(BlueprintReadWrite, Category = "HostilePlanet|Config")
+	float TargetingTickHz = 5.f;
+
+	/** Maille du hachage spatial des cibles (cm). Un peu plus que la portée d'une tourelle. */
+	UPROPERTY(BlueprintReadWrite, Category = "HostilePlanet|Config")
+	float IndexCellSizeCm = 5000.f;
+
+	/** Plafond de traces de ligne de vue par frame, toutes tourelles confondues. */
+	UPROPERTY(BlueprintReadWrite, Category = "HostilePlanet|Config")
+	int32 MaxLosTracesPerFrame = 64;
+
+	/** Durée de validité d'un résultat de ligne de vue (s). */
+	UPROPERTY(BlueprintReadWrite, Category = "HostilePlanet|Config")
+	float LosCacheTtlS = 0.4f;
+
+	/** Au-delà de cette distance au joueur, une tourelle tire toujours mais ne s'anime plus (cm). */
+	UPROPERTY(BlueprintReadWrite, Category = "HostilePlanet|Config")
+	float PresentationDistanceCm = 15000.f;
+
+	/** Traces de ligne de vue différées d'une frame. Couper ne sert qu'à comparer au banc. */
+	UPROPERTY(BlueprintReadWrite, Category = "HostilePlanet|Config")
+	bool bAsyncLos = true;
 };
 
 /** Miroir de la config entière. Une sous-struct par section de l'écran. */

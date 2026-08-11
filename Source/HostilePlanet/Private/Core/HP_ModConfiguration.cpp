@@ -332,6 +332,14 @@ UHP_ModConfiguration::UHP_ModConfiguration(const FObjectInitializer& ObjectIniti
 		LOCTEXT("HP_TurretRof", "Délai entre deux tirs (s)"),
 		LOCTEXT("HP_TurretRofTip", "Court = cadence élevée, et consommation de munitions proportionnelle."));
 
+	AddInt(ObjectInitializer, Classes, Turrets, TEXT("MaxTurretsPerTarget"), 2, 1, 64,
+		LOCTEXT("HP_MaxPerTarget", "Tourelles par cible"),
+		LOCTEXT("HP_MaxPerTargetTip", "Combien de tourelles s'acharnent au maximum sur la même créature. Bas = le feu se répartit sur la vague ; haut = les cibles isolées tombent plus vite. La limite saute s'il ne reste qu'une créature."));
+
+	AddFloat(ObjectInitializer, Classes, Turrets, TEXT("LosLostGraceS"), 1.f, 0.f, 30.f,
+		LOCTEXT("HP_LosGrace", "Délai avant d'abandonner une cible (s)"),
+		LOCTEXT("HP_LosGraceTip", "Temps pendant lequel une tourelle garde sa cible après l'avoir perdue de vue. 0 = elle change de cible dès qu'un obstacle passe devant."));
+
 	// --- Maintenance --------------------------------------------------------------------
 	UConfigPropertySection* Maintenance = MakeSection(ObjectInitializer, Classes, RootSection, TEXT("Maintenance"),
 		LOCTEXT("HP_SecMaint", "Maintenance"),
@@ -377,6 +385,33 @@ UHP_ModConfiguration::UHP_ModConfiguration(const FObjectInitializer& ObjectIniti
 	AddInt(ObjectInitializer, Classes, Performance, TEXT("VfxMaxSimultaneous"), 24, 0, 128,
 		LOCTEXT("HP_VfxMax", "Effets de dégâts simultanés"),
 		LOCTEXT("HP_VfxMaxTip", "Nombre maximum de bâtiments affichant des effets en même temps. 0 les désactive."));
+
+	// Ciblage des tourelles (#54). Rangés en Performance et pas en Tourelles à dessein : à
+	// scénario identique, ils ne changent ni les cibles choisies ni les munitions consommées.
+
+	AddFloat(ObjectInitializer, Classes, Performance, TEXT("TargetingTickHz"), 5.f, 0.5f, 60.f,
+		LOCTEXT("HP_TargetHz", "Rafraîchissement du ciblage (Hz)"),
+		LOCTEXT("HP_TargetHzTip", "Combien de fois par seconde les tourelles réévaluent qui est à portée. Baisser économise du CPU au prix d'une visée qui suit les créatures rapides avec un peu de retard."));
+
+	AddFloat(ObjectInitializer, Classes, Performance, TEXT("IndexCellSizeCm"), 5000.f, 500.f, 50000.f,
+		LOCTEXT("HP_IndexCell", "Maille de recherche des cibles"),
+		LOCTEXT("HP_IndexCellTip", "Taille des cases dans lesquelles les créatures sont rangées pour être retrouvées vite (cm). À laisser tel quel sauf mesure contraire."));
+
+	AddInt(ObjectInitializer, Classes, Performance, TEXT("MaxLosTracesPerFrame"), 64, 1, 4096,
+		LOCTEXT("HP_MaxTraces", "Vérifications de vue par image"),
+		LOCTEXT("HP_MaxTracesTip", "Plafond des tests « la cible est-elle derrière un mur ? » par image, toutes tourelles confondues. C'est le poste le plus cher de la défense : baisser si une grosse base fait chuter les images par seconde."));
+
+	AddFloat(ObjectInitializer, Classes, Performance, TEXT("LosCacheTtlS"), 0.4f, 0.f, 10.f,
+		LOCTEXT("HP_LosTtl", "Mémoire des vérifications de vue (s)"),
+		LOCTEXT("HP_LosTtlTip", "Durée pendant laquelle le résultat d'un test de vue est réutilisé au lieu d'être refait. 0 = tout est retesté en permanence (très coûteux)."));
+
+	AddFloat(ObjectInitializer, Classes, Performance, TEXT("PresentationDistanceCm"), 15000.f, 0.f, 200000.f,
+		LOCTEXT("HP_PresDist", "Distance d'animation des tourelles"),
+		LOCTEXT("HP_PresDistTip", "Au-delà, une tourelle continue de viser, de tirer et de consommer, mais ne fait plus tourner sa tête ni ses effets (cm). C'est ce qui permet d'en poser beaucoup."));
+
+	AddBool(ObjectInitializer, Classes, Performance, TEXT("bAsyncLos"), true,
+		LOCTEXT("HP_AsyncLos", "Vérifications de vue différées"),
+		LOCTEXT("HP_AsyncLosTip", "Étale les tests de vue sur l'image suivante au lieu d'attendre la réponse. À laisser activé : couper ne sert qu'à mesurer la différence."));
 }
 
 FConfigId UHP_ModConfiguration::GetConfigId()

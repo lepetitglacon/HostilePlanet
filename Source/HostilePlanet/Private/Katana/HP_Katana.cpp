@@ -41,15 +41,15 @@ AHP_Katana::AHP_Katana()
 	FallbackDamage->mShouldDamageDestructible = true;
 	mDamageTypes.Add(FallbackDamage);
 
-	// --- Montages de swing : LES ASSETS DU BASHER, routés 1P/3P par PlayWeightedEquipmentMontage ---
-	// (rappel nommage croisé : le Basher vit dans les dossiers StunSpear). Pas de
-	// Montage_Equipment (ils animent SON squelette), et PAS le stinger : c'est l'uppercut
-	// qui part du bas — testé, il casse le rythme d'un katana. Deux coups tranchés :
-	// le coup A en premier, le coup B en second.
+	// --- Montages de swing, routés 1P/3P par PlayWeightedEquipmentMontage ---
+	// Premier coup FIXE (le coup tranché du Basher), second coup TIRÉ AU SORT parmi
+	// cinq variantes — Right_02 du Basher + les quatre coups du combo du Zapper
+	// (ShockShankAttack_01..04, animations de BRAS du dossier FirstPerson ; celles du
+	// dossier de l'arme animent le squelette du Basher, testé et écarté). Pondération
+	// égale : c'est le rôle natif de la liste (le vanilla fait pareil). Pas le stinger :
+	// l'uppercut qui part du bas casse le rythme d'un katana.
 	static ConstructorHelpers::FObjectFinder<UAnimMontage> Attack1P_A(
 		TEXT("/Game/FactoryGame/Character/Player/Animation/FirstPerson/StunSpearAttack_Montage.StunSpearAttack_Montage"));
-	static ConstructorHelpers::FObjectFinder<UAnimMontage> Attack1P_B(
-		TEXT("/Game/FactoryGame/Character/Player/Animation/FirstPerson/StunSpearAttack_Right_02_Montage.StunSpearAttack_Right_02_Montage"));
 	static ConstructorHelpers::FObjectFinder<UAnimMontage> Attack3P_A(
 		TEXT("/Game/FactoryGame/Character/Player/Animation/ThirdPerson/StunSpearAttack_01_Montage.StunSpearAttack_01_Montage"));
 	static ConstructorHelpers::FObjectFinder<UAnimMontage> Attack3P_B(
@@ -63,12 +63,33 @@ AHP_Katana::AHP_Katana()
 		if (Attack3P_A.Succeeded()) { Swing.Montage_3P = Attack3P_A.Object; }
 		FirstSwingMontages.Montages.Add(Swing);
 	}
-	if (Attack1P_B.Succeeded() || Attack3P_B.Succeeded())
+
+	static ConstructorHelpers::FObjectFinder<UAnimMontage> Attack1P_B(
+		TEXT("/Game/FactoryGame/Character/Player/Animation/FirstPerson/StunSpearAttack_Right_02_Montage.StunSpearAttack_Right_02_Montage"));
+	static ConstructorHelpers::FObjectFinder<UAnimMontage> Shank1P_01(
+		TEXT("/Game/FactoryGame/Character/Player/Animation/FirstPerson/ShockShankAttack_01_Montage.ShockShankAttack_01_Montage"));
+	static ConstructorHelpers::FObjectFinder<UAnimMontage> Shank1P_02(
+		TEXT("/Game/FactoryGame/Character/Player/Animation/FirstPerson/ShockShankAttack_02_Montage.ShockShankAttack_02_Montage"));
+	static ConstructorHelpers::FObjectFinder<UAnimMontage> Shank1P_03(
+		TEXT("/Game/FactoryGame/Character/Player/Animation/FirstPerson/ShockShankAttack_03_Montage.ShockShankAttack_03_Montage"));
+	static ConstructorHelpers::FObjectFinder<UAnimMontage> Shank1P_04(
+		TEXT("/Game/FactoryGame/Character/Player/Animation/FirstPerson/ShockShankAttack_04_Montage.ShockShankAttack_04_Montage"));
+
+	const ConstructorHelpers::FObjectFinder<UAnimMontage>* SecondSwingFinders[] = {
+		&Attack1P_B, &Shank1P_01, &Shank1P_02, &Shank1P_03, &Shank1P_04,
+	};
+	for (int32 i = 0; i < UE_ARRAY_COUNT(SecondSwingFinders); ++i)
 	{
+		if (!SecondSwingFinders[i]->Succeeded())
+		{
+			continue;
+		}
 		FFGWeightedEquipmentMontage Swing;
 		Swing.Weight = 1.f;
-		if (Attack1P_B.Succeeded()) { Swing.Montage_1P = Attack1P_B.Object; }
-		if (Attack3P_B.Succeeded()) { Swing.Montage_3P = Attack3P_B.Object; }
+		Swing.Montage_1P = SecondSwingFinders[i]->Object;
+		// 3P : on alterne les deux tranchés troisième personne disponibles.
+		UAnimMontage* Montage3P = (i % 2 == 0) ? Attack3P_B.Object : Attack3P_A.Object;
+		if (Montage3P) { Swing.Montage_3P = Montage3P; }
 		SecondSwingMontages.Montages.Add(Swing);
 	}
 
@@ -255,6 +276,9 @@ void AHP_Katana::SetSecondSwingMontage1P(UAnimMontage* Montage)
 		SecondSwingMontages.Montages.AddDefaulted();
 		SecondSwingMontages.Montages[0].Weight = 1.f;
 	}
+	// Épingler un montage remplace tout le pool aléatoire : le cheat sert à isoler UNE
+	// animation pour la juger. Rééquiper l'arme restaure le pool par défaut.
+	SecondSwingMontages.Montages.SetNum(1);
 	SecondSwingMontages.Montages[0].Montage_1P = Montage;
 }
 

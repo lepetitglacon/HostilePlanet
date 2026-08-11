@@ -102,6 +102,42 @@ namespace
 	}
 
 	/**
+	 * Rayon dans lequel CE spawner a le droit de faire naître ses créatures (`mSpawnRadius`).
+	 *
+	 * C'est la réponse du jeu à « où mes bestioles peuvent-elles apparaître ? », et donc la zone où
+	 * il existe forcément de la navmesh praticable pour l'espèce — un spawner de grotte n'a jamais
+	 * fait naître ses araignées dans la roche. On s'en sert pour aller CHERCHER cette navmesh au lieu
+	 * de la deviner par une trace au sol.
+	 *
+	 * `mSpawnRadius` est `protected` et un spawner est un acteur du NIVEAU : même mur que
+	 * `mNumberOfCreatures`, même échappatoire — la réflexion UPROPERTY.
+	 */
+	float GetSpawnRadiusCm(AFGCreatureSpawner* Spawner, float FallbackCm)
+	{
+		if (!IsValid(Spawner))
+		{
+			return FallbackCm;
+		}
+
+		static FFloatProperty* RadiusProperty = nullptr;
+		static bool bResolved = false;
+		if (!bResolved)
+		{
+			bResolved = true;
+			RadiusProperty = FindFProperty<FFloatProperty>(
+				AFGCreatureSpawner::StaticClass(), TEXT("mSpawnRadius"));
+		}
+
+		if (!RadiusProperty)
+		{
+			return FallbackCm;
+		}
+
+		const float Radius = RadiusProperty->GetPropertyValue_InContainer(Spawner);
+		return (Radius > 100.f) ? Radius : FallbackCm;
+	}
+
+	/**
 	 * Pose une position sur le terrain. Duplique volontairement `AHP_WaveSubsystem::ProjectToGround`.
 	 *
 	 * Les deux disparaîtront ensemble en #74, quand le director absorbera les vagues ; factoriser
@@ -2476,6 +2512,44 @@ bool AHP_FaunaDirector::RemoveResidentGroup(FName NestKey)
 // matérialisation, boids — suit ses waypoints. Effet gameplay recherché : l'axe d'approche devient
 // stable et lisible (« ils passent par le défilé nord ») — c'est là qu'on pose ses tourelles.
 
+ANavigationData* AHP_FaunaDirector::GetNavDataForSpecies(uint8 SpeciesIndex, const FVector& Near,
+	FName* OutAgentName) const
+{
+	UWorld* World = GetWorld();
+	UNavigationSystemV1* NavSys = World ? UNavigationSystemV1::GetCurrent(World) : nullptr;
+	if (!NavSys)
+	{
+		return nullptr;
+	}
+
+	// ⚠️ SIX NAVMESH DANS CE JEU, UNE PAR AGENT (Critter, Default, Alpha, Elite, Giraffe, Turtle —
+	// voir DefaultEngine.ini). Toute API de navigation appelée sans agent tape dans « Default », et
+	// router une araignée là-dessus revient à demander où passe un bipède de 1,44 m. La classe de
+	// l'espèce sait à quel agent elle appartient : c'est la seule source valable.
+	if (SpeciesTable.IsValidIndex(SpeciesIndex))
+	{
+		if (const UClass* SpeciesClass = SpeciesTable[SpeciesIndex].LoadSynchronous())
+		{
+			if (const AFGCreature* SpeciesCDO = SpeciesClass->GetDefaultObject<AFGCreature>())
+			{
+				FNavAgentProperties AgentProps;
+				if (SpeciesCDO->GetAdjustedNavAgentProps(AgentProps, World))
+				{
+					if (OutAgentName)
+					{
+						*OutAgentName = SpeciesCDO->GetNavAgentName();
+					}
+					return NavSys->GetNavDataForProps(AgentProps, Near);
+				}
+			}
+		}
+	}
+
+	// Agent illisible : la navmesh par défaut, c'est-à-dire le comportement d'avant. On ne régresse
+	// pas, mais l'appelant doit pouvoir le DIRE — d'où `OutAgentName` laissé tel quel.
+	return NavSys->GetDefaultNavDataInstance(FNavigationSystem::DontCreate);
+}
+
 AFGCreatureSpawner* AHP_FaunaDirector::FindSpawnerForNestKey(FName NestKey) const
 {
 	if (NestKey.IsNone())
@@ -2664,41 +2738,69 @@ bool AHP_FaunaDirector::ComputeApproachPath(FHP_CreatureGroup& Group)
 		// La classe de l'espèce sait à quel agent elle appartient (`mNavAgentName`), et
 		// `GetAdjustedNavAgentProps` rend le gabarit ajusté (échelle de la créature comprise). On
 		// route donc sur SA navmesh à elle.
-		FNavAgentProperties AgentProps;
-		bool bHaveAgent = false;
 		FName AgentName = TEXT("(defaut)");
-		if (SpeciesTable.IsValidIndex(Group.SpeciesIndex))
-		{
-			if (const UClass* SpeciesClass = SpeciesTable[Group.SpeciesIndex].LoadSynchronous())
-			{
-				if (const AFGCreature* SpeciesCDO = SpeciesClass->GetDefaultObject<AFGCreature>())
-				{
-					bHaveAgent = SpeciesCDO->GetAdjustedNavAgentProps(AgentProps, World);
-					if (bHaveAgent)
-					{
-						AgentName = SpeciesCDO->GetNavAgentName();
-					}
-				}
-			}
-		}
-
-		// Sans agent lisible on retombe sur la navmesh par défaut — c'est le comportement d'avant,
-		// donc au pire on ne régresse pas ; mais on le DIT, parce qu'un repli silencieux ici est
-		// précisément ce qui a coûté deux sessions.
-		ANavigationData* NavData = bHaveAgent
-			? NavSys->GetNavDataForProps(AgentProps, Start)
-			: NavSys->GetDefaultNavDataInstance(FNavigationSystem::DontCreate);
+		ANavigationData* NavData = GetNavDataForSpecies(Group.SpeciesIndex, Start, &AgentName);
 
 		NavFailure = TEXT("aucune navmesh pour l'agent de cette espece");
 		if (NavData)
 		{
 			NavFailure = TEXT("depart hors navmesh (aucune tuile generee a cet endroit)");
 			FNavLocation StartNav;
+
 			// ⚠️ EXTENT VERTICAL SERRÉ (10 m), et pas les 200 m d'avant. Une tolérance de 200 m en Z
 			// autorise la projection à quitter la grotte pour accrocher la navmesh de la SURFACE —
 			// le même saut que la marge de trace, par une autre porte. Le départ est déjà posé au
 			// sol : la navmesh, si elle existe ici, est à quelques mètres, pas à deux cents.
-			if (NavSys->ProjectPointToNavigation(Start, StartNav, FVector(3000.f, 3000.f, 1000.f), NavData))
+			bool bStartOnNav = NavSys->ProjectPointToNavigation(
+				Start, StartNav, FVector(3000.f, 3000.f, 1000.f), NavData);
+
+			// ---- LE SECOURS QUI DEMANDE AU JEU AU LIEU DE DEVINER ----------------
+			//
+			// ON A UNE TRACE AU SOL LÀ OÙ LE JEU, LUI, A UNE RÉPONSE. Un `AFGCreatureSpawner` ne
+			// choisit pas où naissent ses créatures avec un raycast : il demande à la navigation un
+			// point navigable dans son `mSpawnRadius` (d'où son `WaitingForSpawnLocation`, qui n'a
+			// de sens que pour une requête de navigation). Autrement dit, le jeu SAIT déjà où, dans
+			// cette grotte, une araignée peut se tenir — et cette réponse est par construction sur
+			// la navmesh de l'espèce.
+			//
+			// On lui pose donc la même question. `GetRandomPointInNavigableRadius` n'exige pas que
+			// l'origine soit déjà sur la navmesh — c'est exactement le cas qui nous met en échec —
+			// et il cherche dans un RAYON au lieu d'une boîte de 200 m de haut, donc il ne peut pas
+			// « remonter à la surface » comme le faisait l'ancienne projection large.
+			//
+			// Réservé au départ, et seulement tant que le groupe est ENCORE CHEZ LUI : `mSpawnRadius`
+			// est une propriété du nid, elle ne veut plus rien dire à mi-chemin. Une fois dehors, la
+			// projection serrée ci-dessus suffit — c'est le boyau qui était le problème, pas la
+			// plaine.
+			if (!bStartOnNav)
+			{
+				if (AFGCreatureSpawner* Home = FindSpawnerForNestKey(Group.AnchorKey))
+				{
+					const FVector NestLocation = Home->GetActorLocation();
+					const float SpawnRadius = GetSpawnRadiusCm(Home, 3000.f);
+
+					if (FVector::DistSquared(Start, NestLocation) <= FMath::Square(SpawnRadius * 2.f))
+					{
+						FNavLocation Spot;
+						if (NavSys->GetRandomPointInNavigableRadius(NestLocation, SpawnRadius, Spot, NavData)
+							// GARDE VERTICALE : un rayon de recherche généreux autour d'un nid de
+							// grotte peut encore attraper la navmesh du PLATEAU au-dessus. Le Z du
+							// nid fait autorité — au-delà d'un étage, ce n'est pas notre grotte.
+							&& FMath::Abs(Spot.Location.Z - NestLocation.Z) <= 2000.f)
+						{
+							StartNav = Spot;
+							bStartOnNav = true;
+							UE_LOG(LogHPFauna, Log,
+								TEXT("[HP] Assaut %s : depart repris du spawner (point navigable a %.0f m du nid, dZ %+.0f m)."),
+								*ShortGroupKey(Group.Key),
+								FVector::Dist(Spot.Location, NestLocation) / 100.f,
+								(Spot.Location.Z - NestLocation.Z) / 100.f);
+						}
+					}
+				}
+			}
+
+			if (bStartOnNav)
 			{
 				NavFailure = TEXT("navmesh trouvee au depart, mais aucun chemin rendu vers la cible");
 
@@ -3520,21 +3622,52 @@ AFGCreature* AHP_FaunaDirector::SpawnMobActor(FHP_CreatureGroup& Group, FHP_MobR
 		return nullptr;
 	}
 
+	const FVector Desired = Group.Position + Record.FormationOffset;
+
+	// ---- OÙ UNE CRÉATURE A LE DROIT DE NAÎTRE : LA NAVMESH LE SAIT, LA TRACE NON ----
+	//
+	// C'est la règle du spawner vanilla : il ne pose pas ses créatures avec un raycast, il demande à
+	// la navigation un point navigable. Un point de navmesh est praticable POUR CETTE ESPÈCE par
+	// construction — donc jamais dans la roche, jamais sur une corniche inatteignable, jamais sur le
+	// toit de la grotte. La trace au sol, elle, ne sait que « il y a du solide sous ce point ».
+	//
+	// On garde le décalage de formation comme SOUHAIT et on le recale sur la navmesh la plus proche
+	// (extent serré : on veut le corriger de quelques mètres, pas le téléporter d'un étage).
+	FVector GroundLocation = FVector::ZeroVector;
+	bool bPlaced = false;
+
+	if (UNavigationSystemV1* NavSys = UNavigationSystemV1::GetCurrent(World))
+	{
+		if (ANavigationData* NavData = GetNavDataForSpecies(Group.SpeciesIndex, Desired))
+		{
+			FNavLocation NavSpot;
+			if (NavSys->ProjectPointToNavigation(Desired, NavSpot, FVector(1500.f, 1500.f, 1000.f), NavData))
+			{
+				GroundLocation = NavSpot.Location + FVector(0.f, 0.f, 20.f);
+				bPlaced = true;
+			}
+		}
+	}
+
+	// REPLI : pas de tuile ici (le cas courant en pleine nature, où le jeu n'a rien généré). La
+	// trace au sol reprend la main.
+	//
 	// ⚠️ MARGE COURTE (30 m) ET PAS LES 200 m PAR DÉFAUT : le Z de l'ancre fait autorité. Le tirage
 	// de formation est un disque 2D au Z du groupe ; avec la grande marge, la trace partait
 	// au-dessus de la SURFACE et un groupe de grotte faisait naître ses araignées sur le toit de la
-	// base, 100 m au-dessus de son spawner (vécu 2026-08-09). Avec 30 m, un groupe de grotte naît
-	// au plancher de sa grotte, un groupe de surface sur son terrain — et un point dont le sol
-	// local est plus haut que la marge échoue proprement (NoGround, retenté).
-	bool bFoundGround = false;
-	const FVector GroundLocation = ProjectToGround(World, Group.Position + Record.FormationOffset,
-		bFoundGround, 3000.f);
-	if (!bFoundGround)
+	// base, 100 m au-dessus de son spawner (vécu 2026-08-09). 30 m et pas moins : le disque fait
+	// 30 m de rayon, le sol peut légitimement monter d'autant sur son bord.
+	if (!bPlaced)
 	{
-		// Le plus souvent une cellule non chargée : on n'insiste pas, l'évaluation suivante
-		// retentera. Spawner sans sol, c'est naître en l'air ou dans la roche.
-		++SpawnFailNoGround;
-		return nullptr;
+		bool bFoundGround = false;
+		GroundLocation = ProjectToGround(World, Desired, bFoundGround, 3000.f);
+		if (!bFoundGround)
+		{
+			// Le plus souvent une cellule non chargée : on n'insiste pas, l'évaluation suivante
+			// retentera. Spawner sans sol, c'est naître en l'air ou dans la roche.
+			++SpawnFailNoGround;
+			return nullptr;
+		}
 	}
 
 	const FTransform SpawnTransform(FRotator::ZeroRotator, GroundLocation);

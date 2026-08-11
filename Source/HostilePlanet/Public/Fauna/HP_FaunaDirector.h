@@ -963,6 +963,13 @@ private:
 	 */
 	void SnapGroupToPathStart(FHP_CreatureGroup& Group) const;
 
+	/**
+	 * LA navmesh d'une espèce — pas « la » navmesh. Le jeu en déclare six, une par agent ; toute
+	 * requête sans agent tape dans « Default » et ne dit rien d'une araignée. Voir l'implémentation.
+	 */
+	class ANavigationData* GetNavDataForSpecies(uint8 SpeciesIndex, const FVector& Near,
+		FName* OutAgentName = nullptr) const;
+
 	/** Le spawner d'un nid, retrouvé depuis sa clé stable. Null si le nid n'est pas chargé. */
 	class AFGCreatureSpawner* FindSpawnerForNestKey(FName NestKey) const;
 

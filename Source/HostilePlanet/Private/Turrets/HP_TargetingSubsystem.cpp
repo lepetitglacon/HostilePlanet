@@ -1,6 +1,7 @@
 #include "Turrets/HP_TargetingSubsystem.h"
 
 #include "Core/HP_ModConfiguration.h"
+#include "Fauna/HP_FaunaDirector.h"
 #include "Threat/HP_ThreatGrid.h"
 #include "Turrets/HP_TurretComponent.h"
 
@@ -307,6 +308,25 @@ void AHP_TargetingSubsystem::RebuildIndex()
 		Handle.Location = Creature->GetActorLocation();
 	}
 
+	// LES CIBLES SANS ACTEUR (#110). Loin du joueur, une vague est une liste de records : sans cette
+	// boucle, une tourelle éloignée regarderait passer 1200 mobs en n'en voyant que 43.
+	//
+	// Le director ne rend QUE la forme Numeric — les autres viennent d'être indexées ci-dessus par
+	// leur acteur, et les compter deux fois ferait tirer deux fois sur le même mob.
+	if (const AHP_FaunaDirector* Fauna = AHP_FaunaDirector::Get(this))
+	{
+		static TArray<FHP_MobLocation> NumericMobs; // tampon réutilisé : game thread uniquement.
+		Fauna->CollectNumericMobs(NumericMobs);
+
+		for (const FHP_MobLocation& Mob : NumericMobs)
+		{
+			FHP_TargetHandle& Handle = Candidates.AddDefaulted_GetRef();
+			Handle.MobId = Mob.MobId;
+			Handle.GroupKey = Mob.GroupKey;
+			Handle.Location = Mob.Location;
+		}
+	}
+
 	// Hachage : une passe séparée, après remplissage, pour que les indices soient stables (un
 	// AddDefaulted peut réallouer le tableau en cours de route).
 	for (int32 Index = 0; Index < Candidates.Num(); ++Index)
@@ -451,8 +471,19 @@ TArray<FString> AHP_TargetingSubsystem::GetReport() const
 	// L'âge de l'index est le premier chiffre à regarder quand les tourelles ne tirent plus : s'il
 	// dépasse un tick de ciblage, c'est la reconstruction qui ne tourne plus, pas la visée.
 	const float Age = GetIndexAgeSeconds();
-	Lines.Add(FString::Printf(TEXT("  index : %d cible(s), %d case(s), age %s"),
-		Candidates.Num(), CandidateCells.Num(),
+	// Le partage acteurs / records est LE chiffre qui dit si #110 fait son travail : avant lui, une
+	// vague de 1200 mobs n'offrait que 43 cibles.
+	int32 NumericCount = 0;
+	for (const FHP_TargetHandle& Candidate : Candidates)
+	{
+		if (!Candidate.Actor.IsValid())
+		{
+			++NumericCount;
+		}
+	}
+
+	Lines.Add(FString::Printf(TEXT("  index : %d cible(s) dont %d sans acteur, %d case(s), age %s"),
+		Candidates.Num(), NumericCount, CandidateCells.Num(),
 		Age < 0.f ? TEXT("jamais construit") : *FString::Printf(TEXT("%.2f s"), Age)));
 
 	// Les cellules d'abord, l'inventaire ensuite : au banc on veut voir la répartition d'un coup

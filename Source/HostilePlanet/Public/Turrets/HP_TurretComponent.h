@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "Components/ActorComponent.h"
+#include "Turrets/HP_TargetingSubsystem.h" // FHP_TargetHandle : la cible, avec ou sans acteur
 #include "HP_TurretComponent.generated.h"
 
 class AFGCreature;
@@ -239,6 +240,9 @@ private:
 	/** Applique dégâts + projectile + comptage à `Target`. Cœur partagé du tir (interne ET externe). */
 	void DoFireAt(AFGCreature* Target);
 
+	/** Le tir sur une cible sans corps (#110) : dégâts au record du director, pas de projectile. */
+	void DoFireAtNumeric(const FHP_TargetHandle& Target);
+
 	/** Lance un projectile visible du canon vers `Target` (cosmétique + tête chercheuse). */
 	void SpawnProjectileAt(const FVector& From, AFGCreature* Target);
 
@@ -261,7 +265,14 @@ private:
 	/** La tourelle est-elle assez alignée sur `WorldTarget` pour tirer ? (toujours vrai sans pièces mobiles) */
 	bool IsAimedAt(const FVector& WorldTarget) const;
 
-	/** Cible actuellement suivie par la visée, ré-acquise à intervalle (pas 60 fois/s). */
+	/**
+	 * Cible actuellement suivie par la visée, ré-acquise à intervalle (pas 60 fois/s).
+	 *
+	 * `AimHandle` est la vérité — elle peut désigner un record sans acteur (#110). `AimTarget` n'en
+	 * est que le miroir « acteur », gardé pour tout ce qui exige une créature du monde (VFX, gate,
+	 * délégué de tir) et null quand la cible n'a pas de corps.
+	 */
+	FHP_TargetHandle AimHandle;
 	TWeakObjectPtr<AFGCreature> AimTarget;
 	float ReacquireCooldown = 0.f;
 
@@ -269,11 +280,15 @@ private:
 	float LastFireTime = -1000.f;
 
 	/**
-	 * Créature vivante la plus proche dans Range, avec ligne de vue. Null si aucune.
+	 * LA cible : la plus proche à portée, acteur visible OU record numérique. false si aucune.
 	 *
-	 * Depuis #107, les candidats viennent de `AHP_TargetingSubsystem` : une requête sur l'index
-	 * partagé au lieu d'un parcours du monde par tourelle.
+	 * Depuis #107 les candidats viennent de `AHP_TargetingSubsystem` (une requête sur l'index
+	 * partagé au lieu d'un parcours du monde par tourelle) ; depuis #110 ils peuvent n'avoir aucun
+	 * acteur — c'est ce qui permet à une tourelle hors champ de tirer sur autre chose que du vide.
 	 */
+	bool AcquireTargetHandle(FHP_TargetHandle& OutTarget) const;
+
+	/** Le même, restreint aux créatures du monde, pour les appelants qui exigent un acteur. */
 	AFGCreature* AcquireTarget() const;
 
 	/** L'ancien chemin (parcours complet du monde), filet de sécurité si le ciblage partagé manque. */

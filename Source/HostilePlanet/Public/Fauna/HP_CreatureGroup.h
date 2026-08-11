@@ -83,6 +83,33 @@ struct FHP_MobRecord
 	FVector FormationOffset = FVector::ZeroVector;
 };
 
+/**
+ * UN MOB NUMÉRIQUE VU DE L'EXTÉRIEUR : de quoi le viser, et rien de plus (#110).
+ *
+ * Le ciblage des tourelles a besoin de savoir OÙ sont les mobs sans acteur et COMMENT les
+ * retrouver pour les blesser. Il n'a besoin ni de leur formation, ni de leur groupe entier — d'où
+ * cette vue plate plutôt qu'un pointeur sur le record, qu'un `RemoveAt` dans le tableau du groupe
+ * invaliderait au premier mort.
+ */
+USTRUCT()
+struct FHP_MobLocation
+{
+	GENERATED_BODY()
+
+	UPROPERTY()
+	uint64 MobId = 0;
+
+	UPROPERTY()
+	FName GroupKey;
+
+	/** Position monde résolue : `Group.Position + Mob.FormationOffset`. */
+	UPROPERTY()
+	FVector Location = FVector::ZeroVector;
+
+	UPROPERTY()
+	uint8 SpeciesIndex = 0;
+};
+
 /** Le rôle décide de la vie du groupe : un résident tient un lieu, un assaut a une destination. */
 UENUM()
 enum class EHP_GroupRole : uint8

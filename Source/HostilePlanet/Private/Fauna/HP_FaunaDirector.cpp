@@ -3166,6 +3166,90 @@ int32 AHP_FaunaDirector::GetTotalMobCount() const
 	return Total;
 }
 
+void AHP_FaunaDirector::CollectNumericMobs(TArray<FHP_MobLocation>& OutMobs) const
+{
+	// Reset() et pas Empty() : l'appelant réutilise le même tableau à chaque tick de ciblage.
+	OutMobs.Reset();
+
+	for (const TPair<FName, FHP_CreatureGroup>& Pair : Groups)
+	{
+		const FHP_CreatureGroup& Group = Pair.Value;
+
+		for (const FHP_MobRecord& Record : Group.Mobs)
+		{
+			// Les autres formes ont un acteur, déjà indexé par le parcours du monde. Les rendre ici
+			// ferait exister deux fois le même mob dans l'index — et tirer deux fois dessus.
+			if (Record.Form != EHP_MobForm::Numeric)
+			{
+				continue;
+			}
+
+			FHP_MobLocation& Out = OutMobs.AddDefaulted_GetRef();
+			Out.MobId = Record.Id;
+			Out.GroupKey = Pair.Key;
+			Out.Location = Group.Position + Record.FormationOffset;
+			Out.SpeciesIndex = Record.SpeciesIndex;
+		}
+	}
+}
+
+float AHP_FaunaDirector::GetSpeciesMaxHealth(uint8 SpeciesIndex) const
+{
+	if (const float* Learned = SpeciesMaxHealth.Find(SpeciesIndex))
+	{
+		return *Learned;
+	}
+
+	return NumericFallbackMaxHealth;
+}
+
+bool AHP_FaunaDirector::DamageMobRecord(FName GroupKey, uint64 MobId, float Damage)
+{
+	if (Damage <= 0.f)
+	{
+		return false;
+	}
+
+	FHP_CreatureGroup* Group = Groups.Find(GroupKey);
+	if (!Group)
+	{
+		return false; // groupe dissous entre l'indexation et le tir : la cible n'existe plus.
+	}
+
+	const int32 Index = Group->Mobs.IndexOfByPredicate(
+		[MobId](const FHP_MobRecord& Record) { return Record.Id == MobId; });
+	if (Index == INDEX_NONE)
+	{
+		return false;
+	}
+
+	FHP_MobRecord& Record = Group->Mobs[Index];
+
+	// Un mob promu en acteur entre l'indexation et le tir n'est plus notre affaire : il prendra de
+	// vrais dégâts par le chemin normal. Le blesser ici le tuerait deux fois.
+	if (Record.Form != EHP_MobForm::Numeric)
+	{
+		return false;
+	}
+
+	// Health < 0 = « pleine santé quelle qu'elle soit ». La première blessure fixe la valeur.
+	if (Record.Health < 0.f)
+	{
+		Record.Health = GetSpeciesMaxHealth(Record.SpeciesIndex);
+	}
+
+	Record.Health -= Damage;
+	if (Record.Health > 0.f)
+	{
+		return false;
+	}
+
+	// La perte est un RECORD RETIRÉ, jamais un compteur décrémenté (#72) — même règle que CullMobs.
+	Group->Mobs.RemoveAt(Index);
+	++NumericKills;
+	return true;
+}
+
 int32 AHP_FaunaDirector::CullMobs(int32 Count)
 {
 	int32 Removed = 0;
@@ -3989,6 +4073,11 @@ void AHP_FaunaDirector::ReabsorbMob(FHP_CreatureGroup& Group, FHP_MobRecord& Rec
 		if (const UFGHealthComponent* Health = Creature->GetHealthComponent())
 		{
 			Record.Health = Health->GetCurrentHealth();
+
+			// On profite d'avoir l'acteur sous la main pour apprendre les PV max de l'espèce (#110) :
+			// c'est la seule occasion de les connaître sans charger la classe, et c'est ce chiffre
+			// qui rendra crédible la mort d'un mob purement numérique sous le feu d'une tourelle.
+			SpeciesMaxHealth.Add(Record.SpeciesIndex, Health->GetMaxHealth());
 		}
 		ForgetInstancedActor(Creature, Record.Id);
 
@@ -4120,6 +4209,7 @@ void AHP_FaunaDirector::SyncInstancedTick()
 			if (const UFGHealthComponent* Health = Creature->GetHealthComponent())
 			{
 				Record.Health = Health->GetCurrentHealth();
+				SpeciesMaxHealth.Add(Record.SpeciesIndex, Health->GetMaxHealth()); // #110
 			}
 			ClearOrphanTimer(Creature);
 		}

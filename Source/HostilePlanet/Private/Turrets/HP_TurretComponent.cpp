@@ -369,22 +369,27 @@ void UHP_TurretComponent::TickComponent(float DeltaTime, ELevelTick TickType, FA
 	// Ré-acquisition throttlée (l'itération sur les créatures + line trace est chère). Entre deux,
 	// on continue de suivre la dernière cible tant qu'elle est vivante.
 	ReacquireCooldown -= DeltaTime;
-	if (ReacquireCooldown <= 0.f || !AimTarget.IsValid())
+	if (ReacquireCooldown <= 0.f || !AimHandle.IsValidTarget())
 	{
-		AimTarget = AcquireTarget();
+		AcquireTargetHandle(AimHandle);
+		AimTarget = AimHandle.Actor; // miroir pour tout ce qui exige un acteur (gate, tir, VFX).
 		ReacquireCooldown = 0.15f;
 	}
 
-	AFGCreature* Target = AimTarget.Get();
-	if (!Target)
+	if (!AimHandle.IsValidTarget())
 	{
 		return; // rien en vue : la tourelle garde sa dernière orientation.
 	}
 
+	// Un acteur bouge entre deux acquisitions : on le suit à sa position RÉELLE. Une cible numérique
+	// n'a que la position de l'index, vieille d'un tick de ciblage au plus.
+	const AFGCreature* Target = AimHandle.Actor.Get();
+	const FVector AimAt = Target ? Target->GetActorLocation() : AimHandle.Location;
+
 	// La visée physique n'a lieu que s'il y a une tête + un canon à bouger.
 	if (HasMovingParts())
 	{
-		SlewTowards(Target->GetActorLocation(), DeltaTime);
+		SlewTowards(AimAt, DeltaTime);
 	}
 }
 
@@ -410,15 +415,17 @@ bool UHP_TurretComponent::HasLineOfSight(const FVector& From, const AFGCreature*
 	return !bBlocked || Hit.GetActor() == Target;
 }
 
-AFGCreature* UHP_TurretComponent::AcquireTarget() const
+bool UHP_TurretComponent::AcquireTargetHandle(FHP_TargetHandle& OutTarget) const
 {
 	// Compteur de banc (#81) : le scan entier, traces de LOS incluses. `Scan - Los` = itération pure.
 	FHP_ScopedBenchTimer BenchTimer(BenchCounters.ScanSec, BenchCounters.ScanCalls);
 
+	OutTarget = FHP_TargetHandle();
+
 	UWorld* World = GetWorld();
 	if (!World)
 	{
-		return nullptr;
+		return false;
 	}
 
 	const FVector Muzzle = GetMuzzleLocation();
@@ -436,7 +443,13 @@ AFGCreature* UHP_TurretComponent::AcquireTarget() const
 			UE_LOG(LogTemp, Warning,
 				TEXT("[HP][turret] Ciblage partage introuvable : retour au parcours du monde par tourelle (#54)."));
 		}
-		return AcquireTargetByWorldScan();
+		if (AFGCreature* Fallback = AcquireTargetByWorldScan())
+		{
+			OutTarget.Actor = Fallback;
+			OutTarget.Location = Fallback->GetActorLocation();
+			return true;
+		}
+		return false;
 	}
 
 	// La requête ne rend que ce qui est à portée, déjà trié du plus proche au plus loin. Il ne reste
@@ -449,23 +462,42 @@ AFGCreature* UHP_TurretComponent::AcquireTarget() const
 
 	for (const FHP_TargetHandle& Target : Targets)
 	{
-		AFGCreature* Creature = Target.Actor.Get();
-		if (!IsValid(Creature))
+		if (AFGCreature* Creature = Target.Actor.Get())
 		{
-			// Cible sans acteur (record numérique) ou acteur mort depuis l'indexation : la première
-			// n'est visable qu'au lot 5 (#110), la seconde ne l'est plus.
-			continue;
+			if (!IsValid(Creature) || !HasLineOfSight(Muzzle, Creature))
+			{
+				continue;
+			}
+
+			OutTarget = Target;
+			return true; // premier visible = le plus proche visible : le tri l'a garanti.
 		}
 
-		if (!HasLineOfSight(Muzzle, Creature))
+		// CIBLE SANS ACTEUR (#110) : aucune ligne de vue à tester. Il n'y a rien à toucher dans le
+		// monde — une trace vers ce point taperait le décor et ferait échouer toutes les cibles
+		// numériques. Elles sont par construction hors de vue du joueur : le combat s'y résout en
+		// chiffres, et c'est le propos.
+		if (Target.MobId != 0)
 		{
-			continue;
+			OutTarget = Target;
+			return true;
 		}
-
-		return Creature; // premier candidat visible = le plus proche visible : le tri l'a garanti.
 	}
 
-	return nullptr;
+	OutTarget = FHP_TargetHandle();
+	return false;
+}
+
+AFGCreature* UHP_TurretComponent::AcquireTarget() const
+{
+	// Le chemin « acteur seulement », pour les appelants qui exigent une créature du monde.
+	FHP_TargetHandle Handle;
+	if (!AcquireTargetHandle(Handle))
+	{
+		return nullptr;
+	}
+
+	return Handle.Actor.Get();
 }
 
 AFGCreature* UHP_TurretComponent::AcquireTargetByWorldScan() const
@@ -541,8 +573,8 @@ void UHP_TurretComponent::FireTick()
 		}
 	}
 
-	AFGCreature* Target = AcquireTarget();
-	if (!Target)
+	FHP_TargetHandle Target;
+	if (!AcquireTargetHandle(Target))
 	{
 		return;
 	}
@@ -550,7 +582,14 @@ void UHP_TurretComponent::FireTick()
 	// Pas d'attente d'alignement (même règle que le mode machine) : le projectile est à tête chercheuse,
 	// il rejoint la cible pendant que le canon pivote. IsAimedAt reste dispo si on veut un jour un mode
 	// « tir précis » qui exige d'être en joue.
-	DoFireAt(Target);
+	if (AFGCreature* Creature = Target.Actor.Get())
+	{
+		DoFireAt(Creature);
+	}
+	else
+	{
+		DoFireAtNumeric(Target); // cible sans corps (#110) : dégâts au record, pas de projectile.
+	}
 }
 
 bool UHP_TurretComponent::HasTargetInRange() const
@@ -561,6 +600,17 @@ bool UHP_TurretComponent::HasTargetInRange() const
 	AFGCreature* Target = AimTarget.Get();
 	if (!Target)
 	{
+		// CIBLE SANS CORPS (#110) : ni PV à lire dans le monde, ni ligne de vue à tester. La portée
+		// est le seul critère, sur la position de l'index (vieille d'un tick de ciblage au plus).
+		//
+		// On ne demande PAS au director si le record existe encore : ce serait une recherche
+		// linéaire dans le groupe à chaque cycle de chaque tourelle. Si le mob est mort entre-temps,
+		// `DamageMobRecord` rend false et le cycle part dans le vide — un tir gaspillé au pire, pas
+		// une incohérence.
+		if (AimHandle.MobId != 0)
+		{
+			return FVector::DistSquared(GetMuzzleLocation(), AimHandle.Location) <= Range * Range;
+		}
 		return false;
 	}
 
@@ -584,10 +634,60 @@ void UHP_TurretComponent::FireAtCurrentTarget()
 	// Appelé par la machine à chaque cycle produit. On revalide (la cible a pu bouger/mourir entre la
 	// gate et la fin du cycle) puis on tire. PAS d'exigence d'alignement : le projectile est à tête
 	// chercheuse, il rattrape la cible pendant que le canon finit de pivoter.
-	AFGCreature* Target = AimTarget.Get();
-	if (Target && HasTargetInRange())
+	if (!HasTargetInRange())
+	{
+		return;
+	}
+
+	if (AFGCreature* Target = AimTarget.Get())
 	{
 		DoFireAt(Target);
+	}
+	else if (AimHandle.MobId != 0)
+	{
+		DoFireAtNumeric(AimHandle); // la machine a produit sa munition : elle part hors champ (#110).
+	}
+}
+
+void UHP_TurretComponent::DoFireAtNumeric(const FHP_TargetHandle& Target)
+{
+	// LE TIR SUR UNE CIBLE SANS CORPS (#110). Même compteur de banc que le tir normal : c'est le
+	// même acte, seule la nature de la cible change.
+	FHP_ScopedBenchTimer BenchTimer(BenchCounters.FireSec, BenchCounters.Shots);
+
+	AActor* Owner = GetOwner();
+	UWorld* World = GetWorld();
+	if (!Owner || !World || Target.MobId == 0)
+	{
+		return;
+	}
+
+	AHP_FaunaDirector* Fauna = AHP_FaunaDirector::Get(this);
+	if (!Fauna)
+	{
+		return;
+	}
+
+	// PAS de projectile : il n'y a rien à atteindre, et la cible est par construction hors de vue du
+	// joueur. Faire voler une balle vers un point vide coûterait un acteur par tir pour un spectacle
+	// que personne ne regarde.
+	const bool bKilled = Fauna->DamageMobRecord(Target.GroupKey, Target.MobId, Damage);
+
+	LastFireTime = World->GetTimeSeconds();
+
+	if (bKilled)
+	{
+		++Kills;
+	}
+
+	// OnTurretFired n'est PAS diffusé : sa signature promet un AFGCreature*, et mentir à ses
+	// abonnés (VFX, sons, UI) avec un null est pire que de se taire. À revoir si un abonné a un
+	// jour besoin des tirs hors champ.
+
+	if (bDrawDebug)
+	{
+		DrawTracer(GetMuzzleLocation(), Target.Location,
+			bKilled ? FLinearColor::Red : FLinearColor::Gray);
 	}
 }
 

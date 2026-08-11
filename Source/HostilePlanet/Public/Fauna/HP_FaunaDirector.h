@@ -300,6 +300,46 @@ public:
 	 */
 	int32 CullMobs(int32 Count);
 
+	// --- Cibles numériques pour la défense (#110) ----------------------------------------
+
+	/**
+	 * Position de chaque mob SANS acteur, résolue en « groupe + offset ».
+	 *
+	 * C'est ce qui permet à une tourelle hors champ de tirer sur quelque chose : loin du joueur, une
+	 * vague est une liste de records, pas des acteurs. Le ciblage (#54) appelle ceci une fois par
+	 * tick, pas une fois par tourelle.
+	 *
+	 * Ne rend QUE la forme `Numeric` : les autres ont un acteur, que le ciblage indexe déjà par son
+	 * parcours du monde. Rendre les deux ferait tirer deux fois sur le même mob.
+	 */
+	void CollectNumericMobs(TArray<FHP_MobLocation>& OutMobs) const;
+
+	/**
+	 * Inflige `Damage` à un record. Retourne true si le mob en MEURT (record retiré du groupe).
+	 *
+	 * Un record jamais blessé porte `Health < 0` — « pleine santé quelle qu'elle soit ». On ne
+	 * connaît pas les PV max d'une espèce sans charger sa classe : la première blessure écrit donc
+	 * la valeur APPRISE (voir `GetSpeciesMaxHealth`), à défaut le plancher configuré.
+	 */
+	bool DamageMobRecord(FName GroupKey, uint64 MobId, float Damage);
+
+	/**
+	 * PV max d'une espèce, APPRIS dès qu'un mob de cette espèce a été instancié une fois dans la
+	 * partie ; `NumericFallbackMaxHealth` tant que rien n'a été observé.
+	 *
+	 * Apprendre vaut mieux que coder en dur : une valeur fixe amputerait un alpha et rendrait les
+	 * petites espèces increvables, et charger la classe pour lire ses PV mettrait un chargement
+	 * synchrone dans la boucle de tir.
+	 */
+	float GetSpeciesMaxHealth(uint8 SpeciesIndex) const;
+
+	/** PV prêtés à une espèce dont aucun individu n'a encore été vu en acteur. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "HostilePlanet|Fauna")
+	float NumericFallbackMaxHealth = 100.f;
+
+	/** Mobs numériques tués par la défense depuis le début de la partie (diagnostic). */
+	int32 GetNumericKillCount() const { return NumericKills; }
+
 	/** Lignes de `/fauna groups` : les premiers groupes, puis le total. */
 	TArray<FString> GetGroupReport(int32 MaxGroups = 12) const;
 
@@ -1171,6 +1211,16 @@ private:
 
 	/** Les acteurs vivants du director, par id de mob. Weak : le registre n'empêche rien de mourir. */
 	TMap<uint64, TWeakObjectPtr<AFGCreature>> InstancedMobs;
+
+	/**
+	 * PV max observés par index d'espèce (#110). Runtime pur, PAS sauvegardé : c'est un cache de ce
+	 * que le jeu nous a montré, pas une donnée de partie. Une partie rechargée réapprend au premier
+	 * mob instancié, et retombe sur `NumericFallbackMaxHealth` en attendant.
+	 */
+	TMap<uint8, float> SpeciesMaxHealth;
+
+	/** Compteur de diagnostic : mobs numériques tués par la défense. */
+	int32 NumericKills = 0;
 
 	TArray<FPendingSpawn> PendingSpawns;
 

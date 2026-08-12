@@ -87,7 +87,8 @@ CameraArm->TargetArmLength = 500.f;
 CameraArm->bUsePawnControlRotation = true; // la souris pilote le bras
 CameraArm->bDoCollisionTest = true;        // la caméra ne traverse pas le décor
 Camera = CreateDefaultSubobject<UCameraComponent>(TEXT("Camera"));
-Camera->SetupAttachment(CameraArm);
+Camera->SetupAttachment(CameraArm, USpringArmComponent::SocketName); // ⚠️ LE SOCKET (piège n°5)
+Camera->bUsePawnControlRotation = false;   // c'est le bras qui tourne
 
 // 5. Le pilote.
 mShouldAttachDriver = true;
@@ -217,7 +218,19 @@ lie dans `AddInputBindings`).
 Un descriptor sans `mCategory` n'a nulle part où s'afficher. L'objet est débloqué, la recette
 existe, et le joueur ne le trouve jamais.
 
-### 5. Un paramètre nommé comme un membre d'`AActor`
+### 5. Caméra attachée au bras et non à son **socket**
+
+**Symptôme** : la vue 3ᵉ personne se retrouve au centre de l'objet (0,0,0 local) et **pivote sur
+elle-même** au lieu d'orbiter. `TargetArmLength` semble ignoré.
+
+**Cause** : `Camera->SetupAttachment(CameraArm)` attache à l'**origine** du bras. Le bout du bras
+est un socket nommé — il faut `SetupAttachment(CameraArm, USpringArmComponent::SocketName)`.
+
+Le bras a pourtant l'air de marcher (il tourne bien avec la souris), ce qui envoie chercher le
+problème partout ailleurs. Mettre aussi `Camera->bUsePawnControlRotation = false` : c'est le bras
+qui suit le contrôleur, la caméra ne doit pas tourner en plus sur elle-même.
+
+### 6. Un paramètre nommé comme un membre d'`AActor`
 
 `AddInputBindings(UInputComponent* InputComponent)` masque `AActor::InputComponent` : **clang laisse
 passer, MSVC refuse** (C4458, warnings-as-errors). Le build éditeur est vert, le **ship** échoue en
@@ -230,7 +243,7 @@ passer, MSVC refuse** (C4458, warnings-as-errors). Le build éditeur est vert, l
 3. l'hologramme se pose, l'objet apparaît ;
 4. **l'effet de construction part de l'objet, pas de l'horizon** (piège n°2) ;
 5. E dessus → le joueur est assis, caméra en 3ᵉ personne ;
-6. **la souris tourne la caméra** (piège n°3 : elle ne tourne pas toute seule) ;
+6. **la souris tourne la caméra**, et la vue **orbite** autour de l'objet au lieu de pivoter sur place (pièges n°3 et n°5) ;
 7. la visée suit la souris ;
 8. la touche de sortie rend la main, **le joueur n'est pas dans le décor, et sa caméra revient à
    hauteur normale** ;

@@ -32,19 +32,20 @@ AHP_CrankTurret::AHP_CrankTurret()
 {
 	PrimaryActorTick.bCanEverTick = true;
 
-	// ---- LA RACINE EST UN MESH SQUELETTIQUE, MÊME VIDE ----
+	// ---- LA RACINE APPARTIENT À AFGVehicle, ON NE LA REMPLACE PAS ----
 	//
-	// ⚠️ `AFGVehicle::mMesh` n'est pas décoratif : c'est LUI que le jeu interroge (`GetMesh()`) pour
-	// jouer l'effet de construction et pour asseoir le pilote. Nul, on récolte trois bugs d'un coup :
-	// les matériaux de construction volent vers l'origine du monde (0,0,0), le pilote s'attache
-	// n'importe où, et il en ressort décalé. Aucun log n'accompagne rien de tout ça.
+	// ⚠️ `AFGVehicle` crée DÉJÀ son mesh squelettique (`mMesh`, sous-objet « VehicleMesh ») et en
+	// fait sa racine. Le recréer soi-même est fatal au cook : « Default subobject
+	// SkeletalMeshComponent VehicleMesh already exists ».
 	//
-	// On le crée donc en RACINE, comme les véhicules du jeu, même sans asset squelettique à y
-	// mettre : ce qui compte est qu'il existe et qu'il porte la transformation de l'acteur.
-	mMesh = CreateDefaultSubobject<USkeletalMeshComponent>(TEXT("VehicleMesh"));
-	mMesh->SetMobility(EComponentMobility::Movable);
-	mMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
-	RootComponent = mMesh;
+	// Mais lui voler la racine (`RootComponent = <notre mesh>`) est presque aussi grave, et
+	// silencieux celui-là : `mMesh` se retrouve orphelin, donc à l'origine du monde — et comme
+	// c'est LUI que le jeu interroge (`GetMesh()`) pour l'effet de construction et pour asseoir le
+	// pilote, les matériaux de construction volent vers (0,0,0) et le pilote s'attache à côté de la
+	// tourelle. Aucun log ne le signale.
+	//
+	// La règle : on ACCROCHE nos composants à `mMesh`, on ne le remplace jamais.
+	USceneComponent* VehicleRoot = mMesh ? static_cast<USceneComponent*>(mMesh) : GetRootComponent();
 
 	// ---- Le corps : socle fixe, tête qui tourne, canon qui bascule ----
 	//
@@ -53,7 +54,14 @@ AHP_CrankTurret::AHP_CrankTurret()
 	// ASSUMÉ tant que le contrôle n'est pas bon (règle de #61).
 	BaseMesh = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("BaseMesh"));
 	BaseMesh->SetMobility(EComponentMobility::Movable);
-	BaseMesh->SetupAttachment(mMesh);
+	if (VehicleRoot)
+	{
+		BaseMesh->SetupAttachment(VehicleRoot);
+	}
+	else
+	{
+		RootComponent = BaseMesh; // filet : un acteur sans racine ne se pose pas.
+	}
 
 	// La tourelle ne pivote PAS avec la souris : c'est sa TÊTE qui suit, à vitesse limitée. Sans
 	// ces trois lignes, APawn oriente l'acteur entier sur le contrôleur (bUseControllerRotationYaw
@@ -93,7 +101,7 @@ AHP_CrankTurret::AHP_CrankTurret()
 	// donnerait une visée molle — on veut voir tout de suite où l'on pointe, et voir le canon
 	// rattraper.
 	CameraArm = CreateDefaultSubobject<USpringArmComponent>(TEXT("CameraArm"));
-	CameraArm->SetupAttachment(mMesh);
+	CameraArm->SetupAttachment(BaseMesh);
 	CameraArm->TargetArmLength = 500.f;
 	CameraArm->SocketOffset = FVector(0.f, 0.f, 150.f);
 	CameraArm->bUsePawnControlRotation = true;  // la souris pilote le bras...

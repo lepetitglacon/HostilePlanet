@@ -11,6 +11,7 @@
 #include "FGInventoryComponent.h"
 #include "GameFramework/DamageType.h"
 #include "GameFramework/SpringArmComponent.h"
+#include "Hologram/FGVehicleHologram.h"
 #include "InputAction.h"
 #include "InputMappingContext.h"
 #include "Net/UnrealNetwork.h"
@@ -77,6 +78,13 @@ AHP_CrankTurret::AHP_CrankTurret()
 
 	// ---- Le magasin ----
 	AmmoInventory = CreateDefaultSubobject<UFGInventoryComponent>(TEXT("AmmoInventory"));
+
+	// ⚠️ SANS CETTE LIGNE, CLIQUER L'OBJET DANS LE MENU DE CONSTRUCTION CRASHE LE JEU.
+	// `UFGVehicleDescriptor` va chercher l'hologramme dans le CDO du véhicule (`mHologramClass`,
+	// déclaré sur AFGVehicle) : nul = déréférencement d'une UClass nulle côté UMG, access violation
+	// à l'offset 0x38, sans le moindre log. Même piège que `mHologramClass` sur les buildables —
+	// il se rejoue à l'identique sur les véhicules.
+	mHologramClass = AFGVehicleHologram::StaticClass();
 
 	// ---- Le pilote ----
 	// Attaché ET visible : on veut voir le joueur assis, c'est tout l'intérêt de la 3ᵉ personne.

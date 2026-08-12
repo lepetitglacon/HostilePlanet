@@ -70,6 +70,14 @@ public:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "HostilePlanet|Turret")
 	float FireInterval = 0.5f;
 
+	/**
+	 * La stratégie de ciblage de CE modèle (#111) : poids de score, priorités et exclusions par
+	 * espèce. Même logique que Range/Damage — un jeu de valeurs par coquille BP, c'est ce qui fera
+	 * les tourelles spécialisées (#93) sans réécrire une ligne.
+	 */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "HostilePlanet|Turret")
+	FHP_TargetingPolicy TargetingPolicy;
+
 	/** Trait de debug du tir. OFF par défaut : le vrai projectile visible l'a remplacé. Réactivable à
 	 *  chaud avec /turret set debug 1 pour visualiser la ligne de visée. */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "HostilePlanet|Turret")
@@ -240,8 +248,27 @@ private:
 	/** Applique dégâts + projectile + comptage à `Target`. Cœur partagé du tir (interne ET externe). */
 	void DoFireAt(AFGCreature* Target);
 
-	/** Le tir sur une cible sans corps (#110) : dégâts au record du director, pas de projectile. */
-	void DoFireAtNumeric(const FHP_TargetHandle& Target);
+	/**
+	 * Le tir sur une cible sans corps (#110) : dégâts au record du director, pas de projectile.
+	 * Par VALEUR : un kill libère `AimHandle`, et l'appelant passe justement `AimHandle` — une
+	 * référence serait invalidée sous nos pieds au milieu de la fonction.
+	 */
+	void DoFireAtNumeric(FHP_TargetHandle Target);
+
+	/**
+	 * LE GARDIEN DE LA CIBLE (#111) — target until death.
+	 *
+	 * Valide la cible courante (vivante, à portée, vue — avec le délai de grâce `LosLostGraceS`
+	 * pour un simple poteau qui passe) et ne rescore QUE si elle est perdue : mort, sortie de
+	 * portée, disparition de l'index, grâce expirée. Une tourelle qui change d'avis à chaque mob
+	 * un mètre plus proche abandonne ses cibles entamées — c'est du DPS jeté.
+	 *
+	 * C'est aussi lui qui tient la réservation : libération à la perte, claim à l'acquisition.
+	 */
+	void RefreshAimTarget();
+
+	/** Libère la réservation et oublie la cible. L'UNIQUE porte de sortie d'une poursuite. */
+	void ReleaseCurrentTarget();
 
 	/** Lance un projectile visible du canon vers `Target` (cosmétique + tête chercheuse). */
 	void SpawnProjectileAt(const FVector& From, AFGCreature* Target);
@@ -274,6 +301,9 @@ private:
 	 */
 	FHP_TargetHandle AimHandle;
 	TWeakObjectPtr<AFGCreature> AimTarget;
+
+	/** Temps monde où la ligne de vue sur la cible courante a été perdue. < 0 = vue dégagée. */
+	float LosLostSince = -1.f;
 	float ReacquireCooldown = 0.f;
 
 	/** Temps monde du dernier tir effectif, base de calcul de GetReloadFraction. */

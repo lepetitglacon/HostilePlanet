@@ -183,6 +183,8 @@ void UHP_TurretComponent::EndPlay(const EEndPlayReason::Type EndPlayReason)
 		World->GetTimerManager().ClearTimer(FireTimerHandle);
 	}
 
+	ReleaseCurrentTarget(); // sans quoi la réservation survivrait à la tourelle jusqu'au balayage.
+
 	if (AHP_TargetingSubsystem* Targeting = AHP_TargetingSubsystem::Get(this))
 	{
 		Targeting->UnregisterTurret(this);
@@ -368,11 +370,12 @@ void UHP_TurretComponent::TickComponent(float DeltaTime, ELevelTick TickType, FA
 
 	// Ré-acquisition throttlée (l'itération sur les créatures + line trace est chère). Entre deux,
 	// on continue de suivre la dernière cible tant qu'elle est vivante.
+	// Le gardien (#111) : valide la poursuite en cours, ne rescore qu'à la perte. Toujours à
+	// cadence throttlée — la validation coûte au plus une trace de vue.
 	ReacquireCooldown -= DeltaTime;
 	if (ReacquireCooldown <= 0.f || !AimHandle.IsValidTarget())
 	{
-		AcquireTargetHandle(AimHandle);
-		AimTarget = AimHandle.Actor; // miroir pour tout ce qui exige un acteur (gate, tir, VFX).
+		RefreshAimTarget();
 		ReacquireCooldown = 0.15f;
 	}
 
@@ -452,34 +455,91 @@ bool UHP_TurretComponent::AcquireTargetHandle(FHP_TargetHandle& OutTarget) const
 		return false;
 	}
 
-	// La requête ne rend que ce qui est à portée, déjà trié du plus proche au plus loin. Il ne reste
-	// que le filtre cher — la ligne de vue — et on s'arrête au premier qui passe.
-	// Tampon statique réutilisé d'un scan à l'autre : la mémoire est allouée une fois pour toutes au
-	// lieu de l'être 25 fois par tick. Sans danger — l'acquisition ne tourne que sur le game thread
-	// et le tableau est consommé avant de sortir de la fonction.
+	// Tampons statiques réutilisés d'un scan à l'autre : la mémoire est allouée une fois pour toutes
+	// au lieu de l'être 25 fois par tick. Sans danger — l'acquisition ne tourne que sur le game
+	// thread et les tableaux sont consommés avant de sortir de la fonction.
 	static TArray<FHP_TargetHandle> Targets;
 	Targeting->QueryTargets(Muzzle, Range, Targets);
 
+	// SCORE au lieu de « premier de la liste » (#111) : chaque candidat vaut
+	// (proximité × poids + PV manquants × poids) × multiplicateur d'espèce. Les espèces ignorées
+	// sortent tout de suite ; les PV ne sont lus que sur les acteurs (une poignée, à portée).
+	struct FScoredTarget
+	{
+		const FHP_TargetHandle* Handle;
+		float Score;
+		bool bSaturated; // déjà MaxTurretsPerTarget tourelles dessus
+	};
+	static TArray<FScoredTarget> Scored;
+	Scored.Reset();
+
+	const int32 MaxPerTarget = Targeting->GetSettings().MaxTurretsPerTarget;
+	const float RangeSafe = FMath::Max(Range, 1.f);
+
 	for (const FHP_TargetHandle& Target : Targets)
 	{
-		if (AFGCreature* Creature = Target.Actor.Get())
+		if (TargetingPolicy.SpeciesIgnored.Contains(Target.SpeciesIndex))
 		{
-			if (!IsValid(Creature) || !HasLineOfSight(Muzzle, Creature))
+			continue; // ce modèle de tourelle ne vise pas cette espèce, même seul face à elle.
+		}
+
+		const float Proximity = 1.f - FMath::Clamp(
+			FVector::Dist(Muzzle, Target.Location) / RangeSafe, 0.f, 1.f);
+
+		float MissingHealth = 0.f;
+		if (TargetingPolicy.WeightLowHealth > 0.f)
+		{
+			if (const AFGCreature* Creature = Target.Actor.Get())
+			{
+				if (const UFGHealthComponent* Health = Creature->GetHealthComponent())
+				{
+					const float Max = FMath::Max(Health->GetMaxHealth(), 1.f);
+					MissingHealth = 1.f - FMath::Clamp(Health->GetCurrentHealth() / Max, 0.f, 1.f);
+				}
+			}
+			// Un record numérique garde 0 : lire ses PV serait une recherche dans son groupe à
+			// chaque scan, pour départager des cibles interchangeables que personne ne regarde.
+		}
+
+		const float* PriorityPtr = TargetingPolicy.SpeciesPriority.Find(Target.SpeciesIndex);
+		const float Priority = PriorityPtr ? *PriorityPtr : 1.f; // PAS FindRef : absent doit valoir 1, pas 0.
+
+		FScoredTarget& Entry = Scored.AddDefaulted_GetRef();
+		Entry.Handle = &Target;
+		Entry.Score = (TargetingPolicy.WeightProximity * Proximity
+			+ TargetingPolicy.WeightLowHealth * MissingHealth) * Priority;
+		Entry.bSaturated = Targeting->GetClaimCount(Target) >= MaxPerTarget;
+	}
+
+	Scored.Sort([](const FScoredTarget& A, const FScoredTarget& B) { return A.Score > B.Score; });
+
+	// Deux passes : d'abord les cibles LIBRES (l'anti-doublon), et si tout est saturé, la meilleure
+	// quand même — mieux vaut deux tourelles sur le dernier mob que zéro tir. La ligne de vue reste
+	// le dernier filtre, et seulement pour les acteurs : une cible sans corps n'a rien à tracer,
+	// le rayon taperait le décor et les ferait toutes échouer.
+	for (int32 Pass = 0; Pass < 2; ++Pass)
+	{
+		const bool bAllowSaturated = (Pass == 1);
+		for (const FScoredTarget& Entry : Scored)
+		{
+			if (Entry.bSaturated != bAllowSaturated)
 			{
 				continue;
 			}
 
-			OutTarget = Target;
-			return true; // premier visible = le plus proche visible : le tri l'a garanti.
-		}
+			if (const AFGCreature* Creature = Entry.Handle->Actor.Get())
+			{
+				if (!HasLineOfSight(Muzzle, Creature))
+				{
+					continue;
+				}
+			}
+			else if (Entry.Handle->MobId == 0)
+			{
+				continue; // acteur mort depuis l'indexation, et pas de record : plus rien à viser.
+			}
 
-		// CIBLE SANS ACTEUR (#110) : aucune ligne de vue à tester. Il n'y a rien à toucher dans le
-		// monde — une trace vers ce point taperait le décor et ferait échouer toutes les cibles
-		// numériques. Elles sont par construction hors de vue du joueur : le combat s'y résout en
-		// chiffres, et c'est le propos.
-		if (Target.MobId != 0)
-		{
-			OutTarget = Target;
+			OutTarget = *Entry.Handle;
 			return true;
 		}
 	}
@@ -498,6 +558,97 @@ AFGCreature* UHP_TurretComponent::AcquireTarget() const
 	}
 
 	return Handle.Actor.Get();
+}
+
+void UHP_TurretComponent::ReleaseCurrentTarget()
+{
+	// On libère même une poignée dont l'acteur vient de mourir : la clé de réservation est le weak
+	// lui-même, qui reste comparable après la mort. Attendre le balayage laisserait la cible
+	// « prise » pour des tourelles qui pourraient la remplacer tout de suite.
+	if (AimHandle.MobId != 0 || !AimHandle.Actor.IsExplicitlyNull())
+	{
+		if (AHP_TargetingSubsystem* Targeting = AHP_TargetingSubsystem::Get(this))
+		{
+			Targeting->ReleaseTarget(AimHandle, this);
+		}
+	}
+
+	AimHandle = FHP_TargetHandle();
+	AimTarget = nullptr;
+	LosLostSince = -1.f;
+}
+
+void UHP_TurretComponent::RefreshAimTarget()
+{
+	AHP_TargetingSubsystem* Targeting = AHP_TargetingSubsystem::Get(this);
+	UWorld* World = GetWorld();
+	if (!World)
+	{
+		return;
+	}
+
+	// 1. La cible courante tient-elle ? Target until death (#111) : on ne rescore pas une poursuite
+	//    en cours, on la termine — ou on constate qu'elle est finie.
+	if (AimHandle.IsValidTarget())
+	{
+		const FVector Muzzle = GetMuzzleLocation();
+		bool bKeep = false;
+
+		if (AFGCreature* Creature = AimHandle.Actor.Get())
+		{
+			const UFGHealthComponent* Health = Creature->GetHealthComponent();
+			const bool bAlive = Health && !Health->IsDead();
+
+			if (bAlive && FVector::DistSquared(Muzzle, Creature->GetActorLocation()) <= Range * Range)
+			{
+				if (HasLineOfSight(Muzzle, Creature))
+				{
+					LosLostSince = -1.f;
+					bKeep = true;
+				}
+				else
+				{
+					// Le délai de grâce : un mob qui passe derrière un poteau ne vaut pas un
+					// changement de cible. On garde la poursuite, la gate de tir (qui reteste la
+					// vue) empêche de tirer à travers le mur pendant ce temps.
+					const float Now = World->GetTimeSeconds();
+					if (LosLostSince < 0.f)
+					{
+						LosLostSince = Now;
+					}
+					const float Grace = Targeting ? Targeting->GetSettings().LosLostGraceS : 1.f;
+					bKeep = (Now - LosLostSince) <= Grace;
+				}
+			}
+		}
+		else if (AimHandle.MobId != 0 && Targeting)
+		{
+			// Cible numérique : le groupe voyage, la position doit être recalée sur l'index. Le
+			// recalage échoue si le mob n'y est plus (tué par une voisine, promu, dissous) — c'est
+			// LE signal de fin de poursuite, sans quoi la tourelle viserait un fantôme figé.
+			bKeep = Targeting->RefreshHandleLocation(AimHandle)
+				&& FVector::DistSquared(Muzzle, AimHandle.Location) <= Range * Range;
+		}
+
+		if (bKeep)
+		{
+			return;
+		}
+
+		ReleaseCurrentTarget();
+	}
+
+	// 2. Nouvelle poursuite : choix scoré (respecte les réservations), puis claim.
+	if (AcquireTargetHandle(AimHandle))
+	{
+		if (Targeting)
+		{
+			Targeting->ClaimTarget(AimHandle, this);
+		}
+	}
+
+	AimTarget = AimHandle.Actor;
+	LosLostSince = -1.f;
 }
 
 AFGCreature* UHP_TurretComponent::AcquireTargetByWorldScan() const
@@ -573,8 +724,14 @@ void UHP_TurretComponent::FireTick()
 		}
 	}
 
-	FHP_TargetHandle Target;
-	if (!AcquireTargetHandle(Target))
+	// Les tourelles sans tick (pas de pièces mobiles, mode interne) n'ont que ce timer pour
+	// entretenir leur poursuite : le gardien tourne donc ici aussi. Pour celles qui tickent, il ne
+	// fait que revalider — au plus une trace.
+	RefreshAimTarget();
+
+	// La gate reteste la vue : pendant le délai de grâce la cible est GARDÉE mais on ne tire pas
+	// à travers le mur.
+	if (!HasTargetInRange())
 	{
 		return;
 	}
@@ -582,13 +739,13 @@ void UHP_TurretComponent::FireTick()
 	// Pas d'attente d'alignement (même règle que le mode machine) : le projectile est à tête chercheuse,
 	// il rejoint la cible pendant que le canon pivote. IsAimedAt reste dispo si on veut un jour un mode
 	// « tir précis » qui exige d'être en joue.
-	if (AFGCreature* Creature = Target.Actor.Get())
+	if (AFGCreature* Creature = AimHandle.Actor.Get())
 	{
 		DoFireAt(Creature);
 	}
-	else
+	else if (AimHandle.MobId != 0)
 	{
-		DoFireAtNumeric(Target); // cible sans corps (#110) : dégâts au record, pas de projectile.
+		DoFireAtNumeric(AimHandle); // cible sans corps (#110) : dégâts au record, pas de projectile.
 	}
 }
 
@@ -649,7 +806,7 @@ void UHP_TurretComponent::FireAtCurrentTarget()
 	}
 }
 
-void UHP_TurretComponent::DoFireAtNumeric(const FHP_TargetHandle& Target)
+void UHP_TurretComponent::DoFireAtNumeric(FHP_TargetHandle Target)
 {
 	// LE TIR SUR UNE CIBLE SANS CORPS (#110). Même compteur de banc que le tir normal : c'est le
 	// même acte, seule la nature de la cible change.
@@ -671,14 +828,10 @@ void UHP_TurretComponent::DoFireAtNumeric(const FHP_TargetHandle& Target)
 	// PAS de projectile : il n'y a rien à atteindre, et la cible est par construction hors de vue du
 	// joueur. Faire voler une balle vers un point vide coûterait un acteur par tir pour un spectacle
 	// que personne ne regarde.
-	const bool bKilled = Fauna->DamageMobRecord(Target.GroupKey, Target.MobId, Damage);
+	const AHP_FaunaDirector::ERecordDamage Result =
+		Fauna->DamageMobRecord(Target.GroupKey, Target.MobId, Damage);
 
 	LastFireTime = World->GetTimeSeconds();
-
-	if (bKilled)
-	{
-		++Kills;
-	}
 
 	// OnTurretFired n'est PAS diffusé : sa signature promet un AFGCreature*, et mentir à ses
 	// abonnés (VFX, sons, UI) avec un null est pire que de se taire. À revoir si un abonné a un
@@ -687,7 +840,18 @@ void UHP_TurretComponent::DoFireAtNumeric(const FHP_TargetHandle& Target)
 	if (bDrawDebug)
 	{
 		DrawTracer(GetMuzzleLocation(), Target.Location,
-			bKilled ? FLinearColor::Red : FLinearColor::Gray);
+			Result == AHP_FaunaDirector::ERecordDamage::Killed ? FLinearColor::Red : FLinearColor::Gray);
+	}
+
+	// Fin de poursuite (#111) : mort — ou cible fantôme (tuée par une voisine, promue en acteur).
+	// Sans le cas `Gone`, la tourelle viderait ses chargeurs dans un record qui n'existe plus.
+	if (Result == AHP_FaunaDirector::ERecordDamage::Killed)
+	{
+		++Kills;
+	}
+	if (Result != AHP_FaunaDirector::ERecordDamage::Damaged && AimHandle.MobId == Target.MobId)
+	{
+		ReleaseCurrentTarget();
 	}
 }
 
@@ -727,6 +891,13 @@ void UHP_TurretComponent::DoFireAt(AFGCreature* Target)
 	if (bKilled)
 	{
 		++Kills;
+
+		// Fin de poursuite (#111) : libérer TOUT DE SUITE, pas au prochain tick de validation —
+		// une cible morte encore réservée bloquerait le choix des tourelles voisines.
+		if (AimHandle.Actor.Get() == Target)
+		{
+			ReleaseCurrentTarget();
+		}
 	}
 
 	OnTurretFired.Broadcast(Owner, Target);

@@ -3203,33 +3203,34 @@ float AHP_FaunaDirector::GetSpeciesMaxHealth(uint8 SpeciesIndex) const
 	return NumericFallbackMaxHealth;
 }
 
-bool AHP_FaunaDirector::DamageMobRecord(FName GroupKey, uint64 MobId, float Damage)
+AHP_FaunaDirector::ERecordDamage AHP_FaunaDirector::DamageMobRecord(FName GroupKey, uint64 MobId, float Damage)
 {
-	if (Damage <= 0.f)
-	{
-		return false;
-	}
-
 	FHP_CreatureGroup* Group = Groups.Find(GroupKey);
 	if (!Group)
 	{
-		return false; // groupe dissous entre l'indexation et le tir : la cible n'existe plus.
+		return ERecordDamage::Gone; // groupe dissous entre l'indexation et le tir : la cible n'existe plus.
 	}
 
 	const int32 Index = Group->Mobs.IndexOfByPredicate(
 		[MobId](const FHP_MobRecord& Record) { return Record.Id == MobId; });
 	if (Index == INDEX_NONE)
 	{
-		return false;
+		return ERecordDamage::Gone;
 	}
 
 	FHP_MobRecord& Record = Group->Mobs[Index];
 
 	// Un mob promu en acteur entre l'indexation et le tir n'est plus notre affaire : il prendra de
-	// vrais dégâts par le chemin normal. Le blesser ici le tuerait deux fois.
+	// vrais dégâts par le chemin normal. Le blesser ici le tuerait deux fois — et l'appelant doit
+	// le RE-VISER en tant qu'acteur, d'où `Gone` et pas `Damaged`.
 	if (Record.Form != EHP_MobForm::Numeric)
 	{
-		return false;
+		return ERecordDamage::Gone;
+	}
+
+	if (Damage <= 0.f)
+	{
+		return ERecordDamage::Damaged; // la cible existe, le tir ne fait rien.
 	}
 
 	// Health < 0 = « pleine santé quelle qu'elle soit ». La première blessure fixe la valeur.
@@ -3241,13 +3242,13 @@ bool AHP_FaunaDirector::DamageMobRecord(FName GroupKey, uint64 MobId, float Dama
 	Record.Health -= Damage;
 	if (Record.Health > 0.f)
 	{
-		return false;
+		return ERecordDamage::Damaged;
 	}
 
 	// La perte est un RECORD RETIRÉ, jamais un compteur décrémenté (#72) — même règle que CullMobs.
 	Group->Mobs.RemoveAt(Index);
 	++NumericKills;
-	return true;
+	return ERecordDamage::Killed;
 }
 
 int32 AHP_FaunaDirector::CullMobs(int32 Count)

@@ -314,14 +314,36 @@ public:
 	 */
 	void CollectNumericMobs(TArray<FHP_MobLocation>& OutMobs) const;
 
+	/** Ce qu'un tir sur record a donné. `Gone` ≠ raté : la cible n'existe PLUS, l'appelant doit la lâcher. */
+	enum class ERecordDamage : uint8
+	{
+		Gone,    // record introuvable ou promu en acteur : plus rien à viser ici
+		Damaged, // touché, vivant
+		Killed,  // touché, mort — record retiré du groupe
+	};
+
 	/**
-	 * Inflige `Damage` à un record. Retourne true si le mob en MEURT (record retiré du groupe).
+	 * Inflige `Damage` à un record.
+	 *
+	 * Le résultat distingue `Gone` de `Damaged` parce que le target-until-death (#111) en dépend :
+	 * sans cette distinction, une tourelle verrouillée sur un record tué par une voisine garderait
+	 * une cible fantôme — position figée, à portée pour toujours, tir dans le vide à chaque cycle.
 	 *
 	 * Un record jamais blessé porte `Health < 0` — « pleine santé quelle qu'elle soit ». On ne
 	 * connaît pas les PV max d'une espèce sans charger sa classe : la première blessure écrit donc
 	 * la valeur APPRISE (voir `GetSpeciesMaxHealth`), à défaut le plancher configuré.
 	 */
-	bool DamageMobRecord(FName GroupKey, uint64 MobId, float Damage);
+	ERecordDamage DamageMobRecord(FName GroupKey, uint64 MobId, float Damage);
+
+	/**
+	 * Index d'espèce d'une classe de créature : correspondance exacte d'abord, puis en remontant
+	 * les classes parentes (Char_AlphaHog → Char_Hog). Introuvable = 0 (hog), et compté — un repli
+	 * silencieux ferait passer un trou de la table pour une carte peuplée de hogs.
+	 *
+	 * Public depuis #111 : le ciblage résout l'espèce de chaque candidat-acteur à l'indexation,
+	 * pour que les politiques de tourelle puissent prioriser ou ignorer par espèce.
+	 */
+	uint8 ResolveSpeciesIndex(const UClass* CreatureClass);
 
 	/**
 	 * PV max d'une espèce, APPRIS dès qu'un mob de cette espèce a été instancié une fois dans la
@@ -941,13 +963,6 @@ private:
 
 	/** Fabrique un record : id du compteur global, offset tiré dans le disque de formation. */
 	FHP_MobRecord MakeMobRecord(uint8 SpeciesIndex);
-
-	/**
-	 * Index d'espèce d'une classe de créature : correspondance exacte d'abord, puis en remontant
-	 * les classes parentes (Char_AlphaHog → Char_Hog). Introuvable = 0 (hog), et compté — un repli
-	 * silencieux ferait passer un trou de la table pour une carte peuplée de hogs.
-	 */
-	uint8 ResolveSpeciesIndex(const UClass* CreatureClass);
 
 	/**
 	 * L'ancre est-elle dans un secteur bâti (sa cellule de menace ou une voisine contient des

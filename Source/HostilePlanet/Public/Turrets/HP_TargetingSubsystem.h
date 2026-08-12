@@ -38,6 +38,14 @@ struct FHP_TargetHandle
 	FName GroupKey;
 
 	/**
+	 * Index dans la table d'espèces du director — ce sur quoi une politique de ciblage (#111)
+	 * priorise ou ignore. Résolu à l'indexation : par le record pour un mob numérique, par la
+	 * classe (cache du director) pour un acteur. 0 = hog, y compris pour une classe inconnue.
+	 */
+	UPROPERTY()
+	uint8 SpeciesIndex = 0;
+
+	/**
 	 * Position résolue AU MOMENT DE L'INDEXATION, pas à la lecture.
 	 *
 	 * C'est le « gather » du gather → compute → apply : on copie les positions une fois, puis on
@@ -48,6 +56,41 @@ struct FHP_TargetHandle
 	FVector Location = FVector::ZeroVector;
 
 	bool IsValidTarget() const { return Actor.IsValid() || MobId != 0; }
+};
+
+/**
+ * LA STRATÉGIE DE CIBLAGE D'UN MODÈLE DE TOURELLE (#111) — une donnée, pas du code.
+ *
+ * Portée par `UHP_TurretComponent` (défauts de classe ou du Blueprint-coquille) : c'est LE point de
+ * configuration par modèle, et ça couvre aussi les tourelles de cheat qui n'ont pas de descriptor.
+ * Quand les rôles de créature arriveront (#90, #91), une tourelle anti-aérienne sera : ce struct
+ * avec `SpeciesIgnored` = tout sauf les volants. #93 remplit des valeurs, ne réécrit rien.
+ *
+ * Le score d'un candidat : `(WeightProximity × proximité + WeightLowHealth × PV manquants) ×
+ * multiplicateur d'espèce`. Chaque terme est normalisé 0..1. Pas de poids « progression vers les
+ * bâtiments » tant qu'aucun signal de menace ne l'alimente — un réglage mort qui ne fait rien est
+ * pire que pas de réglage.
+ */
+USTRUCT(BlueprintType)
+struct FHP_TargetingPolicy
+{
+	GENERATED_BODY()
+
+	/** Poids du terme « proche > loin » (1 − distance/portée). */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "HostilePlanet|Targeting")
+	float WeightProximity = 1.f;
+
+	/** Poids du terme « achever plutôt qu'entamer » (1 − PV/PVmax). Acteurs seulement : on ne lit pas les PV d'un record à chaque scan. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "HostilePlanet|Targeting")
+	float WeightLowHealth = 0.f;
+
+	/** Multiplicateur de score par index d'espèce. Absent = 1. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "HostilePlanet|Targeting")
+	TMap<uint8, float> SpeciesPriority;
+
+	/** Espèces que ce modèle de tourelle refuse de viser, même seul face à elles. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "HostilePlanet|Targeting")
+	TSet<uint8> SpeciesIgnored;
 };
 
 /**
@@ -214,6 +257,36 @@ public:
 
 	int32 GetCandidateCount() const { return Candidates.Num(); }
 
+	/**
+	 * Recale `Handle.Location` sur la position de l'index courant, pour une cible numérique.
+	 *
+	 * Le target-until-death (#111) rend ceci obligatoire : les groupes voyagent, et une poignée
+	 * gardée d'un tick sur l'autre porterait pour toujours la position du moment de l'acquisition.
+	 * Rend false si le mob n'est plus dans l'index (tué par une autre tourelle, promu en acteur,
+	 * groupe dissous) — le signal pour l'appelant de lâcher la cible.
+	 */
+	bool RefreshHandleLocation(FHP_TargetHandle& Handle) const;
+
+	// --- Réservations : l'anti-doublon (#111) ---------------------------------------------
+
+	/**
+	 * Combien de tourelles sont déjà engagées sur cette cible.
+	 *
+	 * La table est la mémoire PARTAGÉE du choix : sans elle, vingt tourelles voient le même « plus
+	 * proche » et vident vingt chargeurs dans un seul mob pendant que la vague avance. Une cible
+	 * est « prise » à `MaxTurretsPerTarget` engagements — et la contrainte saute côté appelant s'il
+	 * ne reste aucune cible libre (mieux vaut deux tourelles sur le dernier mob que zéro tir).
+	 */
+	int32 GetClaimCount(const FHP_TargetHandle& Target) const;
+
+	/** Engage `Turret` sur la cible. Idempotent. Ne refuse jamais : la décision de saturation appartient au choix, pas à la table. */
+	void ClaimTarget(const FHP_TargetHandle& Target, UHP_TurretComponent* Turret);
+
+	/** Libère l'engagement. À appeler à CHAQUE fin de poursuite : mort, perte, changement, destruction de la tourelle. */
+	void ReleaseTarget(const FHP_TargetHandle& Target, UHP_TurretComponent* Turret);
+
+	int32 GetReservationCount() const { return Reservations.Num(); }
+
 	/** Âge de l'index (s). Au-delà d'un tick de ciblage, c'est que la reconstruction ne tourne plus. */
 	float GetIndexAgeSeconds() const;
 
@@ -293,11 +366,43 @@ private:
 	/** (Ré)arme le timer de reconstruction sur `TargetingTickHz`. */
 	void RestartIndexTimer();
 
+	/**
+	 * Identité STABLE d'une cible pour la table de réservation. Les index de `Candidates`, eux,
+	 * changent à chaque reconstruction — les utiliser ferait pointer les réservations n'importe où.
+	 *
+	 * On garde le `TWeakObjectPtr` LUI-MÊME, jamais son `Get()` : un weak reste hashable et
+	 * comparable après la mort de l'acteur (index + numéro de série), là où une clé reconstruite
+	 * d'un `Get()` nul ferait collisionner toutes les cibles mortes sur la même entrée.
+	 */
+	struct FTargetKey
+	{
+		TWeakObjectPtr<AFGCreature> Actor;
+		uint64 MobId = 0;
+
+		explicit FTargetKey(const FHP_TargetHandle& Handle)
+			: Actor(Handle.Actor), MobId(Handle.MobId)
+		{
+		}
+
+		bool operator==(const FTargetKey& Other) const { return Actor == Other.Actor && MobId == Other.MobId; }
+
+		friend uint32 GetTypeHash(const FTargetKey& Key)
+		{
+			return HashCombine(GetTypeHash(Key.Actor), GetTypeHash(Key.MobId));
+		}
+	};
+
+	/** Cible → tourelles engagées. Nettoyée au balayage (tourelles mortes, entrées vides). */
+	TMap<FTargetKey, TArray<TWeakObjectPtr<UHP_TurretComponent>>> Reservations;
+
 	/** Candidats de la dernière reconstruction, à plat. Les cellules pointent dedans par index. */
 	TArray<FHP_TargetHandle> Candidates;
 
 	/** Hachage spatial : cellule → indices dans `Candidates`. */
 	TMap<FIntPoint, TArray<int32>> CandidateCells;
+
+	/** MobId → index dans `Candidates`, pour recaler une cible numérique verrouillée (#111). */
+	TMap<uint64, int32> CandidateByMobId;
 
 	/** Temps monde de la dernière reconstruction, pour dire l'âge de l'index. */
 	float LastRebuildTime = -1.f;

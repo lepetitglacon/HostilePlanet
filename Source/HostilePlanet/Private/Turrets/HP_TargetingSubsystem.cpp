@@ -230,6 +230,30 @@ void AHP_TargetingSubsystem::Sweep()
 
 		RefreshCell(Turret);
 	}
+
+	// Hygiène des réservations (#111) : les libérations normales passent par ReleaseTarget, mais une
+	// tourelle partie au GC sans EndPlay ou un acteur-cible détruit laissent des entrées mortes. On
+	// les balaie ici plutôt que de le vérifier à chaque claim.
+	for (auto It = Reservations.CreateIterator(); It; ++It)
+	{
+		// Cible-acteur morte : la clé weak ne redeviendra jamais valide, l'entrée entière est à jeter.
+		// (Un weak jamais assigné est le cas numérique — lui ne s'invalide pas.)
+		if (!It->Key.Actor.IsExplicitlyNull() && !It->Key.Actor.IsValid())
+		{
+			It.RemoveCurrent();
+			continue;
+		}
+
+		It->Value.RemoveAll([](const TWeakObjectPtr<UHP_TurretComponent>& Claim)
+		{
+			return !Claim.IsValid();
+		});
+
+		if (It->Value.Num() == 0)
+		{
+			It.RemoveCurrent();
+		}
+	}
 }
 
 void AHP_TargetingSubsystem::RestartIndexTimer()
@@ -278,15 +302,15 @@ void AHP_TargetingSubsystem::RebuildIndex()
 	// Reset() et pas Empty() : on garde la mémoire déjà allouée d'un tick sur l'autre. Une horde
 	// fait grandir les tableaux une fois, pas cinq fois par seconde.
 	Candidates.Reset();
+	CandidateByMobId.Reset();
 	for (TPair<FIntPoint, TArray<int32>>& Cell : CandidateCells)
 	{
 		Cell.Value.Reset();
 	}
 
+	AHP_FaunaDirector* Fauna = AHP_FaunaDirector::Get(this);
+
 	// LE parcours du monde. Un seul, ici, pour toutes les tourelles — c'est tout le propos de #54.
-	//
-	// Les cibles NUMÉRIQUES du director (mobs sans acteur) entreront ici au lot 5 (#110) : c'est
-	// une deuxième boucle sur ses records, pas une modification de celle-ci.
 	for (TActorIterator<AFGCreature> It(World); It; ++It)
 	{
 		AFGCreature* Creature = *It;
@@ -306,6 +330,9 @@ void AHP_TargetingSubsystem::RebuildIndex()
 		FHP_TargetHandle& Handle = Candidates.AddDefaulted_GetRef();
 		Handle.Actor = Creature;
 		Handle.Location = Creature->GetActorLocation();
+		// L'espèce se résout ICI et pas au scan de chaque tourelle : le cache du director rend la
+		// question gratuite par classe, et les politiques (#111) en ont besoin sur chaque candidat.
+		Handle.SpeciesIndex = Fauna ? Fauna->ResolveSpeciesIndex(Creature->GetClass()) : 0;
 	}
 
 	// LES CIBLES SANS ACTEUR (#110). Loin du joueur, une vague est une liste de records : sans cette
@@ -313,7 +340,7 @@ void AHP_TargetingSubsystem::RebuildIndex()
 	//
 	// Le director ne rend QUE la forme Numeric — les autres viennent d'être indexées ci-dessus par
 	// leur acteur, et les compter deux fois ferait tirer deux fois sur le même mob.
-	if (const AHP_FaunaDirector* Fauna = AHP_FaunaDirector::Get(this))
+	if (Fauna)
 	{
 		static TArray<FHP_MobLocation> NumericMobs; // tampon réutilisé : game thread uniquement.
 		Fauna->CollectNumericMobs(NumericMobs);
@@ -324,6 +351,7 @@ void AHP_TargetingSubsystem::RebuildIndex()
 			Handle.MobId = Mob.MobId;
 			Handle.GroupKey = Mob.GroupKey;
 			Handle.Location = Mob.Location;
+			Handle.SpeciesIndex = Mob.SpeciesIndex;
 		}
 	}
 
@@ -332,6 +360,10 @@ void AHP_TargetingSubsystem::RebuildIndex()
 	for (int32 Index = 0; Index < Candidates.Num(); ++Index)
 	{
 		CandidateCells.FindOrAdd(IndexCellFor(Candidates[Index].Location)).Add(Index);
+		if (Candidates[Index].MobId != 0)
+		{
+			CandidateByMobId.Add(Candidates[Index].MobId, Index);
+		}
 	}
 
 	// Les cellules vidées ne sont pas retirées : elles se remplissent à nouveau au prochain tick,
@@ -388,6 +420,52 @@ void AHP_TargetingSubsystem::QueryTargets(const FVector& Center, float RadiusCm,
 	{
 		return FVector::DistSquared(Center, A.Location) < FVector::DistSquared(Center, B.Location);
 	});
+}
+
+bool AHP_TargetingSubsystem::RefreshHandleLocation(FHP_TargetHandle& Handle) const
+{
+	if (Handle.MobId == 0)
+	{
+		return Handle.Actor.IsValid(); // un acteur porte sa propre position, rien à recaler.
+	}
+
+	const int32* Index = CandidateByMobId.Find(Handle.MobId);
+	if (!Index || !Candidates.IsValidIndex(*Index))
+	{
+		return false; // plus dans l'index : tué, promu en acteur, ou groupe dissous. À lâcher.
+	}
+
+	Handle.Location = Candidates[*Index].Location;
+	return true;
+}
+
+int32 AHP_TargetingSubsystem::GetClaimCount(const FHP_TargetHandle& Target) const
+{
+	const TArray<TWeakObjectPtr<UHP_TurretComponent>>* Claims = Reservations.Find(FTargetKey(Target));
+	return Claims ? Claims->Num() : 0;
+}
+
+void AHP_TargetingSubsystem::ClaimTarget(const FHP_TargetHandle& Target, UHP_TurretComponent* Turret)
+{
+	if (!Target.IsValidTarget() || !IsValid(Turret))
+	{
+		return;
+	}
+
+	Reservations.FindOrAdd(FTargetKey(Target)).AddUnique(Turret);
+}
+
+void AHP_TargetingSubsystem::ReleaseTarget(const FHP_TargetHandle& Target, UHP_TurretComponent* Turret)
+{
+	const FTargetKey Key(Target);
+	if (TArray<TWeakObjectPtr<UHP_TurretComponent>>* Claims = Reservations.Find(Key))
+	{
+		Claims->Remove(TWeakObjectPtr<UHP_TurretComponent>(Turret));
+		if (Claims->Num() == 0)
+		{
+			Reservations.Remove(Key);
+		}
+	}
 }
 
 float AHP_TargetingSubsystem::GetIndexAgeSeconds() const
@@ -485,6 +563,16 @@ TArray<FString> AHP_TargetingSubsystem::GetReport() const
 	Lines.Add(FString::Printf(TEXT("  index : %d cible(s) dont %d sans acteur, %d case(s), age %s"),
 		Candidates.Num(), NumericCount, CandidateCells.Num(),
 		Age < 0.f ? TEXT("jamais construit") : *FString::Printf(TEXT("%.2f s"), Age)));
+
+	// Les réservations disent si l'anti-doublon travaille : « 8 tourelles, 4 cibles réservées »
+	// = le feu se répartit ; « 8 tourelles, 1 cible » = tout le monde s'acharne encore.
+	int32 TotalClaims = 0;
+	for (const auto& Reservation : Reservations)
+	{
+		TotalClaims += Reservation.Value.Num();
+	}
+	Lines.Add(FString::Printf(TEXT("  reservations : %d cible(s) engagee(s), %d claim(s), max %d/cible"),
+		Reservations.Num(), TotalClaims, Settings.MaxTurretsPerTarget));
 
 	// Les cellules d'abord, l'inventaire ensuite : au banc on veut voir la répartition d'un coup
 	// d'œil, pas dérouler 25 lignes avant d'y arriver.

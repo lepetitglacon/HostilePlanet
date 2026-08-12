@@ -574,6 +574,23 @@ TArray<FString> AHP_TargetingSubsystem::GetReport() const
 	Lines.Add(FString::Printf(TEXT("  reservations : %d cible(s) engagee(s), %d claim(s), max %d/cible"),
 		Reservations.Num(), TotalClaims, Settings.MaxTurretsPerTarget));
 
+	// La comptabilité des morts (#112) : les kills numériques vus par le director face à la somme
+	// revendiquée par les tourelles. Si le premier monte plus vite que la part numérique du second,
+	// des records meurent par un chemin que personne ne compte.
+	if (const AHP_FaunaDirector* Fauna = AHP_FaunaDirector::Get(this))
+	{
+		int32 TurretKills = 0;
+		for (const TWeakObjectPtr<UHP_TurretComponent>& TurretPtr : Turrets)
+		{
+			if (const UHP_TurretComponent* Turret = TurretPtr.Get())
+			{
+				TurretKills += Turret->Kills;
+			}
+		}
+		Lines.Add(FString::Printf(TEXT("  kills : %d numeriques (director) / %d revendiques (tourelles, acteurs inclus)"),
+			Fauna->GetNumericKillCount(), TurretKills));
+	}
+
 	// Les cellules d'abord, l'inventaire ensuite : au banc on veut voir la répartition d'un coup
 	// d'œil, pas dérouler 25 lignes avant d'y arriver.
 	const TArray<FIntPoint> Cells = GetOccupiedCells();

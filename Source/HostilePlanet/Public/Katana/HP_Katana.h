@@ -18,7 +18,7 @@ class USkeletalMeshComponent;
  *
  * Ce que le mk1 change : un balayage BEAUCOUP plus large (150 cm de demi-largeur contre
  * 64 au Basher) — c'est ça, « l'AOE de mêlée » — et son propre mesh (Blender,
- * docs/recette_katana_blender_ue5.md).
+ * docs/recettes/import-blender-ue5-katana.md).
  *
  * mk2/mk3 : la même classe avec bLaunchWave = true — chaque coup lance en plus une onde
  * de coupe (AHP_SlashWave) depuis l'os WaveSocket de la lame. Les réglages sont déjà là,

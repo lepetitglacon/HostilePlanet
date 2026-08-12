@@ -15,7 +15,7 @@
  * /HostilePlanet/Narrative/MSG_HostilePlanet_ADO_Intro.
  *
  * Elle existe pour prouver que l'audio, l'Event Wwise, le Sender et le data asset sont bons
- * sans avoir a recharger une partie et attendre le delai (docs/recette_voix_ado.md, etape 18).
+ * sans avoir a recharger une partie et attendre le delai (docs/recettes/voix-et-messages-ado.md, etape 18).
  */
 UCLASS()
 class HOSTILEPLANET_API AHP_AdoCommand : public AChatCommandInstance

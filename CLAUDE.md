@@ -572,7 +572,8 @@ Dashboard : `/home/esteban/SatisfactoryModding/worktree-manager/` → <http://lo
 |---|---|
 | [`DEV.md`](DEV.md) | Boucle de dev, scripts (`alpakit.sh`, `build.sh`…), environnement machine, dépannage GPU Linux/Proton, commandes de chat existantes. |
 | [`ROADMAP.md`](ROADMAP.md) | Découpage v0.1 → v1.0 : objectif, critère de sortie, cheats et risque de chaque version. |
-| [`docs/Mob_Hierarchy_Guide.md`](docs/Mob_Hierarchy_Guide.md) | Hiérarchie réelle des classes du jeu (`AFGCharacterBase` → `AFGCreature` → `AFGEnemy`), contrôleur IA, spawners, familles, loot. |
+| [**`docs/recettes/INDEX.md`**](docs/recettes/INDEX.md) | **Le livre de recettes : « je veux créer un véhicule / un équipement / une créature… » → la marche à suivre.** Tout ce que la doc officielle SML ne couvre pas, avec le symptôme exact de chaque piège, et les huit règles de la maison. **À ouvrir AVANT d'écrire un nouveau type d'objet.** |
+| [`docs/recettes/reference-hierarchie-des-creatures.md`](docs/recettes/reference-hierarchie-des-creatures.md) | Hiérarchie réelle des classes du jeu (`AFGCharacterBase` → `AFGCreature` → `AFGEnemy`), contrôleur IA, spawners, familles, loot. |
 | [`docs/sml-dev-docs/INDEX.md`](docs/sml-dev-docs/INDEX.md) | Doc officielle SML « Development » en local (115 pages Markdown, hors-ligne). |
 | [`docs/blender_satisfactory_mob.py`](docs/blender_satisfactory_mob.py) | Générateur Blender d'un quadrupède riggé, prêt à exporter en FBX vers UE5. |
-| `docs/plan_*.md`, `docs/recette_*.md` | Plans d'implémentation et recettes pas-à-pas (éditeur, Blender, Wwise). |
+| `docs/plan_*.md` | Plans d'implémentation, un par système. La conception ; l'avancement vit dans les issues GitHub. |

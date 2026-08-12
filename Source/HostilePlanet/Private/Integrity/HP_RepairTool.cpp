@@ -28,7 +28,7 @@ AHP_RepairTool::AHP_RepairTool()
 {
 	// TOUT CE CONSTRUCTEUR EST CALQUE SUR `ABulkUpgradeEquipment` (mod BulkUpgrade), le seul
 	// equipement moddé tenu en main, VISIBLE, et dont le code est public. Voir
-	// docs/reference_equipement_en_main.md pour le detail de ce qui a echoue avant, et pourquoi.
+	// docs/recettes/equipement-tenu-en-main.md pour le detail de ce qui a echoue avant, et pourquoi.
 	//
 	// Le point a retenir : un AFGEquipment ne montre rien tant que SIX choses ne sont pas en place,
 	// et il n'en signale AUCUNE. On copie donc un exemple qui marche, ligne par ligne.

@@ -17,7 +17,7 @@ class UFGGameUI;
  * Consequence : l'affichage est LOCAL. En multijoueur, seul celui qui execute verra la popup ;
  * diffuser aux autres demandera un RCO (UFGStorySubsystemRemoteCallObject sert de modele).
  *
- * Recette complete (TTS -> Wwise -> data asset) : docs/recette_voix_ado.md
+ * Recette complete (TTS -> Wwise -> data asset) : docs/recettes/voix-et-messages-ado.md
  */
 UCLASS()
 class HOSTILEPLANET_API AHP_VoiceSubsystem : public AModSubsystem

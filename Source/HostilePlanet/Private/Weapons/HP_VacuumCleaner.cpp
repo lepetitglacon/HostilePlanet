@@ -28,7 +28,7 @@ DEFINE_LOG_CATEGORY_STATIC(LogHPVacuum, Log, All);
 AHP_VacuumCleaner::AHP_VacuumCleaner()
 {
 	// Les sept réglages obligatoires d'un équipement visible — copiés de AHP_RepairTool, qui les
-	// tient lui-même de BulkUpgrade. Voir docs/reference_equipement_en_main.md : un seul absent et
+	// tient lui-même de BulkUpgrade. Voir docs/recettes/equipement-tenu-en-main.md : un seul absent et
 	// l'outil s'équipe, réagit au clic, mais reste INVISIBLE sans un mot dans les logs.
 	mEquipmentSlot = EEquipmentSlot::ES_ARMS;
 	mArmAnimation = EArmEquipment::AE_Generic1Hand; // gabarit générique à une main, comme l'outil de réparation

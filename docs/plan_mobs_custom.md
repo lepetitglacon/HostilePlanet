@@ -28,7 +28,7 @@ volontairement remise à plus tard.
 ## Contexte
 
 Le scorpion existe (mesh, squelette 48 os, sockets, import UE fait — voir
-[`docs/recette_mob_scorpion.md`](recette_mob_scorpion.md)) mais son Blueprint hérite de `Char_Hog`.
+[`docs/recettes/creature-custom.md`](recettes/creature-custom.md)) mais son Blueprint hérite de `Char_Hog`.
 Il se déplace et attaque donc comme un hog, ce qu'on ne veut pas.
 
 Ce plan repart de la classe de base des créatures et construit un socle pour **tous** les mobs du
@@ -58,7 +58,7 @@ mod, pas seulement le scorpion. Le scorpion sert de premier cas concret.
 
 ## Prérequis
 
-- [ ] Le scorpion est importé dans UE (étapes 1 à 11 de [`recette_mob_scorpion.md`](recette_mob_scorpion.md))
+- [ ] Le scorpion est importé dans UE (étapes 1 à 11 de [`recettes/creature-custom.md`](recettes/creature-custom.md))
 - [ ] Worktree Manager démarré, worktree monté, jeu fermé
 
 ## Étapes
@@ -223,8 +223,8 @@ Nécessite en plus : un `UFGAmmoType` et son projectile.
 
 ## Références
 
-- [`docs/recette_mob_scorpion.md`](recette_mob_scorpion.md) — la marche à suivre assets (Blender → UE)
-- [`docs/Mob_Hierarchy_Guide.md`](Mob_Hierarchy_Guide.md) — hiérarchie réelle des classes, chemins des headers
+- [`docs/recettes/creature-custom.md`](recettes/creature-custom.md) — la marche à suivre assets (Blender → UE)
+- [`docs/recettes/reference-hierarchie-des-creatures.md`](recettes/reference-hierarchie-des-creatures.md) — hiérarchie réelle des classes, chemins des headers
 - [`docs/blender_satisfactory_scorpion.py`](blender_satisfactory_scorpion.py) — mesh, rig, export
 - [`docs/check_fbx.py`](check_fbx.py) — valider un FBX sans ouvrir l'éditeur
 - [`Source/HostilePlanet/Public/Creatures/HP_CreatureComponent.h`](../Source/HostilePlanet/Public/Creatures/HP_CreatureComponent.h) — rôles appliqués aux créatures vanilla

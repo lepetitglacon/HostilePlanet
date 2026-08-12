@@ -25,7 +25,7 @@ et toute modification d'asset vanilla (interdite — voir [CLAUDE.md](../../CLAU
 |---|---|---|
 | Appareil | Le scanner vanilla, repeint par hook SML | Un équipement à nous héritant de `AFGObjectScanner` : plus robuste (aucun interne privé), mais ajoute un deuxième scanner dans l'inventaire |
 | Surface | Un quad statique posé DEVANT l'écran | Repeindre la render target du jeu : elle ne fait que 256×64, c'est le bandeau de titre |
-| Matériau | Un matériau DU JEU (`MI_BlueprintDesigner_Display_01`) | Un matériau à nous : un master Material de mod fait crasher le jeu, voir [recette_materiau_ecran_radar.md](recette_materiau_ecran_radar.md) |
+| Matériau | Un matériau DU JEU (`MI_BlueprintDesigner_Display_01`) | Un matériau à nous : un master Material de mod fait crasher le jeu, voir [recettes/materiaux-et-material-instances.md](recettes/materiaux-et-material-instances.md) |
 | Mode | Une cible de scan dans la roue de l'appareil | Une touche dédiée : le joueur sait déjà changer de cible |
 | Peinture | Hook natif C++ + `AccessTransformer` | Blueprint Hook Asset (SML 3.11) sur `PaintScannerScreen` : c'est la voie officielle pour une fonction Blueprint, mais elle se déclare dans un graphe d'éditeur, pas en C++ |
 | Affichage | Radar plein écran (disque 100 m) | `mScannableType = Fauna` : l'écran vanilla afficherait flèche + distance, gratuitement, mais ce n'est pas un radar |

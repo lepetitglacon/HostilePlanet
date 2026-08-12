@@ -53,7 +53,7 @@ UHP_PrecisionRifleDescriptor::UHP_PrecisionRifleDescriptor()
 	{
 		UE_LOG(LogHPRifleItem, Warning,
 			TEXT("SM_HP_PrecisionRifle absent : l'arme sera invisible au sol et sur un tapis. "
-				 "Reimporter le FBX en Static Mesh (voir docs/recette_fusil_blender_ue5.md)."));
+				 "Reimporter le FBX en Static Mesh (voir docs/recettes/import-blender-ue5-arme.md)."));
 	}
 
 	// Pas d'icone : le slot d'inventaire sera vide visuellement mais fonctionnel.

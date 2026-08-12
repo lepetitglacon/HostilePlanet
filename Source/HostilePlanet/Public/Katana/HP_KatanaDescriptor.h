@@ -6,7 +6,7 @@
 
 /**
  * L'ITEM katana : ce qui vit dans l'inventaire et s'équipe dans la barre d'outils.
- * Chaîne complète et pièges : docs/reference_equipement_en_main.md.
+ * Chaîne complète et pièges : docs/recettes/equipement-tenu-en-main.md.
  */
 UCLASS()
 class HOSTILEPLANET_API UHP_KatanaDescriptor : public UFGEquipmentDescriptor

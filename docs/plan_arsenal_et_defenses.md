@@ -22,7 +22,7 @@ Deux idées portent tout le reste :
 
 Hors périmètre : les recettes chiffrées (équilibrage, v0.7 de la [ROADMAP](../ROADMAP.md)), les
 meshes, et le pipeline technique d'un équipement en main
-([reference_equipement_en_main.md](reference_equipement_en_main.md)).
+([recettes/equipement-tenu-en-main.md](recettes/equipement-tenu-en-main.md)).
 
 ## Ce que le jeu fournit déjà
 
@@ -286,10 +286,10 @@ Récapitulatif des `❓` ci-dessus, par ordre de blocage :
 - [README.md](../README.md) — vision gameplay, rôles d'ennemis, économie de guerre
 - [plan_phases_et_voix_ado.md](plan_phases_et_voix_ado.md) — la frise des phases et les répliques d'ADO
 - [ROADMAP.md](../ROADMAP.md) — découpage en versions, principes de travail
-- [reference_equipement_en_main.md](reference_equipement_en_main.md) — pipeline d'un `AFGEquipment` custom
-- [recette_widget_tourelle_constructor.md](recette_widget_tourelle_constructor.md) — la tourelle comme machine de production
+- [recettes/equipement-tenu-en-main.md](recettes/equipement-tenu-en-main.md) — pipeline d'un `AFGEquipment` custom
+- [recettes/widget-de-machine-constructor.md](recettes/widget-de-machine-constructor.md) — la tourelle comme machine de production
 - [nid-buildable-spawner.md](nid-buildable-spawner.md) — brique technique des nids
-- [Mob_Hierarchy_Guide.md](Mob_Hierarchy_Guide.md) — hiérarchie des créatures, loot vanilla
+- [recettes/reference-hierarchie-des-creatures.md](recettes/reference-hierarchie-des-creatures.md) — hiérarchie des créatures, loot vanilla
 - [FGEquipment.h](../../../Source/FactoryGame/Public/Equipment/FGEquipment.h) — `EEquipmentSlot`, enum fermé
 - `Content/FactoryGame/Resource/Parts/SpikedRebar` — la munition du palier mécanique
 

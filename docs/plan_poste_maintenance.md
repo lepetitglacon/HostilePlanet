@@ -75,7 +75,7 @@ par-dessus. On copie, on ne devine pas.
 ### D3 — L'UI se coupe en deux, et seule la moitié « slots » passe par l'éditeur
 
 Les slots d'items (glisser-déposer, piles, clic droit) sont le `Widget_Inventory` du jeu, en UMG :
-le réécrire en Slate est un piège, et [UI_Widget_Guide.md](UI_Widget_Guide.md) documente déjà ce que
+le réécrire en Slate est un piège, et [recettes/widgets-ui-de-machine.md](recettes/widgets-ui-de-machine.md) documente déjà ce que
 coûte de *deviner* ce widget.
 
 Tout le reste — onglets, liste des abîmés qui se rafraîchit, bouton « réparer » par ligne, réglages
@@ -229,7 +229,7 @@ seul mod public avec un outil tenu en main visible — dont le `Content/` ne con
 
 Les sept réglages, les pièges (mobilité `Movable`, mesh **squelette** obligatoire, montage
 d'équipement pour la pose des bras, matériaux 1P/3P, `AccessTransformers` pour les poses privées) :
-→ **[reference_equipement_en_main.md](reference_equipement_en_main.md)**. À relire avant tout futur
+→ **[recettes/equipement-tenu-en-main.md](recettes/equipement-tenu-en-main.md)**. À relire avant tout futur
 équipement — le bracelet (#37), une arme.
 
 ### Étape 6 bis — L'invite à l'écran « réparer »
@@ -329,7 +329,7 @@ Prérequis : un build éditeur de ce worktree (`build.sh`, ou le bouton *Build* 
    (une variable exposée, un Uniform Grid, une taille en dur).
 
 **Résultat attendu** : trois réponses écrites quelque part. Elles remplacent le bloc « Ce qu'il reste
-à confirmer » de [UI_Widget_Guide.md](UI_Widget_Guide.md) §5, et rendent l'étape 12 mécanique.
+à confirmer » de [recettes/widgets-ui-de-machine.md](recettes/widgets-ui-de-machine.md) §5, et rendent l'étape 12 mécanique.
 
 > 💡 Ne rien sauvegarder en sortant. Si l'éditeur propose *Save selected assets*, répondre non : ce
 > sont des assets du jeu, on les lit, on ne les touche pas.
@@ -337,7 +337,7 @@ Prérequis : un build éditeur de ce worktree (`build.sh`, ou le bouton *Build* 
 ### Étape 12 — Coquille BP de l'UI du poste (ÉDITEUR — recette pas-à-pas)
 
 À écrire clic par clic dans un `recette_widget_poste_maintenance.md` au moment de la faire, en
-s'appuyant sur les leçons déjà tirées dans [UI_Widget_Guide.md](UI_Widget_Guide.md) :
+s'appuyant sur les leçons déjà tirées dans [recettes/widgets-ui-de-machine.md](recettes/widgets-ui-de-machine.md) :
 
 - fenêtre `Widget_Window_DarkMode`, contenu dans un panneau **avec fond** (sinon il s'écrase sur le
   titre) ;
@@ -377,7 +377,7 @@ s'appuyant sur les leçons déjà tirées dans [UI_Widget_Guide.md](UI_Widget_Gu
 - [HP_IntegritySubsystem.h](../Source/HostilePlanet/Public/Integrity/HP_IntegritySubsystem.h)
 - [HP_BuildingHealthComponent.h](../Source/HostilePlanet/Public/Siege/HP_BuildingHealthComponent.h)
 - [HP_DevPanel.h](../Source/HostilePlanet/Public/UI/HP_DevPanel.h) — le Slate à onglets déjà en place
-- [UI_Widget_Guide.md](UI_Widget_Guide.md) — anatomie des UI d'interaction du jeu
+- [recettes/widgets-ui-de-machine.md](recettes/widgets-ui-de-machine.md) — anatomie des UI d'interaction du jeu
 - Jeu : `Source/FactoryGame/Public/Buildables/FGBuildableDroneStation.h` (trois inventaires + UI à
   onglets), `Source/FactoryGame/Public/Equipment/FGConsumableEquipment.h` (équipement qui consomme)
 
@@ -389,7 +389,7 @@ s'appuyant sur les leçons déjà tirées dans [UI_Widget_Guide.md](UI_Widget_Gu
   inspections éditeur, détaillées clic par clic), l'ancienne étape 11 devient 12 ; précision sur qui
   lance le Ship
 - 2026-08-08 — **outil de réparation visible et fonctionnel en jeu**, entièrement en C++. Recette BP
-  supprimée (inutile) ; `reference_equipement_en_main.md` réécrit sur le modèle BulkUpgrade
+  supprimée (inutile) ; `recettes/equipement-tenu-en-main.md` réécrit sur le modèle BulkUpgrade
 - 2026-08-08 — retour de jeu sur l'outil, en trois temps : (1) invisible ; (2) relevé sur
   `Equip_Chainsaw` → les réglages manquants posés en C++, dont
   `mNeedsDefaultEquipmentMappingContext` qui **fait marcher le clic** ; (3) toujours invisible en 1ʳᵉ

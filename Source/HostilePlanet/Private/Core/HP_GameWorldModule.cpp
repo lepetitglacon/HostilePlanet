@@ -52,7 +52,7 @@ UHP_GameWorldModule::UHP_GameWorldModule()
 	mChatCommands.Add(AHP_WaveCommand::StaticClass()); // /wave -> vagues qui voyagent hors champ (#50/#51)
 	mChatCommands.Add(AHP_FaunaCommand::StaticClass()); // /fauna -> le mod reprend l'autorite sur la faune (#67/#69)
 	mChatCommands.Add(AHP_PanelCommand::StaticClass()); // /panel -> panneau de dev a onglets : le HUD, mais cliquable
-	mChatCommands.Add(AHP_AdoCommand::StaticClass()); // /ado -> fait parler ADO sans attendre le declencheur (docs/recette_voix_ado.md)
+	mChatCommands.Add(AHP_AdoCommand::StaticClass()); // /ado -> fait parler ADO sans attendre le declencheur (docs/recettes/voix-et-messages-ado.md)
 	mChatCommands.Add(AHP_RadarCommand::StaticClass()); // /radar -> ecran du scanner d'objets (docs/plan_radar_mobs.md)
 	mChatCommands.Add(AHP_KatanaCommand::StaticClass()); // /katana -> chantier katana AOE : onde de coupe seule, avant l'arme
 	mChatCommands.Add(AHP_VacuumCommand::StaticClass()); // /vacuum -> vacuum cleaner (#87) : give, rayon, calage du mesh

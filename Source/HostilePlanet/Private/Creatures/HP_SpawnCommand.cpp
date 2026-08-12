@@ -36,7 +36,7 @@ AHP_SpawnCommand::AHP_SpawnCommand()
 
 	// Le scorpion : mesh + squelette modélisés sous Blender (docs/blender_satisfactory_scorpion.py),
 	// posés sur un Blueprint enfant de Char_Hog pour hériter de son controller, de son Behavior
-	// Tree et de son aggro. Recette complète : docs/recette_mob_scorpion.md
+	// Tree et de son aggro. Recette complète : docs/recettes/creature-custom.md
 	static ConstructorHelpers::FClassFinder<AFGCreature> ScorpionClass(
 		TEXT("/HostilePlanet/Creatures/Scorpion/Char_HP_Scorpion.Char_HP_Scorpion_C"));
 	if (ScorpionClass.Succeeded())

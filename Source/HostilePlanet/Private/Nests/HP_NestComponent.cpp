@@ -78,7 +78,7 @@ bool UHP_NestComponent::IsHostileCreatureClass(const TSubclassOf<AFGCreature>& C
 	// DEUX criteres, en OU — et c'est important : le jeu marque l'hostilite de DEUX facons
 	// independantes, et exiger les deux ne promeut rien du tout (bug vecu).
 	//
-	// docs/Mob_Hierarchy_Guide.md, §2 : « les creatures concretes du jeu (Hog, Spitter,
+	// docs/recettes/reference-hierarchie-des-creatures.md, §2 : « les creatures concretes du jeu (Hog, Spitter,
 	// Stinger...) sont des Blueprints qui heritent de AFGCreature OU AFGEnemy ». Deriver
 	// d'AFGEnemy est un marqueur d'hostilite, mais un Blueprint peut tres bien deriver
 	// directement d'AFGCreature en posant mIsPassiveCreature = false.

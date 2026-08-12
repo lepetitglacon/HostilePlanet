@@ -47,7 +47,7 @@ AHP_PrecisionRifle::AHP_PrecisionRifle()
 	MagazineMeshComponent->SetupAttachment(RifleMeshComponent);
 	mCurrentMagazineMesh = MagazineMeshComponent;
 
-	// Le mesh custom (modélisé sous Blender, voir docs/recette_fusil_blender_ue5.md).
+	// Le mesh custom (modélisé sous Blender, voir docs/recettes/import-blender-ue5-arme.md).
 	// Il est modélisé aux conventions dont ce code a besoin : canon vers +X (donc
 	// aucune rotation de montage à compenser) et ORIGINE À LA POIGNÉE (c'est ce
 	// point qui se pose sur hand_rSocket). La lunette y est intégrée.

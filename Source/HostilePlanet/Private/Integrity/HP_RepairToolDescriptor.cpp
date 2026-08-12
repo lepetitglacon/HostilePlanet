@@ -22,7 +22,7 @@ UHP_RepairToolDescriptor::UHP_RepairToolDescriptor()
 	// ces Blueprints ne font que REMPLIR DES PROPRIETES : AHP_RepairTool les pose toutes dans son
 	// constructeur. Ce repli ne sert donc qu'a pouvoir corriger un reglage sans recompiler, si le
 	// besoin s'en presentait un jour.
-	// Voir docs/reference_equipement_en_main.md
+	// Voir docs/recettes/equipement-tenu-en-main.md
 	static ConstructorHelpers::FClassFinder<AHP_RepairTool> BPTool(
 		TEXT("/HostilePlanet/Equipment/Equip_HP_RepairTool.Equip_HP_RepairTool_C"));
 	mEquipmentClass = AHP_RepairTool::StaticClass();

@@ -55,7 +55,7 @@ Deux conséquences qui structurent tout le reste :
       (voir [`../../worktree-manager/README.md`](../../worktree-manager/README.md)). Le symlink
       `Mods/HostilePlanet` pointe vers le worktree monté ; ne jamais déduire la branche du chemin.
 - [ ] Lire [`../DEV.md`](../DEV.md) — boucle de dev, scripts, dépannage.
-- [ ] Lire [`Mob_Hierarchy_Guide.md`](Mob_Hierarchy_Guide.md) — hiérarchie des classes de créatures.
+- [ ] Lire [`recettes/reference-hierarchie-des-creatures.md`](recettes/reference-hierarchie-des-creatures.md) — hiérarchie des classes de créatures.
       ⚠️ Ce guide est **déduit** des headers, pas observé : il affirme par exemple que `Char_Hog`
       hérite de `AFGEnemy`, ce que le comportement en jeu contredit. Traiter ses affirmations comme
       des hypothèses.
@@ -389,7 +389,7 @@ une régression de ciblage serait indistinguable d'une erreur de renommage.
   [`Nests/HP_NestDirector.h`](../Source/HostilePlanet/Public/Nests/HP_NestDirector.h)
 - Trajet numérique, seuils de matérialisation et pièges déjà payés :
   [`plan_vagues_hors_champ.md`](plan_vagues_hors_champ.md)
-- Hiérarchie des créatures du jeu : [`Mob_Hierarchy_Guide.md`](Mob_Hierarchy_Guide.md) (déduit)
+- Hiérarchie des créatures du jeu : [`recettes/reference-hierarchie-des-creatures.md`](recettes/reference-hierarchie-des-creatures.md) (déduit)
 - Doc SML hors-ligne : [`sml-dev-docs/INDEX.md`](sml-dev-docs/INDEX.md)
 
 ## Journal

@@ -17,7 +17,7 @@ le mod débloque, et ce qu'ADO dit. La montée de la menace suit des événement
 pas un compteur invisible.
 
 Hors périmètre : le pipeline technique TTS → Wwise → `UFGMessage` (couvert par
-[recette_voix_ado.md](recette_voix_ado.md)), l'équilibrage chiffré du Threat, et le **détail de
+[recettes/voix-et-messages-ado.md](recettes/voix-et-messages-ado.md)), l'équilibrage chiffré du Threat, et le **détail de
 l'arsenal** (recettes, matériaux, arbre des tourelles) — couvert par
 [plan_arsenal_et_defenses.md](plan_arsenal_et_defenses.md). Ce document-ci dit *quand* un bloc
 arrive et *ce qu'ADO en dit* ; l'autre dit *ce que le bloc contient*.
@@ -384,7 +384,7 @@ seule ne transmet pas.
 
 1. Trancher les points ouverts ci-dessus.
 2. Recopier les colonnes id / texte parlé / sous-titre dans [`docs/voix_ado.tsv`](voix_ado.tsv) —
-   c'est l'étape 1 de [recette_voix_ado.md](recette_voix_ado.md).
+   c'est l'étape 1 de [recettes/voix-et-messages-ado.md](recettes/voix-et-messages-ado.md).
 3. Générer `ADO_Siege_FirstHarassment` pour trancher entre `Wavenet-D` et `Wavenet-B`
    (étape 4 de la recette).
 4. Créer le `UHP_NarrativeSubsystem` (registre des jalons franchis, sauvegardé) — sans lui, aucun
@@ -400,7 +400,7 @@ seule ne transmet pas.
 ## Références
 
 - [README.md](../README.md) — vision gameplay, rôles d'ennemis, économie de guerre
-- [recette_voix_ado.md](recette_voix_ado.md) — pipeline TTS → Wwise → `UFGMessage`, de bout en bout
+- [recettes/voix-et-messages-ado.md](recettes/voix-et-messages-ado.md) — pipeline TTS → Wwise → `UFGMessage`, de bout en bout
 - [FGGamePhaseManager.h](../../../Source/FactoryGame/Public/FGGamePhaseManager.h) — `GetGamePhase()`, `GetGamePhaseForTechTier()`, `FOnGamePhaseChanged`
 - [FGGamePhase.h](../../../Source/FactoryGame/Public/FGGamePhase.h) — `mLastTierOfPhase`, `mCosts`, `mPhaseTag`
 - [FGGamePhaseReachedDependency.h](../../../Source/FactoryGame/Public/AvailabilityDependencies/FGGamePhaseReachedDependency.h) — conditionner un déblocage sans code

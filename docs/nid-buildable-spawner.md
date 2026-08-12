@@ -31,7 +31,7 @@ Faisabilité vérifiée dans les headers :
       depuis le dashboard le montent automatiquement).
 - [ ] Avoir lu le pattern buildable existant : `Source/HostilePlanet/Public/Turrets/`
       (`HP_BuildableTurret`, `HP_TurretDescriptor`, `HP_TurretRecipe`, `HP_TurretSchematic`,
-      `HP_TurretUnlock`) et `docs/recette_BP_Turret.md`.
+      `HP_TurretUnlock`) et `docs/recettes/coquille-blueprint-d-un-buildable.md`.
       > ⚠️ Ces fichiers vivent sur **`feat/turrets`**, pas encore sur `main` (donc absents de ce
       > worktree) : les consulter dans `hp-worktrees/turrets/`, ou merger `feat/turrets` d'abord —
       > l'étape 5 en dépend pour copier le pattern descriptor/recipe/unlock.
@@ -181,7 +181,7 @@ pose ; les mobs apparaissent autour — **même si le nid est invisible** (pas e
 
 Comme pour la tourelle : la logique reste 100 % C++, le visuel est une coquille BP enfant de
 `AHP_BuildableNest` avec un static mesh (placeholder : un rocher/dôme vanilla). Suivre la même
-recette pas-à-pas que `docs/recette_BP_Turret.md` (sur `feat/turrets`) — création du BP enfant,
+recette pas-à-pas que `docs/recettes/coquille-blueprint-d-un-buildable.md` (sur `feat/turrets`) — création du BP enfant,
 assignation du mesh, hologramme par défaut — en remplaçant la classe parente.
 
 **Résultat attendu** : le nid posé a un visuel et un hologramme de placement corrects.
@@ -282,8 +282,8 @@ Prérequis : mod shippé, jeu relancé, partie avec No Build Cost / Unlock All T
 
 - [FGCreatureSpawner.h](../../../SatisfactoryModLoader/Source/FactoryGame/Public/Creature/FGCreatureSpawner.h) — le spawner vanilla.
 - [FGCreatureSubsystem.h](../../../SatisfactoryModLoader/Source/FactoryGame/Public/FGCreatureSubsystem.h) — `RegisterSpawner` / `ForceTriggerSpawnersInRange` (utile en debug).
-- [Mob_Hierarchy_Guide.md](Mob_Hierarchy_Guide.md) §3.7 — le spawner dans la hiérarchie créatures.
-- `docs/recette_BP_Turret.md` (sur `feat/turrets`) — recette éditeur du buildable de référence.
+- [recettes/reference-hierarchie-des-creatures.md](recettes/reference-hierarchie-des-creatures.md) §3.7 — le spawner dans la hiérarchie créatures.
+- `docs/recettes/coquille-blueprint-d-un-buildable.md` (sur `feat/turrets`) — recette éditeur du buildable de référence.
 - `Source/HostilePlanet/Public/Turrets/` (sur `feat/turrets`) — pattern descriptor/recipe/schematic/unlock complet.
 
 ## Journal

@@ -81,7 +81,7 @@ AHP_Katana::AHP_Katana()
 	KatanaMeshComponent->SetGenerateOverlapEvents(false);
 	KatanaMeshComponent->SetAnimationMode(EAnimationMode::AnimationSingleNode);
 
-	// Le mesh Blender (docs/recette_katana_blender_ue5.md) : lame vers +X, origine à la
+	// Le mesh Blender (docs/recettes/import-blender-ue5-katana.md) : lame vers +X, origine à la
 	// poignée -> se pose sur hand_rSocket sans rotation à compenser, comme le fusil.
 	WeaponMeshAsset = TSoftObjectPtr<USkeletalMesh>(
 		FSoftObjectPath(TEXT("/HostilePlanet/Weapons/SK_HP_Katana.SK_HP_Katana")));

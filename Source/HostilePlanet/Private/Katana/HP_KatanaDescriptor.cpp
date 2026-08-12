@@ -20,7 +20,7 @@ UHP_KatanaDescriptor::UHP_KatanaDescriptor()
 	mStackSize = EStackSize::SS_ONE; // un équipement : on n'en empile pas
 
 	// ⚠️ Un équipement => false. À true, glisser l'item hors de l'inventaire le DÉTRUIT
-	// (slot poubelle), sans confirmation. Voir reference_equipement_en_main.md.
+	// (slot poubelle), sans confirmation. Voir recettes/equipement-tenu-en-main.md.
 	mCanBeDiscarded = false;
 
 	// L'item dans le monde (sol, tapis, coffre) : notre propre Static Mesh, importé du

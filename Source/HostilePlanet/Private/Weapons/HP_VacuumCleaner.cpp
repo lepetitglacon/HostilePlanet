@@ -2,19 +2,23 @@
 
 #include "FGCharacterPlayer.h"
 #include "FGInventoryComponent.h"
-#include "FGItemPickup_Spawnable.h"
+#include "FGItemPickup.h"
 
 #include "CharacterAnimationTypes.h"
 
 #include "Animation/AimOffsetBlendSpace.h"
 #include "Animation/AnimMontage.h"
 #include "Animation/AnimSequence.h"
+#include "Components/PrimitiveComponent.h"
 #include "Components/SceneComponent.h"
 #include "Components/SkeletalMeshComponent.h"
+#include "Components/StaticMeshComponent.h"
 #include "Engine/SkeletalMesh.h"
+#include "Engine/StaticMesh.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
 #include "Materials/MaterialInterface.h"
+#include "Net/UnrealNetwork.h"
 #include "TimerManager.h"
 #include "UObject/ConstructorHelpers.h"
 
@@ -31,6 +35,11 @@ AHP_VacuumCleaner::AHP_VacuumCleaner()
 	mNeedsDefaultEquipmentMappingContext = true; // sans ça, le clic n'arrive jamais
 	mDefaultEquipmentActions = static_cast<uint8>(EDefaultEquipmentAction::PrimaryFire);
 
+	// Tick actif : il déplace les loots en vol. Garde-fou dans Tick() — il ne travaille que sur le
+	// serveur et seulement s'il y a quelque chose en vol.
+	PrimaryActorTick.bCanEverTick = true;
+	PrimaryActorTick.bStartWithTickEnabled = true;
+
 	USceneComponent* SceneRoot = CreateDefaultSubobject<USceneComponent>(TEXT("RootComponent"));
 	SceneRoot->SetMobility(EComponentMobility::Movable);
 	SetRootComponent(SceneRoot);
@@ -46,6 +55,25 @@ AHP_VacuumCleaner::AHP_VacuumCleaner()
 	// Le mesh Blender (buse vers +X, origine à la poignée), chargé au BeginPlay par soft path.
 	VacuumMeshAsset = TSoftObjectPtr<USkeletalMesh>(
 		FSoftObjectPath(TEXT("/HostilePlanet/Weapons/Vacuum/SK_HP_VacuumCleaner.SK_HP_VacuumCleaner")));
+
+	// LE CÔNE DE VENT : accroché à l'os NozzleSocket du mesh (GetSocketTransform accepte un nom
+	// d'os), pointé vers +X comme la buse, invisible au repos. Verre vanilla en attendant un vrai
+	// matériau à panneur — celui-là demande un asset éditeur, donc une recette à part.
+	WindConeComponent = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("WindCone"));
+	WindConeComponent->SetMobility(EComponentMobility::Movable);
+	WindConeComponent->SetupAttachment(VacuumMeshComponent, TEXT("NozzleSocket"));
+	WindConeComponent->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	WindConeComponent->SetGenerateOverlapEvents(false);
+	WindConeComponent->SetVisibility(false);
+	// Le cône moteur pointe +Z, base à l'origine : pitch -90 l'allonge vers +X, devant la buse.
+	WindConeComponent->SetRelativeRotation(FRotator(-90.f, 0.f, 0.f));
+	WindConeComponent->SetRelativeLocation(FVector(10.f, 0.f, 0.f));
+	WindConeComponent->SetRelativeScale3D(FVector(0.5f, 0.5f, 1.4f));
+	static ConstructorHelpers::FObjectFinder<UStaticMesh> ConeMesh(TEXT("/Engine/BasicShapes/Cone.Cone"));
+	static ConstructorHelpers::FObjectFinder<UMaterialInterface> ConeMaterial(
+		TEXT("/Game/FactoryGame/Equipment/ObjectScanner/Material/MI_GlassBuilding_Inst.MI_GlassBuilding_Inst"));
+	if (ConeMesh.Succeeded())     { WindConeComponent->SetStaticMesh(ConeMesh.Object); }
+	if (ConeMaterial.Succeeded()) { WindConeComponent->SetMaterial(0, ConeMaterial.Object); }
 
 	// --- Matériaux : 2 slots (0 = corps, 1 = anneau + voyant émissifs), AUCUN ne doit rester vide ---
 	static ConstructorHelpers::FObjectFinder<UMaterialInterface> BodyMaterial(
@@ -101,6 +129,12 @@ AHP_VacuumCleaner::AHP_VacuumCleaner()
 	if (AttachmentIdleAO.Succeeded()) { mAttachmentIdleAO = AttachmentIdleAO.Object; }
 }
 
+void AHP_VacuumCleaner::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
+{
+	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
+	DOREPLIFETIME(AHP_VacuumCleaner, bSuctionFx);
+}
+
 void AHP_VacuumCleaner::BeginPlay()
 {
 	Super::BeginPlay();
@@ -117,6 +151,31 @@ void AHP_VacuumCleaner::BeginPlay()
 		VacuumMeshComponent->SetRelativeLocation(GripOffset);
 		VacuumMeshComponent->SetRelativeRotation(GripRotation);
 	}
+
+	// L'acteur d'équipement n'existe qu'équipé : BeginPlay vaut « pris en main ». La passe
+	// anti-hitbox démarre ici et meurt avec l'acteur (EndPlay).
+	if (HasAuthority())
+	{
+		GetWorldTimerManager().SetTimer(GhostTimerHandle, this, &AHP_VacuumCleaner::GhostPulse, 2.f, /*bLoop=*/true);
+	}
+}
+
+void AHP_VacuumCleaner::EndPlay(const EEndPlayReason::Type EndPlayReason)
+{
+	GetWorldTimerManager().ClearTimer(SuctionTimerHandle);
+	GetWorldTimerManager().ClearTimer(GhostTimerHandle);
+
+	// Ne jamais laisser un loot en vol sans pilote : ce qui volait est reposé, collision rendue.
+	for (AFGItemPickup* Pickup : AttractedPickups)
+	{
+		if (IsValid(Pickup))
+		{
+			Pickup->SetActorEnableCollision(true);
+		}
+	}
+	AttractedPickups.Empty();
+
+	Super::EndPlay(EndPlayReason);
 }
 
 void AHP_VacuumCleaner::HandleDefaultEquipmentActionEvent(EDefaultEquipmentAction Action, EDefaultEquipmentActionEvent ActionEvent)
@@ -139,10 +198,9 @@ void AHP_VacuumCleaner::HandleDefaultEquipmentActionEvent(EDefaultEquipmentActio
 
 void AHP_VacuumCleaner::UnEquip()
 {
-	// Ranger l'outil coupe l'aspiration — côté serveur directement si on y est, sinon par RPC.
 	if (HasAuthority())
 	{
-		GetWorldTimerManager().ClearTimer(SuctionTimerHandle);
+		Server_SetSuction_Implementation(false);
 	}
 	else if (IsLocalInstigator())
 	{
@@ -153,17 +211,30 @@ void AHP_VacuumCleaner::UnEquip()
 
 void AHP_VacuumCleaner::Server_SetSuction_Implementation(bool bActive)
 {
+	bSuctionHeld = bActive;
+	bSuctionFx = bActive;
+	OnRep_SuctionFx(); // en écoute locale/solo, pas de rappel réseau : on applique nous-mêmes
+
 	FTimerManager& TimerManager = GetWorldTimerManager();
 	if (bActive)
 	{
 		bLoggedFullThisHold = false;
-		// Première impulsion immédiate : le joueur clique, quelque chose se passe TOUT DE SUITE.
+		// Premier balayage immédiat : le joueur clique, quelque chose se passe TOUT DE SUITE.
 		CollectPulse();
 		TimerManager.SetTimer(SuctionTimerHandle, this, &AHP_VacuumCleaner::CollectPulse, CollectPeriod, /*bLoop=*/true);
 	}
 	else
 	{
+		// On arrête de RECRUTER ; les loots déjà en vol finissent leur course dans Tick().
 		TimerManager.ClearTimer(SuctionTimerHandle);
+	}
+}
+
+void AHP_VacuumCleaner::OnRep_SuctionFx()
+{
+	if (WindConeComponent)
+	{
+		WindConeComponent->SetVisibility(bSuctionFx);
 	}
 }
 
@@ -171,22 +242,26 @@ void AHP_VacuumCleaner::CollectPulse()
 {
 	AFGCharacterPlayer* Player = GetInstigatorCharacter();
 	UWorld* World = GetWorld();
-	UFGInventoryComponent* Inventory = Player ? Player->GetInventory() : nullptr;
-	if (!Player || !World || !Inventory)
+	if (!Player || !World || !bSuctionHeld)
 	{
 		return;
 	}
 
 	const FVector Center = Player->GetActorLocation();
 	const float RadiusSq = SuctionRadius * SuctionRadius;
-	int32 Handled = 0;
 
-	// Itération directe sur les pickups TOMBÉS au sol (loot de cadavres, drops) : leur nombre est
-	// petit et l'impulsion tourne à 4 Hz seulement pendant le maintien — pas besoin d'index.
-	for (TActorIterator<AFGItemPickup_Spawnable> It(World); It && Handled < MaxPickupsPerPulse; ++It)
+	// Itération directe sur les pickups : leur nombre est petit (des drops), le balayage tourne à
+	// 4 Hz seulement pendant le maintien — pas besoin d'index. Cible : les loots nés EN COURS DE
+	// JEU. `RF_WasLoaded` — le discriminant éprouvé par /fauna loot clean — épargne les baies,
+	// limaces et minerais placés dans la carte.
+	for (TActorIterator<AFGItemPickup> It(World); It && AttractedPickups.Num() < MaxAttracted; ++It)
 	{
-		AFGItemPickup_Spawnable* Pickup = *It;
-		if (!IsValid(Pickup) || Pickup->IsPickedUp())
+		AFGItemPickup* Pickup = *It;
+		if (!IsValid(Pickup) || Pickup->HasAnyFlags(RF_WasLoaded) || Pickup->IsPickedUp())
+		{
+			continue;
+		}
+		if (AttractedPickups.Contains(Pickup))
 		{
 			continue;
 		}
@@ -195,33 +270,148 @@ void AHP_VacuumCleaner::CollectPulse()
 			continue;
 		}
 
-		const FInventoryStack Stack = Pickup->GetPickupItems();
-		const int32 Added = Inventory->AddStack(Stack, /*allowPartialAdd=*/true);
+		StartAttracting(Pickup);
+	}
+}
 
-		if (Added <= 0)
+void AHP_VacuumCleaner::StartAttracting(AFGItemPickup* Pickup)
+{
+	// Le loot d'un cadavre est ATTACHÉ au corps (FGAttachedLootComponent) : on le libère d'abord,
+	// sinon le déplacer tirerait le ragdoll avec lui.
+	if (Pickup->GetAttachParentActor())
+	{
+		Pickup->DetachFromActor(FDetachmentTransformRules::KeepWorldTransform);
+	}
+
+	// Plus de physique ni de collision pendant le vol : c'est NOUS qui pilotons la trajectoire,
+	// et un loot en vol ne doit ni pousser le joueur ni accrocher un mur.
+	if (UPrimitiveComponent* Root = Cast<UPrimitiveComponent>(Pickup->GetRootComponent()))
+	{
+		Root->SetSimulatePhysics(false);
+	}
+	Pickup->SetActorEnableCollision(false);
+
+	AttractedPickups.Add(Pickup);
+}
+
+void AHP_VacuumCleaner::Tick(float DeltaSeconds)
+{
+	Super::Tick(DeltaSeconds);
+
+	// Le vol des loots est une affaire de serveur, et seulement s'il y a quelque chose en vol.
+	if (!HasAuthority() || AttractedPickups.Num() == 0)
+	{
+		return;
+	}
+
+	AFGCharacterPlayer* Player = GetInstigatorCharacter();
+	if (!Player)
+	{
+		return;
+	}
+
+	// Vers la poitrine plutôt que les pieds : la trajectoire se lit mieux et finit dans l'outil.
+	const FVector Target = Player->GetActorLocation() + FVector(0.f, 0.f, 30.f);
+
+	for (int32 Index = AttractedPickups.Num() - 1; Index >= 0; --Index)
+	{
+		AFGItemPickup* Pickup = AttractedPickups[Index];
+		if (!IsValid(Pickup) || Pickup->IsPickedUp())
 		{
-			// INVENTAIRE PLEIN : le pickup reste au sol, intact. Rien n'est détruit en silence.
-			if (!bLoggedFullThisHold)
-			{
-				UE_LOG(LogHPVacuum, Log, TEXT("[HP] Vacuum : inventaire plein, le loot reste au sol."));
-				bLoggedFullThisHold = true;
-			}
+			AttractedPickups.RemoveAtSwap(Index);
 			continue;
 		}
 
-		++Handled;
-		Pickup->Multicast_PlayPickupEffect(); // le retour visuel du ramassage vanilla
+		const FVector Location = Pickup->GetActorLocation();
+		const float Distance = FVector::Dist(Location, Target);
 
-		if (Added >= Stack.NumItems)
+		if (Distance <= CollectDistance)
 		{
-			Pickup->Destroy();
+			AttractedPickups.RemoveAtSwap(Index);
+			FinishAttracting(Pickup);
+			continue;
 		}
-		else
+
+		// Accélère en approchant (jusqu'à ×3 au contact) : l'aspiration « avale », elle ne
+		// traîne pas le loot à vitesse constante.
+		const float Closeness = 1.f - FMath::Clamp(Distance / FMath::Max(SuctionRadius, 1.f), 0.f, 1.f);
+		const float Speed = AttractSpeed * (1.f + 2.f * Closeness);
+		const float Step = FMath::Min(Speed * DeltaSeconds, Distance);
+		Pickup->SetActorLocation(Location + (Target - Location).GetSafeNormal() * Step);
+	}
+}
+
+void AHP_VacuumCleaner::FinishAttracting(AFGItemPickup* Pickup)
+{
+	AFGCharacterPlayer* Player = GetInstigatorCharacter();
+	UFGInventoryComponent* Inventory = Player ? Player->GetInventory() : nullptr;
+	if (!Inventory)
+	{
+		Pickup->SetActorEnableCollision(true);
+		return;
+	}
+
+	const FInventoryStack Stack = Pickup->GetPickupItems();
+	const int32 Added = Inventory->AddStack(Stack, /*allowPartialAdd=*/true);
+
+	if (Added <= 0)
+	{
+		// INVENTAIRE PLEIN : le loot est REPOSÉ là où il est arrivé, collision rendue. Rien n'est
+		// détruit en silence.
+		Pickup->SetActorEnableCollision(true);
+		if (!bLoggedFullThisHold)
 		{
-			// Partiellement aspiré : le reste demeure dans le pickup, au sol.
-			FInventoryStack Remaining = Stack;
-			Remaining.NumItems -= Added;
-			Pickup->SetPickupItems_Direct(Remaining);
+			UE_LOG(LogHPVacuum, Log, TEXT("[HP] Vacuum : inventaire plein, le loot reste au sol."));
+			bLoggedFullThisHold = true;
+		}
+		return;
+	}
+
+	Pickup->Multicast_PlayPickupEffect(); // le retour visuel du ramassage vanilla
+
+	if (Added >= Stack.NumItems)
+	{
+		Pickup->Destroy();
+	}
+	else
+	{
+		// Partiellement encaissé : le reste demeure dans le pickup, reposé au sol.
+		FInventoryStack Remaining = Stack;
+		Remaining.NumItems -= Added;
+		Pickup->SetPickupItems_Direct(Remaining);
+		Pickup->SetActorEnableCollision(true);
+	}
+}
+
+void AHP_VacuumCleaner::GhostPulse()
+{
+	AFGCharacterPlayer* Player = GetInstigatorCharacter();
+	UWorld* World = GetWorld();
+	if (!Player || !World)
+	{
+		return;
+	}
+
+	const FVector Center = Player->GetActorLocation();
+	const float RadiusSq = GhostRadius * GhostRadius;
+
+	// Les tas de viande ne bloquent plus personne : les loots RUNTIME autour du porteur ignorent
+	// les Pawns. On ne touche ni au sol (WorldStatic, ils resteraient sinon suspendus dans le
+	// vide) ni à la visée (le ramassage à la main continue de marcher).
+	for (TActorIterator<AFGItemPickup> It(World); It; ++It)
+	{
+		AFGItemPickup* Pickup = *It;
+		if (!IsValid(Pickup) || Pickup->HasAnyFlags(RF_WasLoaded))
+		{
+			continue;
+		}
+		if (FVector::DistSquared(Center, Pickup->GetActorLocation()) > RadiusSq)
+		{
+			continue;
+		}
+		if (UPrimitiveComponent* Root = Cast<UPrimitiveComponent>(Pickup->GetRootComponent()))
+		{
+			Root->SetCollisionResponseToChannel(ECC_Pawn, ECR_Ignore);
 		}
 	}
 }

@@ -106,7 +106,8 @@ protected:
 	virtual void Tick(float DeltaTime) override;
 
 	// Begin AFGDriveablePawn
-	virtual void AddInputBindings(UInputComponent* InputComponent) override;
+	/** Le paramètre ne s'appelle pas `InputComponent` : ce nom masque `AActor::InputComponent` (C4458 au ship). */
+	virtual void AddInputBindings(UInputComponent* PawnInput) override;
 	virtual void OnDrivingStatusChanged() override;
 	// End AFGDriveablePawn
 

@@ -160,11 +160,14 @@ void AHP_CrankTurret::OnDrivingStatusChanged()
 	}
 }
 
-void AHP_CrankTurret::AddInputBindings(UInputComponent* InputComponent)
+// ⚠️ Le paramètre ne s'appelle PAS `InputComponent` : ce nom masque `AActor::InputComponent`, ce
+// que MSVC refuse en Shipping (C4458, warnings-as-errors) alors que clang laisse passer. Même
+// piège que la locale `Owner` du ciblage — il ne se voit qu'au ship.
+void AHP_CrankTurret::AddInputBindings(UInputComponent* PawnInput)
 {
-	Super::AddInputBindings(InputComponent);
+	Super::AddInputBindings(PawnInput);
 
-	UEnhancedInputComponent* Enhanced = Cast<UEnhancedInputComponent>(InputComponent);
+	UEnhancedInputComponent* Enhanced = Cast<UEnhancedInputComponent>(PawnInput);
 	if (!Enhanced)
 	{
 		return;

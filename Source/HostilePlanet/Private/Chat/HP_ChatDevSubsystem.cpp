@@ -178,8 +178,187 @@ bool UHP_ChatDevSubsystem::NavigateNewer(const FString& CurrentText, FString& Ou
 }
 
 // ---------------------------------------------------------------------------------------------
-// Popup d'autocomplétion
+// Popup d'autocomplétion — extraction des sous-commandes depuis les chaînes Usage
 // ---------------------------------------------------------------------------------------------
+
+namespace
+{
+	/**
+	 * Le popup ne liste pas que les commandes de base : il déplie les SOUS-COMMANDES littérales
+	 * ("/repair" -> "/repair cheat" -> "/repair cheat all"). Personne ne les déclare : on les lit
+	 * dans la chaîne `Usage` que chaque commande écrit déjà, avec ses conventions constatées :
+	 *
+	 *     /repair cheat [all] - gratuit | /repair cost - le prix      (variantes séparées par |)
+	 *     /threat get|set <n>|add <n>|here|grid - ...                 (alternatives collées)
+	 *     /turret targeting [set <cle> <v>] | bench ramp <T>         (segments sans "/nom" = enfants)
+	 *
+	 *  - `<...>`  = une VALEUR : le chemin s'arrête là.
+	 *  - `[...]`  = groupe optionnel : chemin émis avec ET sans les mots-clés qu'il contient.
+	 *  - ` - `    = la description de la variante (affichée dans la colonne de droite).
+	 *
+	 * Reste l'ambiguïté [all] (mot-clé à taper tel quel) contre [n] (une valeur) : rien ne les
+	 * distingue syntaxiquement. Un mot est traité en VALEUR s'il contient autre chose que des
+	 * lettres, ou s'il figure dans la courte liste ci-dessous — les noms de paramètres qu'on
+	 * utilise réellement dans nos Usage. C'est le seul endroit à enrichir si un faux candidat
+	 * apparaît dans le popup.
+	 */
+	bool HPChat_IsValueWord(const FString& Word)
+	{
+		if (Word.IsEmpty())
+		{
+			return true;
+		}
+		for (const TCHAR C : Word)
+		{
+			if (!FChar::IsAlpha(C))
+			{
+				return true; // chiffres, underscores, chevrons résiduels : jamais un mot-clé
+			}
+		}
+		static const TCHAR* ValueWords[] = {
+			TEXT("n"), TEXT("v"), TEXT("s"), TEXT("f"), TEXT("m"), TEXT("t"),
+			TEXT("type"), TEXT("nombre"), TEXT("section"), TEXT("replique"),
+			TEXT("cle"), TEXT("vague"), TEXT("phase"), TEXT("min"), TEXT("max"),
+		};
+		for (const TCHAR* ValueWord : ValueWords)
+		{
+			if (Word.Equals(ValueWord, ESearchCase::IgnoreCase))
+			{
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/** Découpe sur les '|' hors crochets/chevrons. */
+	void HPChat_SplitTopLevel(const FString& In, TArray<FString>& Out)
+	{
+		FString Current;
+		int32 Depth = 0;
+		for (const TCHAR C : In)
+		{
+			if (C == TEXT('[') || C == TEXT('<'))
+			{
+				++Depth;
+			}
+			else if (C == TEXT(']') || C == TEXT('>'))
+			{
+				Depth = FMath::Max(0, Depth - 1);
+			}
+			if (C == TEXT('|') && Depth == 0)
+			{
+				Out.Add(MoveTemp(Current));
+				Current.Reset();
+			}
+			else
+			{
+				Current.AppendChar(C);
+			}
+		}
+		Out.Add(MoveTemp(Current));
+	}
+
+	/** Tokenise une variante : mots nus, groupes `<...>` et `[...]` (ces derniers peuvent contenir des espaces). */
+	void HPChat_Tokenize(const FString& In, TArray<FString>& Out)
+	{
+		const int32 Len = In.Len();
+		int32 i = 0;
+		while (i < Len)
+		{
+			while (i < Len && FChar::IsWhitespace(In[i]))
+			{
+				++i;
+			}
+			if (i >= Len)
+			{
+				break;
+			}
+			int32 Start = i;
+			if (In[i] == TEXT('[') || In[i] == TEXT('<'))
+			{
+				const TCHAR Close = (In[i] == TEXT('[')) ? TEXT(']') : TEXT('>');
+				while (i < Len && In[i] != Close)
+				{
+					++i;
+				}
+				++i; // inclut la fermeture (ou dépasse proprement si elle manque)
+			}
+			else
+			{
+				while (i < Len && !FChar::IsWhitespace(In[i]))
+				{
+					++i;
+				}
+			}
+			Out.Add(In.Mid(Start, i - Start));
+		}
+	}
+
+	/**
+	 * Les mots-clés de tête d'une alternative de groupe optionnel ("set <cle> <v>" -> "set").
+	 * Vide si l'alternative commence par une valeur ("<section> on" -> rien à proposer).
+	 */
+	FString HPChat_LeadingKeywords(const FString& Alternative)
+	{
+		TArray<FString> Words;
+		Alternative.TrimStartAndEnd().ParseIntoArray(Words, TEXT(" "));
+		FString Path;
+		for (const FString& Word : Words)
+		{
+			if (Word.StartsWith(TEXT("<")) || Word.StartsWith(TEXT("[")) || HPChat_IsValueWord(Word))
+			{
+				break;
+			}
+			Path += (Path.IsEmpty() ? TEXT("") : TEXT(" "));
+			Path += Word;
+		}
+		return Path;
+	}
+
+	/**
+	 * Déplie une variante ("cheat [all] - gratuit") en chemins littéraux relatifs ("cheat",
+	 * "cheat all"). Le chemin vide (la commande de base) est toujours émis par l'appelant.
+	 */
+	void HPChat_ExpandVariant(const FString& Variant, TArray<FString>& OutPaths)
+	{
+		TArray<FString> Tokens;
+		HPChat_Tokenize(Variant, Tokens);
+
+		FString Path;
+		for (const FString& Token : Tokens)
+		{
+			if (Token.StartsWith(TEXT("<")))
+			{
+				break; // une valeur : tout ce qui suit se tape à la main
+			}
+			if (Token.StartsWith(TEXT("[")))
+			{
+				// Groupe optionnel : le chemin SANS le groupe est déjà émis ; on émet une branche
+				// par mot-clé qu'il propose, et on s'arrête là (un groupe optionnel est toujours en
+				// fin de forme dans nos Usage — pas de combinatoire à explorer au-delà).
+				FString Inner = Token.Mid(1, Token.Len() - (Token.EndsWith(TEXT("]")) ? 2 : 1));
+				TArray<FString> Alternatives;
+				HPChat_SplitTopLevel(Inner, Alternatives);
+				for (const FString& Alternative : Alternatives)
+				{
+					const FString Keywords = HPChat_LeadingKeywords(Alternative);
+					if (!Keywords.IsEmpty())
+					{
+						OutPaths.AddUnique(Path.IsEmpty() ? Keywords : Path + TEXT(" ") + Keywords);
+					}
+				}
+				return;
+			}
+			if (HPChat_IsValueWord(Token))
+			{
+				break;
+			}
+			Path += (Path.IsEmpty() ? TEXT("") : TEXT(" "));
+			Path += Token;
+			OutPaths.AddUnique(Path); // chaque étage du chemin est un candidat ("cheat", puis "cheat all")
+		}
+	}
+}
 
 void UHP_ChatDevSubsystem::GatherCommandCandidates(const FString& Token, TArray<FHP_ChatCommandCandidate>& Out) const
 {
@@ -189,29 +368,89 @@ void UHP_ChatDevSubsystem::GatherCommandCandidates(const FString& Token, TArray<
 		return;
 	}
 
-	// Un candidat par nom OU alias qui matche : "/h" doit proposer "hist" même si le nom canonique
-	// de la commande est autre chose. L'usage affiché est celui de la commande porteuse.
 	for (AChatCommandInstance* Cmd : Commands->GetRegisteredCommands())
 	{
 		if (!Cmd)
 		{
 			continue;
 		}
-		auto Consider = [&](const FString& Name)
+
+		const FString Usage = Cmd->Usage.ToString();
+
+		// Variantes de l'Usage. Un segment qui commence par "/xxx" repart de la commande de base ;
+		// un segment nu ("list", "bench ramp <T>") est un enfant direct de la base.
+		TArray<FString> Segments;
+		HPChat_SplitTopLevel(Usage, Segments);
+
+		// chemin relatif -> description de la variante qui l'a produit
+		TArray<TPair<FString, FString>> Paths;
+		FString BaseDescription;
+
+		Paths.Emplace(FString(), FString()); // la commande de base, toujours proposée
+
+		for (FString Segment : Segments)
 		{
-			if (Name.IsEmpty() || !Name.StartsWith(Token, ESearchCase::IgnoreCase))
+			Segment.TrimStartAndEndInline();
+
+			// La description : ce qui suit le premier " - ".
+			FString Form = Segment;
+			FString Description;
+			int32 DashIndex = Segment.Find(TEXT(" - "));
+			if (DashIndex != INDEX_NONE)
+			{
+				Form = Segment.Left(DashIndex);
+				Description = Segment.Mid(DashIndex + 3).TrimStartAndEnd();
+			}
+			if (BaseDescription.IsEmpty())
+			{
+				BaseDescription = Description;
+			}
+
+			// Retire le "/nom" de tête s'il est là (avec tolérance sur la casse du nom).
+			if (Form.StartsWith(TEXT("/")))
+			{
+				int32 SpaceIndex;
+				Form = Form.FindChar(TEXT(' '), SpaceIndex) ? Form.Mid(SpaceIndex + 1) : FString();
+			}
+
+			TArray<FString> RelativePaths;
+			HPChat_ExpandVariant(Form, RelativePaths);
+			for (const FString& RelativePath : RelativePaths)
+			{
+				const bool bKnown = Paths.ContainsByPredicate([&RelativePath](const TPair<FString, FString>& P)
+				{
+					return P.Key == RelativePath;
+				});
+				if (!bKnown)
+				{
+					Paths.Emplace(RelativePath, Description);
+				}
+			}
+		}
+
+		// Un candidat par chemin, sous le nom canonique ET sous chaque alias ("/h cheat" doit
+		// marcher si "h" est un alias de repair) — les alias restent rares, ça n'explose pas.
+		auto Emit = [&](const FString& Root)
+		{
+			if (Root.IsEmpty())
 			{
 				return;
 			}
-			FHP_ChatCommandCandidate Candidate;
-			Candidate.Name = Name;
-			Candidate.Usage = Cmd->Usage.ToString();
-			Out.AddUnique(Candidate); // l'égalité ne porte que sur le nom (cf. operator==)
+			for (const TPair<FString, FString>& Path : Paths)
+			{
+				FHP_ChatCommandCandidate Candidate;
+				Candidate.Name = Path.Key.IsEmpty() ? Root : Root + TEXT(" ") + Path.Key;
+				Candidate.Usage = Path.Value.IsEmpty() ? BaseDescription : Path.Value;
+				if (Candidate.Name.StartsWith(Token, ESearchCase::IgnoreCase))
+				{
+					Out.AddUnique(Candidate); // l'égalité ne porte que sur le nom (cf. operator==)
+				}
+			}
 		};
-		Consider(Cmd->CommandName);
+		Emit(Cmd->CommandName);
 		for (const FString& Alias : Cmd->Aliases)
 		{
-			Consider(Alias);
+			Emit(Alias);
 		}
 	}
 
@@ -223,19 +462,16 @@ void UHP_ChatDevSubsystem::GatherCommandCandidates(const FString& Token, TArray<
 
 void UHP_ChatDevSubsystem::TickCommandPopup(bool bChatInputFocused, const FString& CurrentText, const FVector2D& InputTopLeftAbs)
 {
-	// Le popup n'a de sens que pendant la frappe d'un NOM de commande : chat au focus, texte "/xxx"
-	// sans espace. Dès qu'on tape des arguments (ou qu'on ferme le chat), il disparaît.
+	// Le popup n'a de sens que pendant la frappe d'une commande : chat au focus, texte "/...".
+	// Les espaces ne le ferment PAS (les sous-commandes en contiennent : "/repair cheat all") ;
+	// il se ferme tout seul dès que plus aucun chemin connu ne matche — donc en pratique quand on
+	// attaque les valeurs libres ("/spawn hog 5").
 	if (!bChatInputFocused || !CurrentText.StartsWith(TEXT("/")))
 	{
 		CloseCommandPopup();
 		return;
 	}
 	const FString Token = CurrentText.RightChop(1);
-	if (Token.Contains(TEXT(" ")))
-	{
-		CloseCommandPopup();
-		return;
-	}
 
 	// Fermé par Échap : il le reste tant que le texte n'a pas changé.
 	if (bPopupDismissed)

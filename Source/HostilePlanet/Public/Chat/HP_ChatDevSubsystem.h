@@ -20,8 +20,9 @@ struct FHP_ChatCommandCandidate
  * Outil de DEV : donne au chat du jeu un confort "terminal".
  *
  *  - Historique des commandes envoyées, rappelable avec Haut / Bas (comme un shell).
- *  - Popup d'autocomplétion : taper "/" ouvre la liste des commandes qui matchent (lue dans le
- *    registre SML vivant, zéro hardcode), Haut/Bas surligne, Tab complète, Échap ferme.
+ *  - Popup d'autocomplétion : taper "/" ouvre la liste des commandes ET de leurs sous-commandes
+ *    littérales ("/repair cheat all"), dépliées depuis les chaînes Usage du registre SML vivant
+ *    (zéro hardcode). Haut/Bas surligne, Tab complète, Échap ferme.
  *
  * Pourquoi un UGameInstanceSubsystem (et pas un Blueprint) : le jeu n'expose AUCUNE classe C++
  * pour le widget de saisie du chat (c'est un widget Blueprint piloté par le HUD). On contourne

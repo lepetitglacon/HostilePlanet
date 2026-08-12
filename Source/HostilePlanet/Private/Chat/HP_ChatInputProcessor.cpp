@@ -173,8 +173,8 @@ bool FHP_ChatInputProcessor::HandleKeyDownEvent(FSlateApplication& SlateApp, con
 		FString Selected;
 		if (Sub->GetCommandPopupSelected(Selected))
 		{
-			// L'espace final enchaîne sur les arguments ; le texte contenant un espace, le popup
-			// se ferme de lui-même au prochain Tick.
+			// L'espace final enchaîne : si le chemin complété a des sous-commandes plus profondes,
+			// le popup les montre à la frame suivante ; sinon il se ferme (plus rien ne matche).
 			WriteEditableText(Focused, bSingle, FString::Printf(TEXT("/%s "), *Selected));
 		}
 		else

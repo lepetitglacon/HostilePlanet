@@ -1313,10 +1313,17 @@ void AHP_FaunaDirector::CorpseSweep()
 		}
 	}
 
-	for (AFGCreature* Creature : Doomed)
+	// PLAFONNÉ à 8 destructions par passe : détruire une créature déclenche ragdoll, GC et navmesh
+	// dans la même frame, et une fin de vague en laisse 40+ à expirer la même seconde — c'est la
+	// frame de 297 ms mesurée au banc (bench_20260812-142159.csv, t=182,8 s, toutes les colonnes du
+	// mod à zéro). Les survivants gardent leur date : ils partent aux passes suivantes, à 1 Hz —
+	// un cadavre qui s'attarde quelques secondes de plus ne se voit pas, une frame gelée si.
+	constexpr int32 MaxDestroysPerSweep = 8;
+	const int32 ToDestroy = FMath::Min(Doomed.Num(), MaxDestroysPerSweep);
+	for (int32 i = 0; i < ToDestroy; ++i)
 	{
-		CorpseSeenAt.Remove(FObjectKey(Creature));
-		Creature->Destroy();
+		CorpseSeenAt.Remove(FObjectKey(Doomed[i]));
+		Doomed[i]->Destroy();
 	}
 
 	// La table ne doit pas enfler avec les entrées d'acteurs déjà partis.
@@ -3748,11 +3755,16 @@ void AHP_FaunaDirector::ProcessSpawnQueue()
 			continue;
 		}
 
-		// Seul un spawn RÉEL consomme le droit de la frame : les entrées jetées ne coûtent rien.
-		if (SpawnMobActor(*Group, *Record, Pending.Form))
-		{
-			--Budget;
-		}
+		// Un spawn TENTÉ consomme le budget, réussi ou non. Un échec n'est pas gratuit : il a payé
+		// sa projection navmesh — et quand TOUT échoue (zéro acteur = zéro invoker = zéro tuile de
+		// navmesh), l'ancienne règle « seul un succès compte » faisait vider la file entière à
+		// chaque frame, en pure perte, pendant qu'EvaluateWindows la re-remplissait à 2 Hz.
+		// Suspect des 210 ms/s de dirtick du banc du 2026-08-12 (bench_20260812-132755.csv,
+		// vague 3). Seules les entrées PÉRIMÉES (fenêtre refermée, record disparu ou promu),
+		// tranchées par une lecture de table sans navmesh, restent gratuites — voir les
+		// `continue` ci-dessus.
+		SpawnMobActor(*Group, *Record, Pending.Form);
+		--Budget;
 	}
 }
 

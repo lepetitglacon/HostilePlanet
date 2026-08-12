@@ -23,6 +23,7 @@
 #include "Waves/HP_WaveCommand.h"
 #include "Fauna/HP_FaunaCommand.h"
 #include "Fauna/HP_FaunaDirector.h"
+#include "Fauna/HP_LootGhostSubsystem.h"
 #include "UI/HP_PanelCommand.h"
 #include "Narrative/HP_AdoCommand.h"
 #include "Narrative/HP_VoiceSubsystem.h"
@@ -99,4 +100,7 @@ UHP_GameWorldModule::UHP_GameWorldModule()
 	// Ciblage partage des tourelles (#54). APRES le director de faune : c'est lui qui alimentera
 	// l'index des cibles (#107). Au lot 1 il ne fait que tenir le registre des tourelles.
 	ModSubsystems.Add(AHP_TargetingSubsystem::StaticClass());
+	// Le loot runtime (drops de creatures) devient transparent aux Pawns — les tas de viande ne
+	// bloquent plus le passage. Besoin separe du vacuum (#87), toujours actif.
+	ModSubsystems.Add(AHP_LootGhostSubsystem::StaticClass());
 }

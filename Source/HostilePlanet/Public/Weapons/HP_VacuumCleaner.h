@@ -27,10 +27,12 @@ class UStaticMeshComponent;
  * INVENTAIRE PLEIN : `AddStack(..., allowPartialAdd)` ne prend que ce qui rentre ; le surplus est
  * REPOSÉ au sol, collision rendue — rien n'est détruit en silence (exigence de la card #87).
  *
- * BONUS TANT QU'IL EST ÉQUIPÉ : une passe lente retire la réponse de collision Pawn des loots
- * runtime autour du joueur — fini les tas de viande qui bloquent le passage. (La version globale,
- * sans outil équipé, irait dans le FaunaDirector — dont le BeginPlay est volontairement vide
- * depuis l'enquête crash : on ne s'y invite pas depuis un chantier annexe.)
+ * LE VOL SE VOIT : le pickup d'un cadavre n'a souvent AUCUN mesh à lui (ce qu'on voit au sol,
+ * c'est le corps). On greffe donc au pickup, pour la durée du vol, le mesh monde de son item
+ * (`UFGItemDescriptor::GetItemMesh`) — c'est LUI qui file vers le joueur en tournant.
+ *
+ * (La suppression des hitbox du loot, elle, est un besoin séparé : voir AHP_LootGhostSubsystem,
+ * toujours actif, vacuum équipé ou pas.)
  *
  * OÙ VIT LA DÉCISION : attraction et encaissement tournent sur le SERVEUR — un client ne décide
  * ni du contenu d'un inventaire ni de la mort d'un pickup. Le cône de vent, lui, est cosmétique :
@@ -70,10 +72,6 @@ public:
 	UPROPERTY(EditDefaultsOnly, Category = "HostilePlanet|Vacuum")
 	float CollectDistance = 120.f;
 
-	/** Rayon (cm) de la passe qui retire la collision Pawn des loots runtime, outil équipé. */
-	UPROPERTY(EditDefaultsOnly, Category = "HostilePlanet|Vacuum")
-	float GhostRadius = 5000.f;
-
 	/** Recale le mesh dans la main, en jeu (/vacuum grip). Même pattern que le katana. */
 	void SetGripOffset(const FVector& NewOffset);
 	void SetGripRotation(const FRotator& NewRotation);
@@ -98,8 +96,8 @@ private:
 	/** L'arrivée : encaisse ce qui rentre, repose le surplus au sol. */
 	void FinishAttracting(AFGItemPickup* Pickup);
 
-	/** Passe lente (2 s) : les loots runtime autour ne bloquent plus les Pawns. */
-	void GhostPulse();
+	/** Retire le mesh de vol greffé sur un pickup (arrivée, surplus reposé, ou rangement). */
+	void RemoveFlightVisual(AFGItemPickup* Pickup);
 
 	/** Le cône de vent s'allume/s'éteint partout via ce booléen répliqué. */
 	UFUNCTION()
@@ -140,9 +138,12 @@ private:
 	UPROPERTY()
 	TArray<TObjectPtr<AFGItemPickup>> AttractedPickups;
 
-	/** Timers serveur : recrutement (maintien du clic) et passe anti-hitbox (équipé). */
+	/** Le mesh d'item greffé à chaque pickup en vol — ce que le joueur voit voler. */
+	UPROPERTY()
+	TMap<TObjectPtr<AFGItemPickup>, TObjectPtr<UStaticMeshComponent>> FlightVisuals;
+
+	/** Timer serveur du recrutement (maintien du clic). */
 	FTimerHandle SuctionTimerHandle;
-	FTimerHandle GhostTimerHandle;
 
 	/** true tant que le clic est maintenu, côté serveur — le recrutement s'arrête au relâché,
 	 *  les loots déjà en vol finissent leur course. */

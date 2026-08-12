@@ -3,6 +3,7 @@
 #include "FGCharacterPlayer.h"
 #include "FGInventoryComponent.h"
 #include "FGItemPickup.h"
+#include "Resources/FGItemDescriptor.h"
 
 #include "CharacterAnimationTypes.h"
 
@@ -56,19 +57,21 @@ AHP_VacuumCleaner::AHP_VacuumCleaner()
 	VacuumMeshAsset = TSoftObjectPtr<USkeletalMesh>(
 		FSoftObjectPath(TEXT("/HostilePlanet/Weapons/Vacuum/SK_HP_VacuumCleaner.SK_HP_VacuumCleaner")));
 
-	// LE CÔNE DE VENT : accroché à l'os NozzleSocket du mesh (GetSocketTransform accepte un nom
-	// d'os), pointé vers +X comme la buse, invisible au repos. Verre vanilla en attendant un vrai
-	// matériau à panneur — celui-là demande un asset éditeur, donc une recette à part.
+	// LE CÔNE DE VENT : accroché au COMPOSANT du mesh, pas à l'os — le repère d'un os importé de
+	// Blender n'est pas prévisible (l'attache à NozzleSocket plaçait le cône loin devant la buse).
+	// L'espace du composant, lui, est celui du modèle : origine à la poignée, bouche de la cloche
+	// à x = 68, z = 10 cm. Le cône moteur (100 cm, pivot au CENTRE) pointe +Z : pitch -90
+	// l'allonge vers +X ; centré à x = 110, il colle à la bouche (couvre ~60 → ~160 cm).
+	// Verre vanilla en attendant un vrai matériau à panneur — asset éditeur, recette à part.
 	WindConeComponent = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("WindCone"));
 	WindConeComponent->SetMobility(EComponentMobility::Movable);
-	WindConeComponent->SetupAttachment(VacuumMeshComponent, TEXT("NozzleSocket"));
+	WindConeComponent->SetupAttachment(VacuumMeshComponent);
 	WindConeComponent->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 	WindConeComponent->SetGenerateOverlapEvents(false);
 	WindConeComponent->SetVisibility(false);
-	// Le cône moteur pointe +Z, base à l'origine : pitch -90 l'allonge vers +X, devant la buse.
 	WindConeComponent->SetRelativeRotation(FRotator(-90.f, 0.f, 0.f));
-	WindConeComponent->SetRelativeLocation(FVector(10.f, 0.f, 0.f));
-	WindConeComponent->SetRelativeScale3D(FVector(0.5f, 0.5f, 1.4f));
+	WindConeComponent->SetRelativeLocation(FVector(110.f, 0.f, 10.f));
+	WindConeComponent->SetRelativeScale3D(FVector(0.4f, 0.4f, 1.f));
 	static ConstructorHelpers::FObjectFinder<UStaticMesh> ConeMesh(TEXT("/Engine/BasicShapes/Cone.Cone"));
 	static ConstructorHelpers::FObjectFinder<UMaterialInterface> ConeMaterial(
 		TEXT("/Game/FactoryGame/Equipment/ObjectScanner/Material/MI_GlassBuilding_Inst.MI_GlassBuilding_Inst"));
@@ -152,28 +155,24 @@ void AHP_VacuumCleaner::BeginPlay()
 		VacuumMeshComponent->SetRelativeRotation(GripRotation);
 	}
 
-	// L'acteur d'équipement n'existe qu'équipé : BeginPlay vaut « pris en main ». La passe
-	// anti-hitbox démarre ici et meurt avec l'acteur (EndPlay).
-	if (HasAuthority())
-	{
-		GetWorldTimerManager().SetTimer(GhostTimerHandle, this, &AHP_VacuumCleaner::GhostPulse, 2.f, /*bLoop=*/true);
-	}
 }
 
 void AHP_VacuumCleaner::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
 	GetWorldTimerManager().ClearTimer(SuctionTimerHandle);
-	GetWorldTimerManager().ClearTimer(GhostTimerHandle);
 
-	// Ne jamais laisser un loot en vol sans pilote : ce qui volait est reposé, collision rendue.
+	// Ne jamais laisser un loot en vol sans pilote : ce qui volait est reposé, collision rendue,
+	// mesh de vol retiré.
 	for (AFGItemPickup* Pickup : AttractedPickups)
 	{
 		if (IsValid(Pickup))
 		{
+			RemoveFlightVisual(Pickup);
 			Pickup->SetActorEnableCollision(true);
 		}
 	}
 	AttractedPickups.Empty();
+	FlightVisuals.Empty();
 
 	Super::EndPlay(EndPlayReason);
 }
@@ -291,7 +290,36 @@ void AHP_VacuumCleaner::StartAttracting(AFGItemPickup* Pickup)
 	}
 	Pickup->SetActorEnableCollision(false);
 
+	// CE QUI VOLE DOIT SE VOIR. Le pickup d'un cadavre n'a souvent aucun mesh à lui — ce qu'on
+	// voit au sol, c'est le corps, qui reste. On greffe donc au pickup le mesh MONDE de son item
+	// (celui des tapis/du sol) pour la durée du vol ; il part avec l'acteur puisque attaché à
+	// sa racine.
+	if (UStaticMesh* ItemMesh = UFGItemDescriptor::GetItemMesh(Pickup->GetPickupItemClass()))
+	{
+		UStaticMeshComponent* Visual = NewObject<UStaticMeshComponent>(Pickup, TEXT("HP_VacuumFlightVisual"));
+		Visual->SetStaticMesh(ItemMesh);
+		Visual->SetMobility(EComponentMobility::Movable);
+		Visual->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+		Visual->SetGenerateOverlapEvents(false);
+		Visual->AttachToComponent(Pickup->GetRootComponent(), FAttachmentTransformRules::KeepRelativeTransform);
+		Visual->SetRelativeLocation(FVector(0.f, 0.f, 15.f)); // au-dessus du sol, pas dedans
+		Visual->RegisterComponent();
+		FlightVisuals.Add(Pickup, Visual);
+	}
+
 	AttractedPickups.Add(Pickup);
+}
+
+void AHP_VacuumCleaner::RemoveFlightVisual(AFGItemPickup* Pickup)
+{
+	if (TObjectPtr<UStaticMeshComponent>* Visual = FlightVisuals.Find(Pickup))
+	{
+		if (IsValid(*Visual))
+		{
+			(*Visual)->DestroyComponent();
+		}
+		FlightVisuals.Remove(Pickup);
+	}
 }
 
 void AHP_VacuumCleaner::Tick(float DeltaSeconds)
@@ -338,6 +366,15 @@ void AHP_VacuumCleaner::Tick(float DeltaSeconds)
 		const float Speed = AttractSpeed * (1.f + 2.f * Closeness);
 		const float Step = FMath::Min(Speed * DeltaSeconds, Distance);
 		Pickup->SetActorLocation(Location + (Target - Location).GetSafeNormal() * Step);
+
+		// Le mesh de vol tourne sur lui-même : c'est ce qui différencie « aspiré » de « traîné ».
+		if (TObjectPtr<UStaticMeshComponent>* Visual = FlightVisuals.Find(Pickup))
+		{
+			if (IsValid(*Visual))
+			{
+				(*Visual)->AddLocalRotation(FRotator(0.f, 360.f * DeltaSeconds, 0.f));
+			}
+		}
 	}
 }
 
@@ -358,6 +395,7 @@ void AHP_VacuumCleaner::FinishAttracting(AFGItemPickup* Pickup)
 	{
 		// INVENTAIRE PLEIN : le loot est REPOSÉ là où il est arrivé, collision rendue. Rien n'est
 		// détruit en silence.
+		RemoveFlightVisual(Pickup);
 		Pickup->SetActorEnableCollision(true);
 		if (!bLoggedFullThisHold)
 		{
@@ -371,48 +409,17 @@ void AHP_VacuumCleaner::FinishAttracting(AFGItemPickup* Pickup)
 
 	if (Added >= Stack.NumItems)
 	{
+		FlightVisuals.Remove(Pickup); // le composant greffé meurt avec l'acteur
 		Pickup->Destroy();
 	}
 	else
 	{
 		// Partiellement encaissé : le reste demeure dans le pickup, reposé au sol.
+		RemoveFlightVisual(Pickup);
 		FInventoryStack Remaining = Stack;
 		Remaining.NumItems -= Added;
 		Pickup->SetPickupItems_Direct(Remaining);
 		Pickup->SetActorEnableCollision(true);
-	}
-}
-
-void AHP_VacuumCleaner::GhostPulse()
-{
-	AFGCharacterPlayer* Player = GetInstigatorCharacter();
-	UWorld* World = GetWorld();
-	if (!Player || !World)
-	{
-		return;
-	}
-
-	const FVector Center = Player->GetActorLocation();
-	const float RadiusSq = GhostRadius * GhostRadius;
-
-	// Les tas de viande ne bloquent plus personne : les loots RUNTIME autour du porteur ignorent
-	// les Pawns. On ne touche ni au sol (WorldStatic, ils resteraient sinon suspendus dans le
-	// vide) ni à la visée (le ramassage à la main continue de marcher).
-	for (TActorIterator<AFGItemPickup> It(World); It; ++It)
-	{
-		AFGItemPickup* Pickup = *It;
-		if (!IsValid(Pickup) || Pickup->HasAnyFlags(RF_WasLoaded))
-		{
-			continue;
-		}
-		if (FVector::DistSquared(Center, Pickup->GetActorLocation()) > RadiusSq)
-		{
-			continue;
-		}
-		if (UPrimitiveComponent* Root = Cast<UPrimitiveComponent>(Pickup->GetRootComponent()))
-		{
-			Root->SetCollisionResponseToChannel(ECC_Pawn, ECR_Ignore);
-		}
 	}
 }
 

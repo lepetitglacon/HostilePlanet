@@ -318,9 +318,6 @@ private:
 	 */
 	bool AcquireTargetHandle(FHP_TargetHandle& OutTarget) const;
 
-	/** Le même, restreint aux créatures du monde, pour les appelants qui exigent un acteur. */
-	AFGCreature* AcquireTarget() const;
-
 	/** L'ancien chemin (parcours complet du monde), filet de sécurité si le ciblage partagé manque. */
 	AFGCreature* AcquireTargetByWorldScan() const;
 

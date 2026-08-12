@@ -548,18 +548,6 @@ bool UHP_TurretComponent::AcquireTargetHandle(FHP_TargetHandle& OutTarget) const
 	return false;
 }
 
-AFGCreature* UHP_TurretComponent::AcquireTarget() const
-{
-	// Le chemin « acteur seulement », pour les appelants qui exigent une créature du monde.
-	FHP_TargetHandle Handle;
-	if (!AcquireTargetHandle(Handle))
-	{
-		return nullptr;
-	}
-
-	return Handle.Actor.Get();
-}
-
 void UHP_TurretComponent::ReleaseCurrentTarget()
 {
 	// On libère même une poignée dont l'acteur vient de mourir : la clé de réservation est le weak

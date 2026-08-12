@@ -1,6 +1,7 @@
 #include "Turrets/HP_CrankTurret.h"
 
 #include "Camera/CameraComponent.h"
+#include "Components/SkeletalMeshComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Creature/FGCreature.h"
 #include "EnhancedInputComponent.h"
@@ -13,6 +14,7 @@
 #include "GameFramework/SpringArmComponent.h"
 #include "Hologram/FGVehicleHologram.h"
 #include "InputAction.h"
+#include "InputActionValue.h"
 #include "InputMappingContext.h"
 #include "Net/UnrealNetwork.h"
 #include "Resources/FGItemDescriptor.h"
@@ -30,6 +32,20 @@ AHP_CrankTurret::AHP_CrankTurret()
 {
 	PrimaryActorTick.bCanEverTick = true;
 
+	// ---- LA RACINE EST UN MESH SQUELETTIQUE, MÊME VIDE ----
+	//
+	// ⚠️ `AFGVehicle::mMesh` n'est pas décoratif : c'est LUI que le jeu interroge (`GetMesh()`) pour
+	// jouer l'effet de construction et pour asseoir le pilote. Nul, on récolte trois bugs d'un coup :
+	// les matériaux de construction volent vers l'origine du monde (0,0,0), le pilote s'attache
+	// n'importe où, et il en ressort décalé. Aucun log n'accompagne rien de tout ça.
+	//
+	// On le crée donc en RACINE, comme les véhicules du jeu, même sans asset squelettique à y
+	// mettre : ce qui compte est qu'il existe et qu'il porte la transformation de l'acteur.
+	mMesh = CreateDefaultSubobject<USkeletalMeshComponent>(TEXT("VehicleMesh"));
+	mMesh->SetMobility(EComponentMobility::Movable);
+	mMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	RootComponent = mMesh;
+
 	// ---- Le corps : socle fixe, tête qui tourne, canon qui bascule ----
 	//
 	// Trois composants et pas un mesh unique : ce sont EUX que la visée bouge, et c'est aussi la
@@ -37,7 +53,14 @@ AHP_CrankTurret::AHP_CrankTurret()
 	// ASSUMÉ tant que le contrôle n'est pas bon (règle de #61).
 	BaseMesh = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("BaseMesh"));
 	BaseMesh->SetMobility(EComponentMobility::Movable);
-	RootComponent = BaseMesh;
+	BaseMesh->SetupAttachment(mMesh);
+
+	// La tourelle ne pivote PAS avec la souris : c'est sa TÊTE qui suit, à vitesse limitée. Sans
+	// ces trois lignes, APawn oriente l'acteur entier sur le contrôleur (bUseControllerRotationYaw
+	// vaut true par défaut) et le socle tournerait avec le joueur.
+	bUseControllerRotationYaw = false;
+	bUseControllerRotationPitch = false;
+	bUseControllerRotationRoll = false;
 
 	YawMesh = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("YawMesh"));
 	YawMesh->SetupAttachment(BaseMesh);
@@ -59,13 +82,18 @@ AHP_CrankTurret::AHP_CrankTurret()
 
 	// Seul le socle bloque : la tête et le canon traversent, sinon le joueur qui monte se coincerait
 	// dans son propre canon et les tirs partiraient dans leur propre tourelle.
-	BaseMesh->SetCollisionEnabled(ECollisionEnabled::QueryAndPhysics);
+	BaseMesh->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
 	YawMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 	BarrelMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 
 	// ---- La caméra : 3ᵉ personne, c'est LA raison d'avoir fait un véhicule ----
+	//
+	// Accrochée à la RACINE et pas à la tête : le bras suit la rotation du contrôleur, alors que la
+	// tête, elle, est en retard (TraverseSpeed). Sur la tête, la caméra hériterait de ce retard et
+	// donnerait une visée molle — on veut voir tout de suite où l'on pointe, et voir le canon
+	// rattraper.
 	CameraArm = CreateDefaultSubobject<USpringArmComponent>(TEXT("CameraArm"));
-	CameraArm->SetupAttachment(YawMesh);
+	CameraArm->SetupAttachment(mMesh);
 	CameraArm->TargetArmLength = 500.f;
 	CameraArm->SocketOffset = FVector(0.f, 0.f, 150.f);
 	CameraArm->bUsePawnControlRotation = true;  // la souris pilote le bras...
@@ -118,6 +146,16 @@ AHP_CrankTurret::AHP_CrankTurret()
 	if (PrimaryFire.Succeeded())
 	{
 		FireAction = PrimaryFire.Object;
+	}
+
+	// ⚠️ LA ROTATION CAMÉRA N'EST PAS ACQUISE. Le regard est branché par le PERSONNAGE du joueur ;
+	// dès qu'on possède un autre pawn, ce branchement disparaît et la souris ne fait plus rien.
+	// Un véhicule doit donc relier `IA_LookAxis` lui-même — sinon on monte dessus et on est aveugle.
+	static ConstructorHelpers::FObjectFinder<UInputAction> LookAxis(
+		TEXT("/Game/FactoryGame/Inputs/Player/Movement/IA_LookAxis.IA_LookAxis"));
+	if (LookAxis.Succeeded())
+	{
+		LookAction = LookAxis.Object;
 	}
 
 	SetReplicates(true);
@@ -191,6 +229,22 @@ void AHP_CrankTurret::AddInputBindings(UInputComponent* PawnInput)
 	Enhanced->BindAction(FireAction, ETriggerEvent::Started, this, &AHP_CrankTurret::OnFirePressed);
 	Enhanced->BindAction(FireAction, ETriggerEvent::Completed, this, &AHP_CrankTurret::OnFireReleased);
 	Enhanced->BindAction(FireAction, ETriggerEvent::Canceled, this, &AHP_CrankTurret::OnFireReleased);
+
+	if (LookAction)
+	{
+		Enhanced->BindAction(LookAction, ETriggerEvent::Triggered, this, &AHP_CrankTurret::OnLook);
+	}
+}
+
+void AHP_CrankTurret::OnLook(const FInputActionValue& Value)
+{
+	// On alimente la rotation du CONTRÔLEUR : c'est elle que suit le bras de caméra
+	// (`bUsePawnControlRotation`) et c'est elle que lit la visée. Le Y est inversé ici parce que le
+	// jeu applique déjà ses propres modificateurs à l'action ; si l'axe vertical part à l'envers en
+	// jeu, c'est CE signe qu'il faut retourner, rien d'autre.
+	const FVector2D Look = Value.Get<FVector2D>();
+	AddControllerYawInput(Look.X);
+	AddControllerPitchInput(-Look.Y);
 }
 
 void AHP_CrankTurret::OnFirePressed()

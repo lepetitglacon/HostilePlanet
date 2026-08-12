@@ -127,6 +127,9 @@ private:
 	void OnFirePressed();
 	void OnFireReleased();
 
+	/** Rotation caméra : le regard est branché par le personnage, donc un véhicule doit le refaire. */
+	void OnLook(const struct FInputActionValue& Value);
+
 	UPROPERTY()
 	TObjectPtr<UStaticMeshComponent> BaseMesh;
 
@@ -155,9 +158,12 @@ private:
 	UPROPERTY()
 	TSubclassOf<class UFGItemDescriptor> RebarClass;
 
-	/** L'action de tir du joueur, résolue au constructeur (jamais ailleurs). */
+	/** Les actions du joueur, résolues au constructeur (jamais ailleurs). */
 	UPROPERTY()
 	TObjectPtr<class UInputAction> FireAction;
+
+	UPROPERTY()
+	TObjectPtr<class UInputAction> LookAction;
 
 	/** Vrai tant que le pilote maintient le tir. */
 	bool bCranking = false;

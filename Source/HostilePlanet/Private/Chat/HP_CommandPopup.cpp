@@ -107,6 +107,19 @@ namespace
 							.ColorAndOpacity(bSelected ? PopupColSelectedText : PopupColAccent)
 							.Text(FText::FromString(FString::Printf(TEXT("/%s"), *Entry.Name)))
 						]
+						// La signature restante ([all], <n>...) : ce qu'il y a encore à taper après
+						// le chemin. Affichage seul — Tab n'insère que le chemin.
+						+ SHorizontalBox::Slot()
+						.AutoWidth()
+						.VAlign(VAlign_Center)
+						.Padding(FMargin(6.f, 0.f, 0.f, 0.f))
+						[
+							SNew(STextBlock)
+							.Font(FCoreStyle::GetDefaultFontStyle("Regular", 10))
+							.ColorAndOpacity(bSelected ? PopupColSelectedText : PopupColText)
+							.Text(FText::FromString(Entry.Args))
+							.Visibility(Entry.Args.IsEmpty() ? EVisibility::Collapsed : EVisibility::Visible)
+						]
 						+ SHorizontalBox::Slot()
 						.FillWidth(1.f)
 						.VAlign(VAlign_Center)

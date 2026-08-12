@@ -316,26 +316,47 @@ namespace
 	}
 
 	/**
-	 * Déplie une variante ("cheat [all] - gratuit") en chemins littéraux relatifs ("cheat",
-	 * "cheat all"). Le chemin vide (la commande de base) est toujours émis par l'appelant.
+	 * Déplie une variante ("cheat [all] - gratuit") en chemins littéraux relatifs, chacun avec la
+	 * signature qui reste à taper après lui :
+	 *
+	 *     "cheat [all]"        ->  ("cheat", "[all]")  puis  ("cheat all", "")
+	 *     "<type> [nombre]"    ->  ("", "<type> [nombre]")       (le chemin vide = la base)
+	 *     "set <cle> <v>"      ->  ("set", "<cle> <v>")
+	 *
+	 * Le chemin est ce que Tab insère ; la signature n'est qu'affichée.
 	 */
-	void HPChat_ExpandVariant(const FString& Variant, TArray<FString>& OutPaths)
+	void HPChat_ExpandVariant(const FString& Variant, TArray<TPair<FString, FString>>& OutPaths)
 	{
 		TArray<FString> Tokens;
 		HPChat_Tokenize(Variant, Tokens);
 
-		FString Path;
-		for (const FString& Token : Tokens)
+		auto TailFrom = [&Tokens](int32 From)
 		{
+			FString Tail;
+			for (int32 i = From; i < Tokens.Num(); ++i)
+			{
+				Tail += (Tail.IsEmpty() ? TEXT("") : TEXT(" "));
+				Tail += Tokens[i];
+			}
+			return Tail;
+		};
+
+		FString Path;
+		for (int32 Index = 0; Index < Tokens.Num(); ++Index)
+		{
+			const FString& Token = Tokens[Index];
 			if (Token.StartsWith(TEXT("<")))
 			{
-				break; // une valeur : tout ce qui suit se tape à la main
+				// Une valeur : le chemin s'arrête là, la valeur (et la suite) devient sa signature.
+				OutPaths.Emplace(Path, TailFrom(Index));
+				return;
 			}
 			if (Token.StartsWith(TEXT("[")))
 			{
-				// Groupe optionnel : le chemin SANS le groupe est déjà émis ; on émet une branche
-				// par mot-clé qu'il propose, et on s'arrête là (un groupe optionnel est toujours en
-				// fin de forme dans nos Usage — pas de combinatoire à explorer au-delà).
+				// Groupe optionnel : le chemin SANS le groupe, dont la signature MONTRE le groupe,
+				// plus une branche par mot-clé qu'il propose. On s'arrête là (un groupe optionnel
+				// est toujours en fin de forme dans nos Usage — pas de combinatoire au-delà).
+				OutPaths.Emplace(Path, TailFrom(Index));
 				FString Inner = Token.Mid(1, Token.Len() - (Token.EndsWith(TEXT("]")) ? 2 : 1));
 				TArray<FString> Alternatives;
 				HPChat_SplitTopLevel(Inner, Alternatives);
@@ -344,18 +365,22 @@ namespace
 					const FString Keywords = HPChat_LeadingKeywords(Alternative);
 					if (!Keywords.IsEmpty())
 					{
-						OutPaths.AddUnique(Path.IsEmpty() ? Keywords : Path + TEXT(" ") + Keywords);
+						OutPaths.Emplace(Path.IsEmpty() ? Keywords : Path + TEXT(" ") + Keywords,
+							TailFrom(Index + 1));
 					}
 				}
 				return;
 			}
 			if (HPChat_IsValueWord(Token))
 			{
-				break;
+				OutPaths.Emplace(Path, TailFrom(Index));
+				return;
 			}
 			Path += (Path.IsEmpty() ? TEXT("") : TEXT(" "));
 			Path += Token;
-			OutPaths.AddUnique(Path); // chaque étage du chemin est un candidat ("cheat", puis "cheat all")
+			// Chaque étage du chemin est un candidat ("cheat", puis "cheat all"), avec ce qui
+			// resterait à taper derrière lui comme signature.
+			OutPaths.Emplace(Path, TailFrom(Index + 1));
 		}
 	}
 }
@@ -382,11 +407,17 @@ void UHP_ChatDevSubsystem::GatherCommandCandidates(const FString& Token, TArray<
 		TArray<FString> Segments;
 		HPChat_SplitTopLevel(Usage, Segments);
 
-		// chemin relatif -> description de la variante qui l'a produit
-		TArray<TPair<FString, FString>> Paths;
+		// chemin relatif -> (signature restante, description de la variante qui l'a produit)
+		struct FParsedPath
+		{
+			FString Path;
+			FString Args;
+			FString Description;
+		};
+		TArray<FParsedPath> Paths;
 		FString BaseDescription;
 
-		Paths.Emplace(FString(), FString()); // la commande de base, toujours proposée
+		Paths.Add({ FString(), FString(), FString() }); // la commande de base, toujours proposée
 
 		for (FString Segment : Segments)
 		{
@@ -406,24 +437,31 @@ void UHP_ChatDevSubsystem::GatherCommandCandidates(const FString& Token, TArray<
 				BaseDescription = Description;
 			}
 
-			// Retire le "/nom" de tête s'il est là (avec tolérance sur la casse du nom).
+			// Retire le "/nom" de tête s'il est là.
 			if (Form.StartsWith(TEXT("/")))
 			{
 				int32 SpaceIndex;
 				Form = Form.FindChar(TEXT(' '), SpaceIndex) ? Form.Mid(SpaceIndex + 1) : FString();
 			}
 
-			TArray<FString> RelativePaths;
+			TArray<TPair<FString, FString>> RelativePaths; // chemin -> signature restante
 			HPChat_ExpandVariant(Form, RelativePaths);
-			for (const FString& RelativePath : RelativePaths)
+			for (const TPair<FString, FString>& Relative : RelativePaths)
 			{
-				const bool bKnown = Paths.ContainsByPredicate([&RelativePath](const TPair<FString, FString>& P)
+				FParsedPath* Known = Paths.FindByPredicate([&Relative](const FParsedPath& P)
 				{
-					return P.Key == RelativePath;
+					return P.Path == Relative.Key;
 				});
-				if (!bKnown)
+				if (!Known)
 				{
-					Paths.Emplace(RelativePath, Description);
+					Paths.Add({ Relative.Key, Relative.Value, Description });
+				}
+				else if (Known->Args.IsEmpty() && Known->Description.IsEmpty())
+				{
+					// L'entrée de base pré-créée : la première variante qui la décrit la complète
+					// ("/spawn <type> [nombre]" donne sa signature à "/spawn").
+					Known->Args = Relative.Value;
+					Known->Description = Description;
 				}
 			}
 		}
@@ -436,11 +474,12 @@ void UHP_ChatDevSubsystem::GatherCommandCandidates(const FString& Token, TArray<
 			{
 				return;
 			}
-			for (const TPair<FString, FString>& Path : Paths)
+			for (const FParsedPath& Path : Paths)
 			{
 				FHP_ChatCommandCandidate Candidate;
-				Candidate.Name = Path.Key.IsEmpty() ? Root : Root + TEXT(" ") + Path.Key;
-				Candidate.Usage = Path.Value.IsEmpty() ? BaseDescription : Path.Value;
+				Candidate.Name = Path.Path.IsEmpty() ? Root : Root + TEXT(" ") + Path.Path;
+				Candidate.Args = Path.Args;
+				Candidate.Usage = Path.Description.IsEmpty() ? BaseDescription : Path.Description;
 				if (Candidate.Name.StartsWith(Token, ESearchCase::IgnoreCase))
 				{
 					Out.AddUnique(Candidate); // l'égalité ne porte que sur le nom (cf. operator==)

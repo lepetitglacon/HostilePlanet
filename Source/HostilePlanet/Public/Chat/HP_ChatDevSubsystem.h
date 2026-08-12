@@ -7,10 +7,16 @@
 class AFGPlayerController;
 class FHP_ChatInputProcessor;
 
-/** Un candidat d'autocomplétion : un nom (ou alias) de commande et sa ligne d'usage. */
+/** Un candidat d'autocomplétion : un chemin de commande, ses options restantes, sa description. */
 struct FHP_ChatCommandCandidate
 {
+	/** Le chemin littéral, sans le "/" ("repair cheat"). C'est ce que Tab insère. */
 	FString Name;
+
+	/** La signature restante après le chemin ("[all]", "<n>", "<type> [nombre]"). Affichage seul. */
+	FString Args;
+
+	/** Description de la variante (le texte après " - " dans l'Usage). */
 	FString Usage;
 
 	bool operator==(const FHP_ChatCommandCandidate& Other) const { return Name == Other.Name; }

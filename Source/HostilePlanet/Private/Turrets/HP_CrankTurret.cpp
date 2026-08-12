@@ -117,6 +117,15 @@ AHP_CrankTurret::AHP_CrankTurret()
 	Camera->SetupAttachment(CameraArm, USpringArmComponent::SocketName);
 	Camera->bUsePawnControlRotation = false; // c'est le BRAS qui tourne, pas la caméra sur elle-même.
 
+	// ⚠️ CRÉER UNE CAMÉRA NE SUFFIT PAS : IL FAUT LA DÉCLARER AU PAWN.
+	// `AFGDriveablePawn` tient ses PROPRES références (`mSpringArmComponent`, `mCameraComponent`) et
+	// c'est par elles que passe son `CalcCamera` — il ne cherche pas le composant caméra de l'acteur
+	// comme le ferait un pawn Unreal ordinaire. Sans ces deux lignes, notre caméra existe, elle est
+	// bien placée, elle est simplement JAMAIS UTILISÉE : la vue retombe sur l'origine de l'acteur,
+	// c'est-à-dire dans le sol, et pivote sur place.
+	mSpringArmComponent = CameraArm;
+	mCameraComponent = Camera;
+
 	// ---- Le magasin ----
 	AmmoInventory = CreateDefaultSubobject<UFGInventoryComponent>(TEXT("AmmoInventory"));
 

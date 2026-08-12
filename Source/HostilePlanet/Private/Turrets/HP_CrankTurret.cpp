@@ -109,8 +109,13 @@ AHP_CrankTurret::AHP_CrankTurret()
 	CameraArm->bInheritPitch = true;
 	CameraArm->bDoCollisionTest = true;         // ...et la caméra ne traverse pas le décor.
 
+	// ⚠️ ATTACHER AU SOCKET DU BRAS, PAS AU BRAS. Sans `USpringArmComponent::SocketName`, la caméra
+	// se colle à l'ORIGINE du bras au lieu de son bout : `TargetArmLength` n'a plus aucun effet, et
+	// la vue pivote sur elle-même au centre de l'objet au lieu d'orbiter autour. Le bras a bien
+	// l'air de fonctionner (il tourne), d'où le temps qu'on peut y perdre.
 	Camera = CreateDefaultSubobject<UCameraComponent>(TEXT("Camera"));
-	Camera->SetupAttachment(CameraArm);
+	Camera->SetupAttachment(CameraArm, USpringArmComponent::SocketName);
+	Camera->bUsePawnControlRotation = false; // c'est le BRAS qui tourne, pas la caméra sur elle-même.
 
 	// ---- Le magasin ----
 	AmmoInventory = CreateDefaultSubobject<UFGInventoryComponent>(TEXT("AmmoInventory"));

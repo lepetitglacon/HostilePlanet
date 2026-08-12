@@ -19,6 +19,10 @@ public class HostilePlanet : ModuleRules
 			"DeveloperSettings",
 			"PhysicsCore",
 			"InputCore",
+			// La tourelle a manivelle (#86) branche son tir sur l'action de tir du joueur
+			// (UInputAction, UEnhancedInputComponent). InputCore seul ne suffit pas : sans ce
+			// module le lien echoue sur Z_Construct_UClass_UInputAction_NoRegister.
+			"EnhancedInput",
 			//"OnlineSubsystem", "OnlineSubsystemUtils", "OnlineSubsystemNull",
 			//"SignificanceManager",
 			"GeometryCollectionEngine",

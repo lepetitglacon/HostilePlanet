@@ -1,0 +1,344 @@
+#include "Turrets/HP_CrankTurret.h"
+
+#include "Camera/CameraComponent.h"
+#include "Components/StaticMeshComponent.h"
+#include "Creature/FGCreature.h"
+#include "EnhancedInputComponent.h"
+#include "Engine/StaticMesh.h"
+#include "Engine/World.h"
+#include "FGCharacterPlayer.h"
+#include "FGHealthComponent.h"
+#include "FGInventoryComponent.h"
+#include "GameFramework/DamageType.h"
+#include "GameFramework/SpringArmComponent.h"
+#include "InputAction.h"
+#include "InputMappingContext.h"
+#include "Net/UnrealNetwork.h"
+#include "Resources/FGItemDescriptor.h"
+#include "UObject/ConstructorHelpers.h"
+
+DEFINE_LOG_CATEGORY_STATIC(LogHPCrankTurret, Log, All);
+
+namespace
+{
+	/** Portée utile du tir (cm). Au-delà, le rebar ne fait plus rien — c'est une arme de contact. */
+	constexpr float CrankRangeCm = 6000.f;
+}
+
+AHP_CrankTurret::AHP_CrankTurret()
+{
+	PrimaryActorTick.bCanEverTick = true;
+
+	// ---- Le corps : socle fixe, tête qui tourne, canon qui bascule ----
+	//
+	// Trois composants et pas un mesh unique : ce sont EUX que la visée bouge, et c'est aussi la
+	// structure qu'un vrai mesh reprendra (mêmes noms, mêmes pivots) — le mesh provisoire est
+	// ASSUMÉ tant que le contrôle n'est pas bon (règle de #61).
+	BaseMesh = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("BaseMesh"));
+	BaseMesh->SetMobility(EComponentMobility::Movable);
+	RootComponent = BaseMesh;
+
+	YawMesh = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("YawMesh"));
+	YawMesh->SetupAttachment(BaseMesh);
+	YawMesh->SetRelativeLocation(FVector(0.f, 0.f, 120.f));
+
+	BarrelMesh = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("BarrelMesh"));
+	BarrelMesh->SetupAttachment(YawMesh);
+	BarrelMesh->SetRelativeLocation(FVector(60.f, 0.f, 0.f));
+
+	static ConstructorHelpers::FObjectFinder<UStaticMesh> RotorMesh(
+		TEXT("/Game/FactoryGame/Resource/Parts/Rotor/SM_Rotor_01.SM_Rotor_01"));
+	if (RotorMesh.Succeeded())
+	{
+		BaseMesh->SetStaticMesh(RotorMesh.Object);
+		YawMesh->SetStaticMesh(RotorMesh.Object);
+		BarrelMesh->SetStaticMesh(RotorMesh.Object);
+		BaseMesh->SetWorldScale3D(FVector(2.f));
+	}
+
+	// Seul le socle bloque : la tête et le canon traversent, sinon le joueur qui monte se coincerait
+	// dans son propre canon et les tirs partiraient dans leur propre tourelle.
+	BaseMesh->SetCollisionEnabled(ECollisionEnabled::QueryAndPhysics);
+	YawMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	BarrelMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+
+	// ---- La caméra : 3ᵉ personne, c'est LA raison d'avoir fait un véhicule ----
+	CameraArm = CreateDefaultSubobject<USpringArmComponent>(TEXT("CameraArm"));
+	CameraArm->SetupAttachment(YawMesh);
+	CameraArm->TargetArmLength = 500.f;
+	CameraArm->SocketOffset = FVector(0.f, 0.f, 150.f);
+	CameraArm->bUsePawnControlRotation = true;  // la souris pilote le bras...
+	CameraArm->bInheritYaw = true;
+	CameraArm->bInheritPitch = true;
+	CameraArm->bDoCollisionTest = true;         // ...et la caméra ne traverse pas le décor.
+
+	Camera = CreateDefaultSubobject<UCameraComponent>(TEXT("Camera"));
+	Camera->SetupAttachment(CameraArm);
+
+	// ---- Le magasin ----
+	AmmoInventory = CreateDefaultSubobject<UFGInventoryComponent>(TEXT("AmmoInventory"));
+
+	// ---- Le pilote ----
+	// Attaché ET visible : on veut voir le joueur assis, c'est tout l'intérêt de la 3ᵉ personne.
+	mShouldAttachDriver = true;
+	mIsDriverVisible = true;
+	mDriverExitOffset = FVector(0.f, 200.f, 100.f); // on ressort SUR LE CÔTÉ, pas dans le canon.
+
+	// Contexte d'entrées : celui des véhicules du jeu. Il apporte `IA_Vehicles_Leave` — la sortie
+	// est donc câblée sans qu'on écrive une ligne, ni qu'on produise le moindre asset.
+	static ConstructorHelpers::FObjectFinder<UInputMappingContext> VehicleContext(
+		TEXT("/Game/FactoryGame/Inputs/Vehicles/Context/MC_Vehicles.MC_Vehicles"));
+	if (VehicleContext.Succeeded())
+	{
+		mMappingContext = VehicleContext.Object;
+	}
+
+	// ---- Munition et projectile ----
+	// ⚠️ ConstructorHelpers UNIQUEMENT ici : ailleurs ça compile et ça plante au chargement.
+	static ConstructorHelpers::FClassFinder<UFGItemDescriptor> Rebar(
+		TEXT("/Game/FactoryGame/Resource/Parts/SpikedRebar/Desc_SpikedRebar.Desc_SpikedRebar_C"));
+	if (Rebar.Succeeded())
+	{
+		RebarClass = Rebar.Class;
+	}
+
+	// L'action de tir du JOUEUR : il tirera avec la touche avec laquelle il tire déjà, remapping
+	// compris. Résolue ICI et pas dans AddInputBindings : un ConstructorHelpers hors constructeur
+	// compile et plante au chargement (piège déjà payé par ce mod).
+	static ConstructorHelpers::FObjectFinder<UInputAction> PrimaryFire(
+		TEXT("/Game/FactoryGame/Inputs/Player/Actions/IA_PrimaryFire.IA_PrimaryFire"));
+	if (PrimaryFire.Succeeded())
+	{
+		FireAction = PrimaryFire.Object;
+	}
+
+	SetReplicates(true);
+}
+
+void AHP_CrankTurret::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
+{
+	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
+
+	DOREPLIFETIME(AHP_CrankTurret, AmmoInventory);
+}
+
+void AHP_CrankTurret::BeginPlay()
+{
+	Super::BeginPlay();
+
+	if (AmmoInventory)
+	{
+		AmmoInventory->Resize(FMath::Max(1, AmmoSlots));
+		if (RebarClass)
+		{
+			// Un seul type accepté : le magasin d'une arme, pas un coffre. Sans la restriction on
+			// pourrait y ranger du minerai, et le joueur croirait avoir rechargé.
+			for (int32 Index = 0; Index < AmmoInventory->GetSizeLinear(); ++Index)
+			{
+				AmmoInventory->SetAllowedItemOnIndex(Index, RebarClass);
+			}
+		}
+		else
+		{
+			UE_LOG(LogHPCrankTurret, Warning,
+				TEXT("[HP] Tourelle a manivelle : Desc_SpikedRebar introuvable — le magasin accepte n'importe quoi."));
+		}
+	}
+}
+
+void AHP_CrankTurret::OnDrivingStatusChanged()
+{
+	Super::OnDrivingStatusChanged();
+
+	// Descendre coupe TOUT : sans ça une tourelle abandonnée en plein régime continuerait de
+	// tirer toute seule — exactement l'automatisme que cet objet ne doit pas offrir.
+	if (!IsDriving())
+	{
+		bCranking = false;
+		SpinFraction = 0.f;
+		NextShotIn = 0.f;
+	}
+}
+
+void AHP_CrankTurret::AddInputBindings(UInputComponent* InputComponent)
+{
+	Super::AddInputBindings(InputComponent);
+
+	UEnhancedInputComponent* Enhanced = Cast<UEnhancedInputComponent>(InputComponent);
+	if (!Enhanced)
+	{
+		return;
+	}
+
+	if (!FireAction)
+	{
+		UE_LOG(LogHPCrankTurret, Warning,
+			TEXT("[HP] Tourelle a manivelle : IA_PrimaryFire introuvable au constructeur, aucun tir possible."));
+		return;
+	}
+
+	Enhanced->BindAction(FireAction, ETriggerEvent::Started, this, &AHP_CrankTurret::OnFirePressed);
+	Enhanced->BindAction(FireAction, ETriggerEvent::Completed, this, &AHP_CrankTurret::OnFireReleased);
+	Enhanced->BindAction(FireAction, ETriggerEvent::Canceled, this, &AHP_CrankTurret::OnFireReleased);
+}
+
+void AHP_CrankTurret::OnFirePressed()
+{
+	bCranking = true;
+}
+
+void AHP_CrankTurret::OnFireReleased()
+{
+	bCranking = false;
+}
+
+void AHP_CrankTurret::Tick(float DeltaTime)
+{
+	Super::Tick(DeltaTime);
+
+	// Aucun pilote = aucun coût. Une tourelle posée et laissée là ne tick pour rien.
+	if (!IsDriving())
+	{
+		return;
+	}
+
+	UpdateAim(DeltaTime);
+	UpdateCrank(DeltaTime);
+}
+
+void AHP_CrankTurret::UpdateAim(float DeltaTime)
+{
+	const AFGCharacterPlayer* Driver = GetDriver();
+	if (!Driver || !YawMesh || !BarrelMesh)
+	{
+		return;
+	}
+
+	const AController* DriverController = Driver->GetController();
+	if (!DriverController)
+	{
+		return;
+	}
+
+	// Où le pilote regarde, exprimé dans le repère de la tourelle : c'est ce qui rend la visée
+	// juste même quand la tourelle est posée de travers sur une pente.
+	const FRotator Desired = (DriverController->GetControlRotation() - GetActorRotation()).GetNormalized();
+
+	// La tête SUIT, elle ne saute pas. TraverseSpeed est ce qui empêche de tenir un mob qui court
+	// en cercle autour de la tourelle — la contrainte de l'objet est là, pas dans les dégâts.
+	CurrentYaw = FMath::FixedTurn(CurrentYaw, Desired.Yaw, TraverseSpeed * DeltaTime);
+	const float TargetPitch = FMath::Clamp(Desired.Pitch, PitchMin, PitchMax);
+	CurrentPitch = FMath::FixedTurn(CurrentPitch, TargetPitch, TraverseSpeed * DeltaTime);
+
+	YawMesh->SetRelativeRotation(FRotator(0.f, CurrentYaw, 0.f));
+	BarrelMesh->SetRelativeRotation(FRotator(CurrentPitch, 0.f, 0.f));
+}
+
+void AHP_CrankTurret::UpdateCrank(float DeltaTime)
+{
+	// LA MANIVELLE (décision du proprio) : le régime monte tant qu'on tient le tir, retombe sinon —
+	// et la descente est plus RAPIDE que la montée. C'est ce rapport qui punit le tapotage et
+	// récompense de tenir le tir sur toute une vague.
+	const float SpinUp = FMath::Max(SpinUpSeconds, KINDA_SMALL_NUMBER);
+	const float SpinDown = FMath::Max(SpinDownSeconds, KINDA_SMALL_NUMBER);
+
+	const bool bCanFire = bCranking && GetAmmoCount() > 0;
+	SpinFraction = bCanFire
+		? FMath::Min(SpinFraction + DeltaTime / SpinUp, 1.f)
+		: FMath::Max(SpinFraction - DeltaTime / SpinDown, 0.f);
+
+	if (!bCanFire)
+	{
+		return;
+	}
+
+	// Seul le serveur décide des tirs et des dégâts, comme partout ailleurs dans le mod.
+	if (!HasAuthority())
+	{
+		return;
+	}
+
+	const float Rate = FMath::Lerp(FMath::Max(FireRateMin, 0.1f), FMath::Max(FireRateMax, FireRateMin), SpinFraction);
+
+	NextShotIn -= DeltaTime;
+	if (NextShotIn > 0.f)
+	{
+		return;
+	}
+
+	FireOnce();
+	NextShotIn = 1.f / Rate;
+}
+
+FVector AHP_CrankTurret::GetMuzzleLocation() const
+{
+	if (!BarrelMesh)
+	{
+		return GetActorLocation();
+	}
+
+	// Bout du canon : on avance depuis le pivot du canon, dans SA direction — pas celle du joueur.
+	// Le tir part donc d'où la tourelle pointe VRAIMENT, canon en retard compris.
+	return BarrelMesh->GetComponentLocation() + BarrelMesh->GetForwardVector() * 150.f;
+}
+
+int32 AHP_CrankTurret::GetAmmoCount() const
+{
+	if (!AmmoInventory || !RebarClass)
+	{
+		return 0;
+	}
+
+	return AmmoInventory->GetNumItems(RebarClass);
+}
+
+void AHP_CrankTurret::FireOnce()
+{
+	UWorld* World = GetWorld();
+	if (!World || !AmmoInventory || !RebarClass || !BarrelMesh)
+	{
+		return;
+	}
+
+	AmmoInventory->Remove(RebarClass, 1);
+	++Shots;
+
+	// HITSCAN et pas projectile : ici c'est le JOUEUR qui vise, la sanction doit être immédiate et
+	// lisible. Un projectile à tête chercheuse (celui de la tourelle auto) viserait à sa place, et
+	// un projectile balistique demanderait de compenser la vitesse — deux façons de retirer au
+	// joueur ce qu'on lui donne en le collant à la manivelle.
+	const FVector Start = GetMuzzleLocation();
+	const FVector End = Start + BarrelMesh->GetForwardVector() * CrankRangeCm;
+
+	FCollisionQueryParams Params;
+	Params.AddIgnoredActor(this);
+	if (const AFGCharacterPlayer* Driver = GetDriver())
+	{
+		Params.AddIgnoredActor(Driver); // le pilote est assis DANS la ligne de tir.
+	}
+
+	FHitResult Hit;
+	if (!World->LineTraceSingleByChannel(Hit, Start, End, ECC_Visibility, Params))
+	{
+		return;
+	}
+
+	AFGCreature* Creature = Cast<AFGCreature>(Hit.GetActor());
+	if (!Creature)
+	{
+		return; // décor touché : le rebar est perdu, et c'est très bien ainsi.
+	}
+
+	UFGHealthComponent* Health = Creature->GetHealthComponent();
+	if (!Health || Health->IsDead())
+	{
+		return;
+	}
+
+	Health->TakeDamage(Creature, Damage, GetDefault<UDamageType>(), nullptr, this);
+
+	if (Health->IsDead())
+	{
+		++Kills;
+	}
+}

@@ -6,6 +6,7 @@
 #include "Threat/HP_ThreatSubsystem.h"
 #include "Siege/HP_DamageCommand.h"
 #include "Integrity/HP_RepairCommand.h"
+#include "Turrets/HP_CrankTurretSchematic.h"
 #include "Turrets/HP_TargetingSubsystem.h"
 #include "Turrets/HP_TurretCommand.h"
 #include "Turrets/HP_TurretSchematic.h"
@@ -68,6 +69,9 @@ UHP_GameWorldModule::UHP_GameWorldModule()
 	// Les COMPOSANTS de défense (canon, douilles, munitions, #58) ont leur propre milestone, à part
 	// de celui du bâtiment : la tourelle va être retravaillée, l'économie des munitions non.
 	mSchematics.Add(UHP_ComponentsSchematic::StaticClass());
+	// Poste de tir a manivelle (#86) : la premiere defense, celle d'AVANT la poudre. Tier 0, donc
+	// disponible bien avant la tourelle automatique — c'est tout son role.
+	mSchematics.Add(UHP_CrankTurretSchematic::StaticClass());
 
 	// Kit de maintenance (#46) : meme chaine automatique, Schematic -> Recipe -> Descriptor.
 	mSchematics.Add(UHP_MaintenanceKitSchematic::StaticClass());

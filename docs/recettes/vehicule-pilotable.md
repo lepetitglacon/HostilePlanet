@@ -90,6 +90,10 @@ Camera = CreateDefaultSubobject<UCameraComponent>(TEXT("Camera"));
 Camera->SetupAttachment(CameraArm, USpringArmComponent::SocketName); // ⚠️ LE SOCKET (piège n°5)
 Camera->bUsePawnControlRotation = false;   // c'est le bras qui tourne
 
+// ⚠️ ET ON LES DÉCLARE AU PAWN, sinon elles ne servent à rien (piège n°5).
+mSpringArmComponent = CameraArm;
+mCameraComponent = Camera;
+
 // 5. Le pilote.
 mShouldAttachDriver = true;
 mIsDriverVisible = true;
@@ -218,17 +222,32 @@ lie dans `AddInputBindings`).
 Un descriptor sans `mCategory` n'a nulle part où s'afficher. L'objet est débloqué, la recette
 existe, et le joueur ne le trouve jamais.
 
-### 5. Caméra attachée au bras et non à son **socket**
+### 5. La caméra 3ᵉ personne — **deux** erreurs pour le même symptôme
 
-**Symptôme** : la vue 3ᵉ personne se retrouve au centre de l'objet (0,0,0 local) et **pivote sur
-elle-même** au lieu d'orbiter. `TargetArmLength` semble ignoré.
+**Symptôme, identique dans les deux cas** : la vue se retrouve au centre de l'objet (0,0,0 local,
+donc souvent *dans le sol*) et **pivote sur elle-même** au lieu d'orbiter.
 
-**Cause** : `Camera->SetupAttachment(CameraArm)` attache à l'**origine** du bras. Le bout du bras
-est un socket nommé — il faut `SetupAttachment(CameraArm, USpringArmComponent::SocketName)`.
+**Cause A — la caméra n'est pas déclarée au pawn.** C'est la principale, et la moins devinable.
+`AFGDriveablePawn` **ne cherche pas** le composant caméra de l'acteur comme le ferait un pawn
+Unreal ordinaire : il tient ses propres références et c'est par elles que passe son `CalcCamera`.
+Une caméra créée mais non déclarée existe, est bien placée… et n'est **jamais utilisée**.
 
-Le bras a pourtant l'air de marcher (il tourne bien avec la souris), ce qui envoie chercher le
-problème partout ailleurs. Mettre aussi `Camera->bUsePawnControlRotation = false` : c'est le bras
-qui suit le contrôleur, la caméra ne doit pas tourner en plus sur elle-même.
+```cpp
+mSpringArmComponent = CameraArm;   // TSoftObjectPtr, protected, assignables depuis la sous-classe
+mCameraComponent    = Camera;
+```
+
+**Cause B — la caméra est attachée au bras, pas à son socket.** `SetupAttachment(CameraArm)`
+attache à l'**origine** du bras : `TargetArmLength` n'a plus aucun effet. Le bout du bras est un
+socket nommé :
+
+```cpp
+Camera->SetupAttachment(CameraArm, USpringArmComponent::SocketName);
+Camera->bUsePawnControlRotation = false; // c'est le bras qui suit le contrôleur, pas la caméra
+```
+
+Les deux ensemble font perdre beaucoup de temps, parce que le bras, lui, tourne normalement : tout
+*a l'air* branché.
 
 ### 6. Un paramètre nommé comme un membre d'`AActor`
 

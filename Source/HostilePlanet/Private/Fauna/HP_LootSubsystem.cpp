@@ -47,6 +47,18 @@ void AHP_LootSubsystem::EndPlay(const EEndPlayReason::Type EndPlayReason)
 		World->GetTimerManager().ClearTimer(SweepTimerHandle);
 		World->GetTimerManager().ClearTimer(ConvertTimerHandle);
 	}
+
+	// Personne ne doit rester invisible : ce que le hook a caché et qu'on ne convertira plus
+	// est ré-affiché tel quel.
+	for (const TWeakObjectPtr<AFGItemPickup>& Weak : PendingConversions)
+	{
+		if (AFGItemPickup* Pickup = Weak.Get())
+		{
+			Pickup->SetActorHiddenInGame(false);
+		}
+	}
+	PendingConversions.Empty();
+
 	Super::EndPlay(EndPlayReason);
 }
 
@@ -58,12 +70,15 @@ void AHP_LootSubsystem::OnActorSpawned(AActor* SpawnedActor)
 		return;
 	}
 
-	// CONVERSION DIFFÉRÉE, pas immédiate : au moment du hook, l'acteur est en plein spawn — son
-	// stack n'est pas forcément posé, et la viande de cadavre n'est pas encore attachée au corps
-	// (l'attache est notre signal d'exclusion). Un quart de seconde règle les deux.
+	// CACHÉ SUR-LE-CHAMP : on est PENDANT le spawn, avant le premier rendu — le pickup vanilla
+	// n'apparaîtra jamais à l'écran. C'est notre équivalent de l'annulation des hooks de
+	// spawners (#69), impossible ici (SpawnDeathItem est un event Blueprint, rien à intercepter).
+	Pickup->SetActorHiddenInGame(true);
+
+	// La conversion attend le TICK SUIVANT : le stack et l'attache éventuelle au cadavre se
+	// posent dans la suite du même appel de spawn. On ne détruit pas un acteur en train de naître.
 	PendingConversions.Add(Pickup);
-	GetWorldTimerManager().SetTimer(ConvertTimerHandle, this, &AHP_LootSubsystem::ProcessPendingConversions,
-		ConvertDelay, /*bLoop=*/false);
+	GetWorldTimerManager().SetTimerForNextTick(this, &AHP_LootSubsystem::ProcessPendingConversions);
 }
 
 void AHP_LootSubsystem::ProcessPendingConversions()
@@ -77,10 +92,20 @@ void AHP_LootSubsystem::ProcessPendingConversions()
 	for (const TWeakObjectPtr<AFGItemPickup>& Weak : Batch)
 	{
 		AFGItemPickup* Pickup = Weak.Get();
-		if (Pickup && ConvertPickup(Pickup))
+		if (!Pickup)
+		{
+			continue;
+		}
+
+		if (ConvertPickup(Pickup, /*bFromSpawnHook=*/true))
 		{
 			++Converted;
+			continue;
 		}
+
+		// Pas convertible (attaché à un cadavre, stack vide, échec de spawn…) : c'est NOUS qui
+		// l'avons caché au hook, on le ré-affiche — le vanilla reprend ses droits, rien n'est perdu.
+		Pickup->SetActorHiddenInGame(false);
 	}
 
 	if (Converted > 0)
@@ -89,14 +114,20 @@ void AHP_LootSubsystem::ProcessPendingConversions()
 	}
 }
 
-bool AHP_LootSubsystem::ConvertPickup(AFGItemPickup* Pickup)
+bool AHP_LootSubsystem::ConvertPickup(AFGItemPickup* Pickup, bool bFromSpawnHook)
 {
 	UWorld* World = GetWorld();
 	if (!World || !IsValid(Pickup) ||
 		Pickup->IsA<AHP_LootPickup>() ||   // déjà à nous
 		Pickup->IsPickedUp() ||             // vidé, en cours de ramassage
-		Pickup->IsHidden() ||               // en cours d'aspiration par le vacuum
 		Pickup->GetAttachParentActor())     // viande ATTACHÉE à un cadavre : on ne l'arrache pas
+	{
+		return false;
+	}
+
+	// « Caché » a deux sens : par NOUS au hook de spawn (convertible), ou par le vacuum pendant
+	// une aspiration (intouchable). Seul le chemin du hook a le droit d'ignorer ce drapeau.
+	if (!bFromSpawnHook && Pickup->IsHidden())
 	{
 		return false;
 	}
@@ -108,9 +139,9 @@ bool AHP_LootSubsystem::ConvertPickup(AFGItemPickup* Pickup)
 	}
 
 	// Le helper vanilla avec NOTRE classe : il fait l'inventaire, le mesh et la sauvegarde.
-	// Même stack, même endroit — puis un petit bond, pour que la conversion se VOIE.
+	// Même stack, même endroit — puis l'ÉJECTION EN FONTAINE : le drop gicle du corps.
 	AFGItemPickup_Spawnable* Spawned = AFGItemPickup_Spawnable::CreateItemDrop(
-		World, Stack, Pickup->GetActorLocation() + FVector(0.f, 0.f, 15.f),
+		World, Stack, Pickup->GetActorLocation() + FVector(0.f, 0.f, 30.f),
 		FRotator(0.f, FMath::FRand() * 360.f, 0.f), AHP_LootPickup::StaticClass());
 	if (!Spawned)
 	{
@@ -120,10 +151,11 @@ bool AHP_LootSubsystem::ConvertPickup(AFGItemPickup* Pickup)
 	if (AHP_LootPickup* LootPickup = Cast<AHP_LootPickup>(Spawned))
 	{
 		const float Angle = FMath::FRand() * 2.f * PI;
+		const float Side = FountainSideSpeed * (0.5f + FMath::FRand() * 0.5f);
 		LootPickup->Launch(FVector(
-			FMath::Cos(Angle) * ConvertPopSpeed * 0.5f,
-			FMath::Sin(Angle) * ConvertPopSpeed * 0.5f,
-			ConvertPopSpeed));
+			FMath::Cos(Angle) * Side,
+			FMath::Sin(Angle) * Side,
+			FountainUpSpeed * (0.85f + FMath::FRand() * 0.3f)));
 	}
 
 	Pickup->Destroy();
@@ -161,7 +193,7 @@ void AHP_LootSubsystem::Sweep()
 	int32 Converted = 0;
 	for (AFGItemPickup* Pickup : ToConvert)
 	{
-		if (ConvertPickup(Pickup))
+		if (ConvertPickup(Pickup, /*bFromSpawnHook=*/false))
 		{
 			++Converted;
 		}

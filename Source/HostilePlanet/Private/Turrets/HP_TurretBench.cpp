@@ -226,7 +226,8 @@ void AHP_TurretBench::OpenCsv()
 	// differentes se ressemblent trop dans le CSV pour qu'on s'en souvienne.
 	const FString Header = TEXT("t_s;vague;mode;tourelles;vivants;num;vis;inst;van;cadavres;")
 		TEXT("movers;rayon_m;densite_100m2;nocollide;directmove;tirs;kills;")
-		TEXT("scan_ms;los_ms;fire_ms;index_ms;score_ms;cibles;dirtick_ms;steer_ms;boids_ms;agents;")
+		TEXT("scan_ms;los_ms;fire_ms;index_ms;score_ms;cibles;dirtick_ms;spawnq_ms;corpses_ms;")
+		TEXT("window_ms;sync_ms;growth_ms;pendings;steer_ms;boids_ms;agents;")
 		TEXT("frames;frame_ms;fps;residu_ms\n");
 	FFileHelper::SaveStringToFile(Header, *CsvPath);
 
@@ -235,6 +236,11 @@ void AHP_TurretBench::OpenCsv()
 	CsvLastDirTickSec = 0.0;
 	CsvLastSteerSec = 0.0;
 	CsvLastBoidsSec = 0.0;
+	CsvLastSpawnQueueSec = 0.0;
+	CsvLastCorpseSec = 0.0;
+	CsvLastWindowSec = 0.0;
+	CsvLastSyncSec = 0.0;
+	CsvLastGrowthSec = 0.0;
 	CsvLastBoidsAgents = 0;
 	CsvLastKills = 0;
 	NextCsvAt = CsvStartTime + 1.0;
@@ -288,6 +294,21 @@ void AHP_TurretBench::WriteCsvRow()
 	// d'itération pure côté tourelle — c'est ce chiffre-là qui doit être devenu négligeable.
 	const double IndexMs = (Now.IndexSec - CsvLast.IndexSec) * 1000.0;
 	const double ScoreMs = (Now.QuerySec - CsvLast.QuerySec) * 1000.0;
+
+	// Ventilation du director. `spawnq` et `corpses` sont DES PARTS de `dirtick` ; `window`,
+	// `sync` et `growth` tournent sur timers, donc s'AJOUTENT à dirtick — le coût director complet
+	// est dirtick + window + sync + growth.
+	const double SpawnQueueMs = (Perf.SpawnQueueSec - CsvLastSpawnQueueSec) * 1000.0;
+	const double CorpsesMs = (Perf.CorpseSec - CsvLastCorpseSec) * 1000.0;
+	const double WindowMs = (Perf.WindowSec - CsvLastWindowSec) * 1000.0;
+	const double SyncMs = (Perf.SyncSec - CsvLastSyncSec) * 1000.0;
+	const double GrowthMs = (Perf.GrowthSec - CsvLastGrowthSec) * 1000.0;
+
+	int32 Pendings = 0;
+	if (const AHP_FaunaDirector* FaunaForQueue = AHP_FaunaDirector::Get(this))
+	{
+		Pendings = FaunaForQueue->GetPendingSpawnCount();
+	}
 	const double DirTickMs = (Perf.TickSec - CsvLastDirTickSec) * 1000.0;
 	const double SteerMs = (Perf.SteerSec - CsvLastSteerSec) * 1000.0;
 	const double BoidsMs = (Perf.BoidsSec - CsvLastBoidsSec) * 1000.0;
@@ -296,12 +317,14 @@ void AHP_TurretBench::WriteCsvRow()
 	// Le résidu : ce que la seconde a coûté MOINS ce qu'on a mesuré nous-mêmes. C'est le moteur —
 	// mouvement, collision, rendu des acteurs. S'il domine, le coupable n'est ni les boids ni les
 	// tourelles : c'est l'application du mouvement (#83).
-	// `index_ms` entre dans le résidu : c'est du temps que le mod dépense, au même titre que le scan.
-	const double ResiduMs = (Seconds * 1000.0) - ScanMs - LosMs - FireMs - IndexMs - DirTickMs;
+	// `index_ms` entre dans le résidu : c'est du temps que le mod dépense, au même titre que le
+	// scan. Les postes sur timers (window/sync/growth) aussi — ils n'étaient PAS dans dirtick.
+	const double ResiduMs = (Seconds * 1000.0) - ScanMs - LosMs - FireMs - IndexMs - DirTickMs
+		- WindowMs - SyncMs - GrowthMs;
 
 	const FString Row = FString::Printf(
 		TEXT("%.1f;%d;%s;%d;%d;%d;%d;%d;%d;%d;%d;%.1f;%.2f;%d;%d;%llu;%d;")
-		TEXT("%.3f;%.3f;%.3f;%.3f;%.3f;%d;%.3f;%.3f;%.3f;%llu;%llu;%.2f;%.1f;%.1f\n"),
+		TEXT("%.3f;%.3f;%.3f;%.3f;%.3f;%d;%.3f;%.3f;%.3f;%.3f;%.3f;%.3f;%d;%.3f;%.3f;%llu;%llu;%.2f;%.1f;%.1f\n"),
 		Now.WorldTime - CsvStartTime,
 		CurrentWave,
 		bAssaultMode ? TEXT("assault") : TEXT("poches"),
@@ -309,7 +332,8 @@ void AHP_TurretBench::WriteCsvRow()
 		AliveCache, Numeric, Visual, Instantiated, Vanilla,
 		Corpses, Movers, RadiusCm / 100.f, Density, bNoCollide ? 1 : 0, bDirectMove ? 1 : 0,
 		Now.Shots, Kills,
-		ScanMs, LosMs, FireMs, IndexMs, ScoreMs, Now.Candidates, DirTickMs, SteerMs, BoidsMs,
+		ScanMs, LosMs, FireMs, IndexMs, ScoreMs, Now.Candidates,
+		DirTickMs, SpawnQueueMs, CorpsesMs, WindowMs, SyncMs, GrowthMs, Pendings, SteerMs, BoidsMs,
 		Perf.BoidsAgents - CsvLastBoidsAgents,
 		Frames, FrameMs,
 		static_cast<double>(Frames) / Seconds,
@@ -322,6 +346,11 @@ void AHP_TurretBench::WriteCsvRow()
 	CsvLastDirTickSec = Perf.TickSec;
 	CsvLastSteerSec = Perf.SteerSec;
 	CsvLastBoidsSec = Perf.BoidsSec;
+	CsvLastSpawnQueueSec = Perf.SpawnQueueSec;
+	CsvLastCorpseSec = Perf.CorpseSec;
+	CsvLastWindowSec = Perf.WindowSec;
+	CsvLastSyncSec = Perf.SyncSec;
+	CsvLastGrowthSec = Perf.GrowthSec;
 	CsvLastBoidsAgents = Perf.BoidsAgents;
 	CsvLastKills = Kills;
 }

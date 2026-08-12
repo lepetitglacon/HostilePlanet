@@ -22,12 +22,16 @@
  * (le détacher arracherait la viande des corps).
  *
  * LE DÉCLENCHEUR EST UN VRAI HOOK (demande du 2026-08-12) : `UWorld::AddOnActorSpawnedHandler`
- * nous appelle à CHAQUE spawn d'acteur — on filtre les pickups et on convertit un quart de
- * seconde plus tard (le temps que le jeu finisse d'initialiser le pickup et, pour la viande de
- * cadavre, de l'attacher au corps — l'attache est notre signal d'exclusion). Un acteur SPAWNÉ
- * est runtime par définition : les baies/limaces placées dans la carte ne passent jamais par
- * là. Le balayage lent, lui, reste comme FILET (un hook raté ne coûte qu'un délai) et porte
- * les hitbox fantômes.
+ * nous appelle PENDANT le spawn, avant le premier rendu. Le pickup vanilla y est CACHÉ
+ * immédiatement — il n'apparaît jamais à l'écran, l'équivalent observable d'une annulation.
+ * (La vraie annulation façon hooks de spawners #69 est impossible ici : le drop naît dans
+ * `SpawnDeathItem`, un event BLUEPRINT — pas de fonction native à intercepter, et son
+ * implémentation est invérifiable dans les assets placeholders.) La conversion se fait au
+ * TICK SUIVANT — l'attache de la viande de cadavre a lieu dans le même appel de spawn ; un
+ * pickup attaché est alors ré-affiché tel quel, un pickup au sol est remplacé par le nôtre,
+ * ÉJECTÉ EN FONTAINE depuis le corps. Un acteur spawné est runtime par définition : les
+ * baies/limaces placées dans la carte ne passent jamais par là. Le balayage lent reste comme
+ * FILET (pickups nés avant nous) et porte les hitbox fantômes.
  *
  * S'Y AJOUTENT :
  * - **`SpawnLootFountain(position, table)`** : la brique multi-drops des boss (#92) et des
@@ -48,10 +52,6 @@ public:
 	UPROPERTY(EditDefaultsOnly, Category = "HostilePlanet|Loot")
 	float SweepPeriod = 5.f;
 
-	/** Délai (s) entre le spawn vu par le hook et la conversion — laisse le jeu initialiser le
-	 *  pickup et attacher la viande de cadavre à son corps (notre signal d'exclusion). */
-	UPROPERTY(EditDefaultsOnly, Category = "HostilePlanet|Loot")
-	float ConvertDelay = 0.25f;
 
 	/** Vitesse verticale de la fontaine (cm/s), avec sa dispersion horizontale. */
 	UPROPERTY(EditDefaultsOnly, Category = "HostilePlanet|Loot")
@@ -60,9 +60,6 @@ public:
 	UPROPERTY(EditDefaultsOnly, Category = "HostilePlanet|Loot")
 	float FountainSideSpeed = 220.f;
 
-	/** Le petit bond d'un pickup converti — assez pour se voir, pas assez pour partir loin. */
-	UPROPERTY(EditDefaultsOnly, Category = "HostilePlanet|Loot")
-	float ConvertPopSpeed = 200.f;
 
 	/**
 	 * Crache le butin de la table à cette position, en fontaine.
@@ -75,14 +72,16 @@ protected:
 	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 
 private:
-	/** Le hook : chaque acteur spawné passe ici ; les pickups partent en file de conversion. */
+	/** Le hook : chaque acteur spawné passe ici ; un pickup vanilla est caché sur-le-champ
+	 *  (jamais rendu) et part en file de conversion pour le tick suivant. */
 	void OnActorSpawned(AActor* SpawnedActor);
 
-	/** Vide la file : convertit ce qui est encore là, posé, ni attaché ni aspiré. */
+	/** Le tick suivant : attaché → ré-affiché tel quel ; au sol → remplacé et éjecté en fontaine. */
 	void ProcessPendingConversions();
 
-	/** Convertit UN pickup vanilla en AHP_LootPickup (même stack, petit bond). */
-	bool ConvertPickup(class AFGItemPickup* Pickup);
+	/** Convertit UN pickup vanilla en AHP_LootPickup. bFromSpawnHook : le caché-par-nous est
+	 *  convertible (sinon « caché » veut dire « en cours d'aspiration », et on n'y touche pas). */
+	bool ConvertPickup(class AFGItemPickup* Pickup, bool bFromSpawnHook);
 
 	/** Le filet : hitbox fantômes + conversions que le hook aurait ratées. */
 	void Sweep();

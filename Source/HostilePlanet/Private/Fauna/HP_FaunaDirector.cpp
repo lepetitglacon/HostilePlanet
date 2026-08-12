@@ -1267,6 +1267,8 @@ int32 AHP_FaunaDirector::ClearCorpses()
 
 void AHP_FaunaDirector::CorpseSweep()
 {
+	FHP_ScopedPerfTimer PerfTimer(PerfCounters.CorpseSec);
+
 	UWorld* World = GetWorld();
 	if (!World || CorpseLifetimeS <= 0.f)
 	{
@@ -1610,6 +1612,8 @@ void AHP_FaunaDirector::EnsureGroupForSpawner(AFGCreatureSpawner* Spawner)
 
 void AHP_FaunaDirector::GrowthTick()
 {
+	FHP_ScopedPerfTimer PerfTimer(PerfCounters.GrowthSec);
+
 	// Période FIXE du timer plutôt que le temps réel : une naissance toutes les ~45 s n'a pas
 	// besoin de mieux, et ça évite de garder une « dernière visite » par groupe.
 	constexpr float TickPeriod = 1.f;
@@ -3465,6 +3469,8 @@ void AHP_FaunaDirector::GetPlayerPositions(TArray<FVector>& OutPositions) const
 
 void AHP_FaunaDirector::EvaluateWindows()
 {
+	FHP_ScopedPerfTimer PerfTimer(PerfCounters.WindowSec);
+
 	UWorld* World = GetWorld();
 	if (!World)
 	{
@@ -3721,6 +3727,8 @@ void AHP_FaunaDirector::EvaluateWindows()
 
 void AHP_FaunaDirector::ProcessSpawnQueue()
 {
+	FHP_ScopedPerfTimer PerfTimer(PerfCounters.SpawnQueueSec);
+
 	int32 Budget = FMath::Max(SpawnsPerFrame, 1);
 	while (Budget > 0 && PendingSpawns.Num() > 0)
 	{
@@ -4183,6 +4191,8 @@ void AHP_FaunaDirector::OnInstancedMobDestroyed(AActor* DestroyedActor)
 
 void AHP_FaunaDirector::SyncInstancedTick()
 {
+	FHP_ScopedPerfTimer PerfTimer(PerfCounters.SyncSec);
+
 	for (TPair<FName, FHP_CreatureGroup>& Pair : Groups)
 	{
 		FHP_CreatureGroup& Group = Pair.Value;

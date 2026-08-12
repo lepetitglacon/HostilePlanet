@@ -362,6 +362,9 @@ public:
 	/** Mobs numériques tués par la défense depuis le début de la partie (diagnostic). */
 	int32 GetNumericKillCount() const { return NumericKills; }
 
+	/** Taille de la file d'instanciation — le chiffre qui trahit une spirale de spawns ratés. */
+	int32 GetPendingSpawnCount() const { return PendingSpawns.Num(); }
+
 	/** Lignes de `/fauna groups` : les premiers groupes, puis le total. */
 	TArray<FString> GetGroupReport(int32 MaxGroups = 12) const;
 
@@ -449,6 +452,17 @@ public:
 		 */
 		double MotionSec = 0.0;
 		uint64 MotionSteps = 0;
+
+		// --- Ventilation du coût director (enquête dirtick, 2026-08-12) -------------------
+		// Les deux premiers vivent DANS TickSec (le Tick les appelle), les trois suivants sur
+		// TIMERS — donc HORS TickSec : la colonne dirtick du banc sous-estimait le director tant
+		// qu'ils n'étaient pas comptés à part.
+
+		double SpawnQueueSec = 0.0; // ProcessSpawnQueue (dans le Tick) — suspect n°1 : les spawns RATÉS ne consomment pas le budget
+		double CorpseSec = 0.0;     // CorpseSweep (dans le Tick, throttlé 1 Hz)
+		double WindowSec = 0.0;     // EvaluateWindows (timer 2 Hz)
+		double SyncSec = 0.0;       // SyncInstancedTick (timer 1 Hz)
+		double GrowthSec = 0.0;     // GrowthTick (timer 1 Hz)
 	};
 
 	/** Coût réel (ms) d'un mob Visual par frame, mesuré. 0 si rien n'a encore bougé en direct. */

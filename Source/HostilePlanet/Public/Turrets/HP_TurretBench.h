@@ -212,6 +212,14 @@ private:
 	double CsvLastDirTickSec = 0.0;
 	double CsvLastSteerSec = 0.0;
 	double CsvLastBoidsSec = 0.0;
+	// Ventilation du director (enquête dirtick 2026-08-12) : spawnq et corpses vivent DANS dirtick,
+	// window/sync/growth sont sur timers donc HORS dirtick — sans eux le CSV sous-estimait le
+	// director entier.
+	double CsvLastSpawnQueueSec = 0.0;
+	double CsvLastCorpseSec = 0.0;
+	double CsvLastWindowSec = 0.0;
+	double CsvLastSyncSec = 0.0;
+	double CsvLastGrowthSec = 0.0;
 	uint64 CsvLastBoidsAgents = 0;
 	int32 CsvLastKills = 0;
 	double CsvStartTime = 0.0;

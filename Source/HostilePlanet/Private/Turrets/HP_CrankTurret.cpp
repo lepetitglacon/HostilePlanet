@@ -207,6 +207,28 @@ void AHP_CrankTurret::PostInitializeComponents()
 	mCameraComponent = Camera;
 }
 
+void AHP_CrankTurret::CalcCamera(float DeltaTime, FMinimalViewInfo& OutResult)
+{
+	// ON DÉCIDE NOUS-MÊMES DE LA VUE.
+	//
+	// `AFGDriveablePawn::CalcCamera` est surchargée par le jeu et ne trouve pas notre caméra : elle
+	// retombe sur le point de vue par défaut du pawn, c'est-à-dire l'ORIGINE DE L'ACTEUR — donc dans
+	// le sol, sans recul ni orbite. Trois tentatives pour entrer dans son système (déclarer les
+	// composants, le socket du bras, l'assignation sur l'instance) n'y ont rien changé, et son
+	// implémentation n'est pas lisible depuis les headers.
+	//
+	// Cette fonction EST le point de décision de la caméra : la surcharger est déterministe, se lit
+	// en trois lignes, et ne dépend d'aucune supposition sur le code du jeu. Si un jour on veut la
+	// bascule 1ʳᵉ/3ᵉ personne des véhicules (`IA_Vehicles_ToggleCamera`), c'est ici qu'elle vivra.
+	if (Camera)
+	{
+		Camera->GetCameraView(DeltaTime, OutResult);
+		return;
+	}
+
+	Super::CalcCamera(DeltaTime, OutResult);
+}
+
 void AHP_CrankTurret::AttachDriver(AFGCharacterPlayer* Driver)
 {
 	Super::AttachDriver(Driver);

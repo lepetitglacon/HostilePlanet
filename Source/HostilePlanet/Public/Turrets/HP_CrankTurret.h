@@ -109,6 +109,12 @@ protected:
 
 	/** Repose le pilote sur le siège : sans socket squelettique, la base l'attache au niveau du sol. */
 	virtual void AttachDriver(class AFGCharacterPlayer* Driver) override;
+
+	/**
+	 * LE point de décision de la caméra. On le surcharge parce que l'implémentation du jeu ne
+	 * trouve pas la nôtre et retombe sur l'origine de l'acteur — vue dans le sol, sans orbite.
+	 */
+	virtual void CalcCamera(float DeltaTime, struct FMinimalViewInfo& OutResult) override;
 	virtual void Tick(float DeltaTime) override;
 
 	// Begin AFGDriveablePawn

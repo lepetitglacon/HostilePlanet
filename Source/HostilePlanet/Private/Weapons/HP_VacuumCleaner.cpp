@@ -161,13 +161,14 @@ void AHP_VacuumCleaner::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
 	GetWorldTimerManager().ClearTimer(SuctionTimerHandle);
 
-	// Ne jamais laisser un loot en vol sans pilote : ce qui volait est reposé, collision rendue,
-	// mesh de vol retiré.
+	// Ne jamais laisser un loot en vol sans pilote : ce qui volait est ré-affiché sur place,
+	// collision rendue, mesh de vol retiré.
 	for (AFGItemPickup* Pickup : AttractedPickups)
 	{
 		if (IsValid(Pickup))
 		{
 			RemoveFlightVisual(Pickup);
+			Pickup->SetActorHiddenInGame(false);
 			Pickup->SetActorEnableCollision(true);
 		}
 	}
@@ -275,37 +276,30 @@ void AHP_VacuumCleaner::CollectPulse()
 
 void AHP_VacuumCleaner::StartAttracting(AFGItemPickup* Pickup)
 {
-	// Le loot d'un cadavre est ATTACHÉ au corps (FGAttachedLootComponent) : on le libère d'abord,
-	// sinon le déplacer tirerait le ragdoll avec lui.
-	if (Pickup->GetAttachParentActor())
-	{
-		Pickup->DetachFromActor(FDetachmentTransformRules::KeepWorldTransform);
-	}
-
-	// Plus de physique ni de collision pendant le vol : c'est NOUS qui pilotons la trajectoire,
-	// et un loot en vol ne doit ni pousser le joueur ni accrocher un mur.
-	if (UPrimitiveComponent* Root = Cast<UPrimitiveComponent>(Pickup->GetRootComponent()))
-	{
-		Root->SetSimulatePhysics(false);
-	}
+	// LE PICKUP NE BOUGE PAS — leçon du premier essai : déplacer l'acteur du jeu ne marche pas
+	// (racine en mobilité Static, attaches variables selon la créature) et le mesh visible restait
+	// planté au sol. On inverse : le pickup est CACHÉ sur place, et c'est un mesh À NOUS, porté
+	// par l'outil en coordonnées monde, qui fait le vol. L'encaissement réel attend l'arrivée du
+	// visuel — si l'inventaire est plein à ce moment-là, le pickup est simplement ré-affiché.
+	Pickup->SetActorHiddenInGame(true);
 	Pickup->SetActorEnableCollision(false);
 
-	// CE QUI VOLE DOIT SE VOIR. Le pickup d'un cadavre n'a souvent aucun mesh à lui — ce qu'on
-	// voit au sol, c'est le corps, qui reste. On greffe donc au pickup le mesh MONDE de son item
-	// (celui des tapis/du sol) pour la durée du vol ; il part avec l'acteur puisque attaché à
-	// sa racine.
-	if (UStaticMesh* ItemMesh = UFGItemDescriptor::GetItemMesh(Pickup->GetPickupItemClass()))
+	UStaticMesh* ItemMesh = UFGItemDescriptor::GetItemMesh(Pickup->GetPickupItemClass());
+	UStaticMeshComponent* Visual = NewObject<UStaticMeshComponent>(this);
+	if (ItemMesh)
 	{
-		UStaticMeshComponent* Visual = NewObject<UStaticMeshComponent>(Pickup, TEXT("HP_VacuumFlightVisual"));
 		Visual->SetStaticMesh(ItemMesh);
-		Visual->SetMobility(EComponentMobility::Movable);
-		Visual->SetCollisionEnabled(ECollisionEnabled::NoCollision);
-		Visual->SetGenerateOverlapEvents(false);
-		Visual->AttachToComponent(Pickup->GetRootComponent(), FAttachmentTransformRules::KeepRelativeTransform);
-		Visual->SetRelativeLocation(FVector(0.f, 0.f, 15.f)); // au-dessus du sol, pas dedans
-		Visual->RegisterComponent();
-		FlightVisuals.Add(Pickup, Visual);
 	}
+	Visual->SetMobility(EComponentMobility::Movable);
+	Visual->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	Visual->SetGenerateOverlapEvents(false);
+	Visual->SetUsingAbsoluteLocation(true);
+	Visual->SetUsingAbsoluteRotation(true);
+	Visual->SetUsingAbsoluteScale(true);
+	Visual->SetupAttachment(GetRootComponent());
+	Visual->RegisterComponent();
+	Visual->SetWorldLocation(Pickup->GetActorLocation() + FVector(0.f, 0.f, 25.f));
+	FlightVisuals.Add(Pickup, Visual);
 
 	AttractedPickups.Add(Pickup);
 }
@@ -346,11 +340,25 @@ void AHP_VacuumCleaner::Tick(float DeltaSeconds)
 		AFGItemPickup* Pickup = AttractedPickups[Index];
 		if (!IsValid(Pickup) || Pickup->IsPickedUp())
 		{
+			if (Pickup)
+			{
+				RemoveFlightVisual(Pickup);
+			}
 			AttractedPickups.RemoveAtSwap(Index);
 			continue;
 		}
 
-		const FVector Location = Pickup->GetActorLocation();
+		// C'est le VISUEL qui vole — le pickup, lui, reste caché sur place jusqu'au verdict.
+		TObjectPtr<UStaticMeshComponent>* VisualPtr = FlightVisuals.Find(Pickup);
+		UStaticMeshComponent* Visual = VisualPtr ? VisualPtr->Get() : nullptr;
+		if (!IsValid(Visual))
+		{
+			AttractedPickups.RemoveAtSwap(Index);
+			FinishAttracting(Pickup); // pas de visuel = encaissement immédiat, on ne bloque pas le loot
+			continue;
+		}
+
+		const FVector Location = Visual->GetComponentLocation();
 		const float Distance = FVector::Dist(Location, Target);
 
 		if (Distance <= CollectDistance)
@@ -361,20 +369,12 @@ void AHP_VacuumCleaner::Tick(float DeltaSeconds)
 		}
 
 		// Accélère en approchant (jusqu'à ×3 au contact) : l'aspiration « avale », elle ne
-		// traîne pas le loot à vitesse constante.
+		// traîne pas le loot à vitesse constante. La rotation différencie « aspiré » de « traîné ».
 		const float Closeness = 1.f - FMath::Clamp(Distance / FMath::Max(SuctionRadius, 1.f), 0.f, 1.f);
 		const float Speed = AttractSpeed * (1.f + 2.f * Closeness);
 		const float Step = FMath::Min(Speed * DeltaSeconds, Distance);
-		Pickup->SetActorLocation(Location + (Target - Location).GetSafeNormal() * Step);
-
-		// Le mesh de vol tourne sur lui-même : c'est ce qui différencie « aspiré » de « traîné ».
-		if (TObjectPtr<UStaticMeshComponent>* Visual = FlightVisuals.Find(Pickup))
-		{
-			if (IsValid(*Visual))
-			{
-				(*Visual)->AddLocalRotation(FRotator(0.f, 360.f * DeltaSeconds, 0.f));
-			}
-		}
+		Visual->SetWorldLocation(Location + (Target - Location).GetSafeNormal() * Step);
+		Visual->AddWorldRotation(FRotator(0.f, 360.f * DeltaSeconds, 0.f));
 	}
 }
 
@@ -393,9 +393,10 @@ void AHP_VacuumCleaner::FinishAttracting(AFGItemPickup* Pickup)
 
 	if (Added <= 0)
 	{
-		// INVENTAIRE PLEIN : le loot est REPOSÉ là où il est arrivé, collision rendue. Rien n'est
-		// détruit en silence.
+		// INVENTAIRE PLEIN : le pickup n'a jamais bougé — on le RÉ-AFFICHE là où il était,
+		// collision rendue. Rien n'est détruit en silence.
 		RemoveFlightVisual(Pickup);
+		Pickup->SetActorHiddenInGame(false);
 		Pickup->SetActorEnableCollision(true);
 		if (!bLoggedFullThisHold)
 		{
@@ -407,18 +408,19 @@ void AHP_VacuumCleaner::FinishAttracting(AFGItemPickup* Pickup)
 
 	Pickup->Multicast_PlayPickupEffect(); // le retour visuel du ramassage vanilla
 
+	RemoveFlightVisual(Pickup);
+
 	if (Added >= Stack.NumItems)
 	{
-		FlightVisuals.Remove(Pickup); // le composant greffé meurt avec l'acteur
 		Pickup->Destroy();
 	}
 	else
 	{
-		// Partiellement encaissé : le reste demeure dans le pickup, reposé au sol.
-		RemoveFlightVisual(Pickup);
+		// Partiellement encaissé : le reste demeure dans le pickup, ré-affiché là où il était.
 		FInventoryStack Remaining = Stack;
 		Remaining.NumItems -= Added;
 		Pickup->SetPickupItems_Direct(Remaining);
+		Pickup->SetActorHiddenInGame(false);
 		Pickup->SetActorEnableCollision(true);
 	}
 }

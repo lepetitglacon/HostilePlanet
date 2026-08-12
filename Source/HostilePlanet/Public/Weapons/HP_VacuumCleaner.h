@@ -27,9 +27,11 @@ class UStaticMeshComponent;
  * INVENTAIRE PLEIN : `AddStack(..., allowPartialAdd)` ne prend que ce qui rentre ; le surplus est
  * REPOSÉ au sol, collision rendue — rien n'est détruit en silence (exigence de la card #87).
  *
- * LE VOL SE VOIT : le pickup d'un cadavre n'a souvent AUCUN mesh à lui (ce qu'on voit au sol,
- * c'est le corps). On greffe donc au pickup, pour la durée du vol, le mesh monde de son item
- * (`UFGItemDescriptor::GetItemMesh`) — c'est LUI qui file vers le joueur en tournant.
+ * LE VOL SE VOIT — ET LE PICKUP NE BOUGE PAS. Déplacer l'acteur du jeu ne marche pas (racine
+ * Static, attaches variables) : le pickup est donc CACHÉ sur place, et c'est un mesh à NOUS
+ * (le mesh monde de l'item, `UFGItemDescriptor::GetItemMesh`, porté par l'outil en coordonnées
+ * absolues) qui vole vers le joueur en tournant. L'encaissement réel attend l'arrivée du visuel ;
+ * inventaire plein = le pickup est simplement ré-affiché là où il a toujours été.
  *
  * (La suppression des hitbox du loot, elle, est un besoin séparé : voir AHP_LootGhostSubsystem,
  * toujours actif, vacuum équipé ou pas.)

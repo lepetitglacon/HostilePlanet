@@ -17,17 +17,117 @@ void AHP_LootSubsystem::BeginPlay()
 	Super::BeginPlay();
 
 	// Serveur uniquement : collision, inventaires et spawns font autorité là-bas.
-	if (HasAuthority())
+	if (!HasAuthority())
 	{
-		GetWorldTimerManager().SetTimer(SweepTimerHandle, this, &AHP_LootSubsystem::Sweep, SweepPeriod, /*bLoop=*/true);
-		UE_LOG(LogHPLoot, Log, TEXT("[HP] Loot : subsystem pret (conversion + hitbox fantomes toutes les %.1f s)."), SweepPeriod);
+		return;
 	}
+
+	UWorld* World = GetWorld();
+	if (!World)
+	{
+		return;
+	}
+
+	// LE HOOK : appelé à chaque spawn d'acteur du monde. Le filtre est trivial (un IsA), et un
+	// acteur SPAWNÉ est runtime par définition — les placés dans la carte ne passent jamais ici.
+	ActorSpawnedHandle = World->AddOnActorSpawnedHandler(
+		FOnActorSpawned::FDelegate::CreateUObject(this, &AHP_LootSubsystem::OnActorSpawned));
+
+	// Le filet : hitbox fantômes + tout ce que le hook aurait raté (pickups d'avant nous, cas tordus).
+	World->GetTimerManager().SetTimer(SweepTimerHandle, this, &AHP_LootSubsystem::Sweep, SweepPeriod, /*bLoop=*/true);
+
+	UE_LOG(LogHPLoot, Log, TEXT("[HP] Loot : subsystem pret (hook de spawn + filet toutes les %.1f s)."), SweepPeriod);
 }
 
 void AHP_LootSubsystem::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
-	GetWorldTimerManager().ClearTimer(SweepTimerHandle);
+	if (UWorld* World = GetWorld())
+	{
+		World->RemoveOnActorSpawnedHandler(ActorSpawnedHandle);
+		World->GetTimerManager().ClearTimer(SweepTimerHandle);
+		World->GetTimerManager().ClearTimer(ConvertTimerHandle);
+	}
 	Super::EndPlay(EndPlayReason);
+}
+
+void AHP_LootSubsystem::OnActorSpawned(AActor* SpawnedActor)
+{
+	AFGItemPickup* Pickup = Cast<AFGItemPickup>(SpawnedActor);
+	if (!Pickup || Pickup->IsA<AHP_LootPickup>())
+	{
+		return;
+	}
+
+	// CONVERSION DIFFÉRÉE, pas immédiate : au moment du hook, l'acteur est en plein spawn — son
+	// stack n'est pas forcément posé, et la viande de cadavre n'est pas encore attachée au corps
+	// (l'attache est notre signal d'exclusion). Un quart de seconde règle les deux.
+	PendingConversions.Add(Pickup);
+	GetWorldTimerManager().SetTimer(ConvertTimerHandle, this, &AHP_LootSubsystem::ProcessPendingConversions,
+		ConvertDelay, /*bLoop=*/false);
+}
+
+void AHP_LootSubsystem::ProcessPendingConversions()
+{
+	// Copie déplacée : convertir spawne des acteurs, et le hook pourrait ré-remplir la file
+	// pendant qu'on la parcourt — on travaille sur le lot figé, la file repart vide.
+	TArray<TWeakObjectPtr<AFGItemPickup>> Batch = MoveTemp(PendingConversions);
+	PendingConversions.Reset();
+
+	int32 Converted = 0;
+	for (const TWeakObjectPtr<AFGItemPickup>& Weak : Batch)
+	{
+		AFGItemPickup* Pickup = Weak.Get();
+		if (Pickup && ConvertPickup(Pickup))
+		{
+			++Converted;
+		}
+	}
+
+	if (Converted > 0)
+	{
+		UE_LOG(LogHPLoot, Log, TEXT("[HP] Loot : %d drop(s) vanilla converti(s) en HP_LootPickup (hook)."), Converted);
+	}
+}
+
+bool AHP_LootSubsystem::ConvertPickup(AFGItemPickup* Pickup)
+{
+	UWorld* World = GetWorld();
+	if (!World || !IsValid(Pickup) ||
+		Pickup->IsA<AHP_LootPickup>() ||   // déjà à nous
+		Pickup->IsPickedUp() ||             // vidé, en cours de ramassage
+		Pickup->IsHidden() ||               // en cours d'aspiration par le vacuum
+		Pickup->GetAttachParentActor())     // viande ATTACHÉE à un cadavre : on ne l'arrache pas
+	{
+		return false;
+	}
+
+	const FInventoryStack Stack = Pickup->GetPickupItems();
+	if (!Stack.HasItems())
+	{
+		return false;
+	}
+
+	// Le helper vanilla avec NOTRE classe : il fait l'inventaire, le mesh et la sauvegarde.
+	// Même stack, même endroit — puis un petit bond, pour que la conversion se VOIE.
+	AFGItemPickup_Spawnable* Spawned = AFGItemPickup_Spawnable::CreateItemDrop(
+		World, Stack, Pickup->GetActorLocation() + FVector(0.f, 0.f, 15.f),
+		FRotator(0.f, FMath::FRand() * 360.f, 0.f), AHP_LootPickup::StaticClass());
+	if (!Spawned)
+	{
+		return false; // l'original n'est PAS détruit : le loot vanilla reste, rien n'est perdu
+	}
+
+	if (AHP_LootPickup* LootPickup = Cast<AHP_LootPickup>(Spawned))
+	{
+		const float Angle = FMath::FRand() * 2.f * PI;
+		LootPickup->Launch(FVector(
+			FMath::Cos(Angle) * ConvertPopSpeed * 0.5f,
+			FMath::Sin(Angle) * ConvertPopSpeed * 0.5f,
+			ConvertPopSpeed));
+	}
+
+	Pickup->Destroy();
+	return true;
 }
 
 void AHP_LootSubsystem::Sweep()
@@ -49,19 +149,10 @@ void AHP_LootSubsystem::Sweep()
 			continue; // placé dans la carte (baies, limaces, minerai) : jamais touché
 		}
 
-		// --- Hitbox fantômes, pour TOUT loot runtime (les nôtres compris) ---
+		// Hitbox fantômes, pour TOUT loot runtime (les nôtres compris).
 		if (UPrimitiveComponent* Root = Cast<UPrimitiveComponent>(Pickup->GetRootComponent()))
 		{
 			Root->SetCollisionResponseToChannel(ECC_Pawn, ECR_Ignore);
-		}
-
-		// --- Candidats à la conversion : les drops VANILLA posés au sol ---
-		if (Pickup->IsA<AHP_LootPickup>() ||       // déjà à nous
-			Pickup->IsPickedUp() ||                 // vidé, en cours de ramassage
-			Pickup->IsHidden() ||                   // en cours d'aspiration par le vacuum
-			Pickup->GetAttachParentActor())         // viande ATTACHÉE à un cadavre : on ne l'arrache pas
-		{
-			continue;
 		}
 
 		ToConvert.Add(Pickup);
@@ -70,38 +161,15 @@ void AHP_LootSubsystem::Sweep()
 	int32 Converted = 0;
 	for (AFGItemPickup* Pickup : ToConvert)
 	{
-		const FInventoryStack Stack = Pickup->GetPickupItems();
-		if (!Stack.HasItems())
+		if (ConvertPickup(Pickup))
 		{
-			continue;
+			++Converted;
 		}
-
-		// Le helper vanilla avec NOTRE classe : il fait l'inventaire, le mesh et la sauvegarde.
-		// Même stack, même endroit — puis un petit bond, pour que la conversion se VOIE.
-		AFGItemPickup_Spawnable* Spawned = AFGItemPickup_Spawnable::CreateItemDrop(
-			World, Stack, Pickup->GetActorLocation() + FVector(0.f, 0.f, 15.f),
-			FRotator(0.f, FMath::FRand() * 360.f, 0.f), AHP_LootPickup::StaticClass());
-		if (!Spawned)
-		{
-			continue; // on n'a PAS détruit l'original : le loot vanilla reste, rien n'est perdu
-		}
-
-		if (AHP_LootPickup* LootPickup = Cast<AHP_LootPickup>(Spawned))
-		{
-			const float Angle = FMath::FRand() * 2.f * PI;
-			LootPickup->Launch(FVector(
-				FMath::Cos(Angle) * ConvertPopSpeed * 0.5f,
-				FMath::Sin(Angle) * ConvertPopSpeed * 0.5f,
-				ConvertPopSpeed));
-		}
-
-		Pickup->Destroy();
-		++Converted;
 	}
 
 	if (Converted > 0)
 	{
-		UE_LOG(LogHPLoot, Log, TEXT("[HP] Loot : %d drop(s) vanilla converti(s) en HP_LootPickup."), Converted);
+		UE_LOG(LogHPLoot, Log, TEXT("[HP] Loot : %d drop(s) vanilla converti(s) en HP_LootPickup (filet)."), Converted);
 	}
 }
 

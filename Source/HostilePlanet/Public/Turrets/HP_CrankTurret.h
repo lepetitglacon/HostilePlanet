@@ -103,6 +103,12 @@ public:
 
 protected:
 	virtual void BeginPlay() override;
+
+	/** Déclare nos composants caméra au pawn — sur l'INSTANCE, jamais dans le constructeur. */
+	virtual void PostInitializeComponents() override;
+
+	/** Repose le pilote sur le siège : sans socket squelettique, la base l'attache au niveau du sol. */
+	virtual void AttachDriver(class AFGCharacterPlayer* Driver) override;
 	virtual void Tick(float DeltaTime) override;
 
 	// Begin AFGDriveablePawn
@@ -140,6 +146,10 @@ private:
 	/** Bascule en site (pitch) — d'où part le tir. */
 	UPROPERTY()
 	TObjectPtr<UStaticMeshComponent> BarrelMesh;
+
+	/** Où le pilote s'assoit. Remplace le socket de siège tant qu'il n'y a pas de mesh modélisé. */
+	UPROPERTY()
+	TObjectPtr<USceneComponent> SeatComponent;
 
 	UPROPERTY()
 	TObjectPtr<USpringArmComponent> CameraArm;

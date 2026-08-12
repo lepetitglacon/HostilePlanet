@@ -117,14 +117,15 @@ AHP_CrankTurret::AHP_CrankTurret()
 	Camera->SetupAttachment(CameraArm, USpringArmComponent::SocketName);
 	Camera->bUsePawnControlRotation = false; // c'est le BRAS qui tourne, pas la caméra sur elle-même.
 
-	// ⚠️ CRÉER UNE CAMÉRA NE SUFFIT PAS : IL FAUT LA DÉCLARER AU PAWN.
-	// `AFGDriveablePawn` tient ses PROPRES références (`mSpringArmComponent`, `mCameraComponent`) et
-	// c'est par elles que passe son `CalcCamera` — il ne cherche pas le composant caméra de l'acteur
-	// comme le ferait un pawn Unreal ordinaire. Sans ces deux lignes, notre caméra existe, elle est
-	// bien placée, elle est simplement JAMAIS UTILISÉE : la vue retombe sur l'origine de l'acteur,
-	// c'est-à-dire dans le sol, et pivote sur place.
-	mSpringArmComponent = CameraArm;
-	mCameraComponent = Camera;
+	// Le SIÈGE : un simple point dans l'espace, à la hauteur où le joueur doit être assis.
+	//
+	// Sans lui, `mShouldAttachDriver` attache le pilote à la RACINE, c'est-à-dire au niveau du sol —
+	// d'où le joueur enterré jusqu'à la taille. Les véhicules du jeu utilisent un socket de leur
+	// mesh squelettique (`mDriverSeatSocket`) ; le nôtre est vide tant qu'on n'a pas modélisé, donc
+	// on porte le point nous-mêmes et on surcharge `AttachDriver`.
+	SeatComponent = CreateDefaultSubobject<USceneComponent>(TEXT("Seat"));
+	SeatComponent->SetupAttachment(BaseMesh);
+	SeatComponent->SetRelativeLocation(FVector(-60.f, 0.f, 140.f)); // derrière la tourelle, en hauteur
 
 	// ---- Le magasin ----
 	AmmoInventory = CreateDefaultSubobject<UFGInventoryComponent>(TEXT("AmmoInventory"));
@@ -188,6 +189,35 @@ void AHP_CrankTurret::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutL
 	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
 
 	DOREPLIFETIME(AHP_CrankTurret, AmmoInventory);
+}
+
+void AHP_CrankTurret::PostInitializeComponents()
+{
+	Super::PostInitializeComponents();
+
+	// ⚠️ ICI, ET SURTOUT PAS DANS LE CONSTRUCTEUR.
+	//
+	// `mSpringArmComponent` et `mCameraComponent` sont des `TSoftObjectPtr` : ils retiennent un
+	// CHEMIN, pas un pointeur. Assignés au constructeur, ce chemin désigne les composants du CDO —
+	// l'objet modèle, qui n'est dans aucun monde — et pas ceux de la tourelle posée. Le jeu résout
+	// alors une caméra qui n'est pas la nôtre, et la vue retombe à l'origine de l'acteur.
+	//
+	// Sur l'INSTANCE, le chemin désigne les vrais composants. C'est ce que `CalcCamera` lira.
+	mSpringArmComponent = CameraArm;
+	mCameraComponent = Camera;
+}
+
+void AHP_CrankTurret::AttachDriver(AFGCharacterPlayer* Driver)
+{
+	Super::AttachDriver(Driver);
+
+	// Le jeu vient d'attacher le pilote à la racine (aucun `mDriverSeatSocket` : notre mesh
+	// squelettique est vide). On le repose sur le siège — sinon il est assis au niveau du sol,
+	// enterré jusqu'à la taille.
+	if (Driver && SeatComponent)
+	{
+		Driver->AttachToComponent(SeatComponent, FAttachmentTransformRules::SnapToTargetNotIncludingScale);
+	}
 }
 
 void AHP_CrankTurret::BeginPlay()

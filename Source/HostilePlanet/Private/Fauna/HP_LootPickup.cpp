@@ -1,7 +1,10 @@
 #include "Fauna/HP_LootPickup.h"
 
+#include "Components/PrimitiveComponent.h"
 #include "Components/SceneComponent.h"
 #include "Engine/World.h"
+
+DEFINE_LOG_CATEGORY_STATIC(LogHPLootPickup, Log, All);
 
 AHP_LootPickup::AHP_LootPickup()
 {
@@ -26,10 +29,23 @@ void AHP_LootPickup::PostInitializeComponents()
 
 void AHP_LootPickup::Launch(const FVector& InVelocity)
 {
+	// LA PHYSIQUE D'ABORD : le mesh d'un drop vanilla SIMULE (c'est ainsi qu'il culbute au sol).
+	// Un mesh simulé ignore les déplacements de la racine — c'est pour ça que la première
+	// fontaine était invisible : la racine volait, le visuel restait par terre. On coupe toute
+	// simulation AVANT le vol ; appelé dans la frame du spawn, rien n'a encore dérivé.
+	TInlineComponentArray<UPrimitiveComponent*> Primitives(this);
+	for (UPrimitiveComponent* Primitive : Primitives)
+	{
+		Primitive->SetSimulatePhysics(false);
+	}
+
 	FlightVelocity = InVelocity;
 	FlightSecondsLeft = 5.f;
 	bInFlight = true;
 	SetActorTickEnabled(true);
+
+	UE_LOG(LogHPLootPickup, Log, TEXT("[HP] Loot : decollage de %s a %s (v=%.0f/%.0f/%.0f, %d primitive(s) figee(s))."),
+		*GetName(), *GetActorLocation().ToCompactString(), InVelocity.X, InVelocity.Y, InVelocity.Z, Primitives.Num());
 }
 
 void AHP_LootPickup::Tick(float DeltaSeconds)
@@ -61,6 +77,8 @@ void AHP_LootPickup::Tick(float DeltaSeconds)
 		SetActorLocation(bHit ? Hit.Location + FVector(0.f, 0.f, 8.f) : End);
 		bInFlight = false;
 		SetActorTickEnabled(false);
+		UE_LOG(LogHPLootPickup, Log, TEXT("[HP] Loot : %s pose a %s (%s)."),
+			*GetName(), *GetActorLocation().ToCompactString(), bHit ? TEXT("contact") : TEXT("temps ecoule"));
 		return;
 	}
 

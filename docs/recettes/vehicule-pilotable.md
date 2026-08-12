@@ -61,18 +61,26 @@ protected:
 };
 ```
 
-Dans le constructeur, cinq blocs et **un seul est mortel s'il manque** :
+Dans le constructeur, cinq blocs — dont **deux mortels** (la racine et l'hologramme) :
 
 ```cpp
-// 1. Le corps. Un Pawn n'a pas de racine : on la crée.
+// 1. LA RACINE EXISTE DÉJÀ. AFGVehicle crée `mMesh` (sous-objet « VehicleMesh ») et en fait sa
+//    racine. On s'y ACCROCHE — on ne le recrée pas, on ne le remplace pas (piège n°2).
+USceneComponent* VehicleRoot = mMesh ? static_cast<USceneComponent*>(mMesh) : GetRootComponent();
+
 BaseMesh = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("BaseMesh"));
 BaseMesh->SetMobility(EComponentMobility::Movable);
-RootComponent = BaseMesh;
+BaseMesh->SetupAttachment(VehicleRoot);
 
-// 2. ⚠️ MORTEL SI ABSENT — voir « Les quatre pièges », piège n°1.
+// 2. ⚠️ MORTEL SI ABSENT — voir « Les pièges », piège n°1.
 mHologramClass = AFGVehicleHologram::StaticClass();
 
-// 3. La caméra 3ᵉ personne : c'est la raison d'être du chemin véhicule.
+// 3. Le pawn ne pivote PAS avec la souris (APawn a bUseControllerRotationYaw à true par défaut).
+bUseControllerRotationYaw = false;
+bUseControllerRotationPitch = false;
+bUseControllerRotationRoll = false;
+
+// 4. La caméra 3ᵉ personne : c'est la raison d'être du chemin véhicule.
 CameraArm = CreateDefaultSubobject<USpringArmComponent>(TEXT("CameraArm"));
 CameraArm->SetupAttachment(BaseMesh);
 CameraArm->TargetArmLength = 500.f;
@@ -81,12 +89,12 @@ CameraArm->bDoCollisionTest = true;        // la caméra ne traverse pas le déc
 Camera = CreateDefaultSubobject<UCameraComponent>(TEXT("Camera"));
 Camera->SetupAttachment(CameraArm);
 
-// 4. Le pilote.
+// 5. Le pilote.
 mShouldAttachDriver = true;
 mIsDriverVisible = true;
 mDriverExitOffset = FVector(0.f, 200.f, 100.f); // on ressort SUR LE CÔTÉ
 
-// 5. Les entrées : le contexte véhicule du jeu, qui apporte la touche de sortie.
+// 6. Les entrées : le contexte véhicule du jeu, qui apporte la touche de sortie.
 static ConstructorHelpers::FObjectFinder<UInputMappingContext> Ctx(
     TEXT("/Game/FactoryGame/Inputs/Vehicles/Context/MC_Vehicles.MC_Vehicles"));
 if (Ctx.Succeeded()) { mMappingContext = Ctx.Object; }
@@ -94,16 +102,25 @@ if (Ctx.Succeeded()) { mMappingContext = Ctx.Object; }
 SetReplicates(true);
 ```
 
-## Étape 2 — les entrées
+## Étape 2 — les entrées, **rotation caméra comprise**
 
-On se branche sur les actions **du joueur** (il utilisera la touche avec laquelle il tire déjà,
-remapping compris) plutôt que d'inventer une action à nous :
+> ⚠️ **La souris ne tourne PAS toute seule.** Le regard est branché par le *personnage* du joueur.
+> Dès qu'on possède un autre pawn, ce branchement disparaît : on monte sur le véhicule et on est
+> aveugle. **Un véhicule doit relier `IA_LookAxis` lui-même.** C'est le bug le plus déroutant du
+> lot, parce que tout le reste marche.
+
+On se branche sur les actions **du joueur** (il utilisera ses propres touches, remapping compris)
+plutôt que d'inventer des actions à nous :
 
 ```cpp
-// Constructeur — et NULLE PART AILLEURS (piège n°2)
+// Constructeur — et NULLE PART AILLEURS (piège n°3)
 static ConstructorHelpers::FObjectFinder<UInputAction> Fire(
     TEXT("/Game/FactoryGame/Inputs/Player/Actions/IA_PrimaryFire.IA_PrimaryFire"));
 if (Fire.Succeeded()) { FireAction = Fire.Object; }
+
+static ConstructorHelpers::FObjectFinder<UInputAction> Look(
+    TEXT("/Game/FactoryGame/Inputs/Player/Movement/IA_LookAxis.IA_LookAxis"));
+if (Look.Succeeded()) { LookAction = Look.Object; }
 
 // AddInputBindings
 void AHP_MonVehicule::AddInputBindings(UInputComponent* PawnInput)
@@ -114,7 +131,17 @@ void AHP_MonVehicule::AddInputBindings(UInputComponent* PawnInput)
         Enhanced->BindAction(FireAction, ETriggerEvent::Started,   this, &AHP_MonVehicule::OnFirePressed);
         Enhanced->BindAction(FireAction, ETriggerEvent::Completed, this, &AHP_MonVehicule::OnFireReleased);
         Enhanced->BindAction(FireAction, ETriggerEvent::Canceled,  this, &AHP_MonVehicule::OnFireReleased);
+        Enhanced->BindAction(LookAction, ETriggerEvent::Triggered, this, &AHP_MonVehicule::OnLook);
     }
+}
+
+void AHP_MonVehicule::OnLook(const FInputActionValue& Value)
+{
+    // On alimente la rotation du CONTRÔLEUR : c'est elle que suit le bras de caméra
+    // (bUsePawnControlRotation) et c'est elle que lit la visée.
+    const FVector2D Look = Value.Get<FVector2D>();
+    AddControllerYawInput(Look.X);
+    AddControllerPitchInput(-Look.Y); // si l'axe vertical part à l'envers, c'est CE signe
 }
 ```
 
@@ -149,7 +176,7 @@ Recipe et Schematic sont **exactement** ceux d'un bâtiment (produit le descript
 contient `BP_BuildGun`, l'unlock est une sous-classe de `UFGUnlockRecipe`). Voir la chaîne détaillée
 dans le skill `satisfactory-buildable-cpp`.
 
-## Les quatre pièges — chacun payé au moins une fois
+## Les pièges — chacun payé au moins une fois
 
 ### 1. `mHologramClass` nul = crash au clic dans le menu
 
@@ -162,18 +189,35 @@ dans le skill `satisfactory-buildable-cpp`.
 **Correctif** : `mHologramClass = AFGVehicleHologram::StaticClass();` dans le constructeur.
 C'est le même piège que sur les buildables, et il se rejoue à l'identique ici.
 
-### 2. `ConstructorHelpers` hors constructeur
+### 2. Toucher à `mMesh` — dans un sens comme dans l'autre
+
+`AFGVehicle` **crée déjà** son mesh squelettique (`mMesh`, sous-objet « VehicleMesh ») et en fait sa
+racine. Deux erreurs opposées, deux symptômes très différents :
+
+| Erreur | Symptôme |
+|---|---|
+| **Le recréer** (`CreateDefaultSubobject<USkeletalMeshComponent>(TEXT("VehicleMesh"))`) | **Cook fatal** : `Default subobject SkeletalMeshComponent VehicleMesh already exists`. Le ship s'arrête ; le build éditeur, lui, passait. |
+| **Lui voler la racine** (`RootComponent = <notre mesh>`) | **Silencieux.** `mMesh` devient orphelin, donc à l'origine du monde. Les matériaux de construction volent vers **(0,0,0)** et le pilote s'attache à côté du véhicule — c'est `GetMesh()` que le jeu utilise pour l'effet de build et pour asseoir le pilote. |
+
+**La règle** : on *accroche* ses composants à `mMesh`, on ne le remplace jamais.
+
+```cpp
+USceneComponent* VehicleRoot = mMesh ? static_cast<USceneComponent*>(mMesh) : GetRootComponent();
+MonMesh->SetupAttachment(VehicleRoot);
+```
+
+### 3. `ConstructorHelpers` hors constructeur
 
 Compile, et **plante au chargement**. Tout `FObjectFinder`/`FClassFinder` va dans le constructeur ;
 le résultat se garde dans un `UPROPERTY()` pour être utilisé plus tard (ex. l'`UInputAction` qu'on
 lie dans `AddInputBindings`).
 
-### 3. Catégorie de menu absente
+### 4. Catégorie de menu absente
 
 Un descriptor sans `mCategory` n'a nulle part où s'afficher. L'objet est débloqué, la recette
 existe, et le joueur ne le trouve jamais.
 
-### 4. Un paramètre nommé comme un membre d'`AActor`
+### 5. Un paramètre nommé comme un membre d'`AActor`
 
 `AddInputBindings(UInputComponent* InputComponent)` masque `AActor::InputComponent` : **clang laisse
 passer, MSVC refuse** (C4458, warnings-as-errors). Le build éditeur est vert, le **ship** échoue en
@@ -184,10 +228,13 @@ passer, MSVC refuse** (C4458, warnings-as-errors). Le build éditeur est vert, l
 1. l'objet apparaît dans le menu de construction, avec son icône ;
 2. **cliquer la vignette ne crashe pas** (piège n°1) ;
 3. l'hologramme se pose, l'objet apparaît ;
-4. E dessus → le joueur est assis, caméra en 3ᵉ personne ;
-5. la visée suit la souris ;
-6. la touche de sortie rend la main **et le joueur n'est pas dans le décor** ;
-7. le démontage rend les ressources.
+4. **l'effet de construction part de l'objet, pas de l'horizon** (piège n°2) ;
+5. E dessus → le joueur est assis, caméra en 3ᵉ personne ;
+6. **la souris tourne la caméra** (piège n°3 : elle ne tourne pas toute seule) ;
+7. la visée suit la souris ;
+8. la touche de sortie rend la main, **le joueur n'est pas dans le décor, et sa caméra revient à
+   hauteur normale** ;
+9. le démontage rend les ressources.
 
 ## Pour aller plus loin
 

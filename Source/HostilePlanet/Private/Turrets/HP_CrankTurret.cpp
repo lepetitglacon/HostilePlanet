@@ -189,19 +189,19 @@ void AHP_CrankTurret::StartOperating(AFGCharacterPlayer* Character)
 
 	Operator = Character;
 
-	// 1. L'ancrage. Le joueur GARDE SON CORPS — on le coupe du déplacement et on l'ATTACHE au poste
-	//    de tir. L'attache plutôt qu'une téléportation par frame : le poste étant solidaire de la
-	//    tête, le joueur tourne avec la tourelle sans qu'on écrive une ligne pour ça, et c'est le
-	//    moteur qui tient la transformation.
+	// 1. L'ancrage. Le joueur GARDE SON CORPS — on le coupe du déplacement et on le POSE au poste de
+	//    tir à chaque frame (voir le Tick).
+	//
+	//    ⚠️ PAS d'`AttachToComponent` : un `ACharacter` ne suit pas une attache. Son
+	//    `UCharacterMovementComponent` continue de ticker même en `MOVE_None` et réimpose la
+	//    position qu'il a mémorisée — le joueur reste sur place pendant que l'ancre tourne, et on
+	//    ne voit plus que la rotation. Poser la position nous-mêmes est déterministe et ne dépend
+	//    d'aucune subtilité du mouvement de personnage.
 	if (UCharacterMovementComponent* Movement = Character->GetCharacterMovement())
 	{
 		Movement->DisableMovement();
 	}
 	Character->SetActorLocation(GetOperatorLocation(), /*bSweep=*/false);
-	if (OperatorAnchor)
-	{
-		Character->AttachToComponent(OperatorAnchor, FAttachmentTransformRules::SnapToTargetNotIncludingScale);
-	}
 
 	// 2. La 3ᵉ personne, avec la caméra QUI MARCHE : la sienne. C'est ce que le détour par
 	//    AFGVehicle promettait sans jamais y arriver.
@@ -249,10 +249,6 @@ void AHP_CrankTurret::StopOperating()
 	{
 		DisableInput(PlayerController);
 	}
-
-	// Détacher AVANT de rendre le déplacement : un personnage encore attaché qui remarche traînerait
-	// la tourelle dans ses mouvements, ou serait ramené dessus à chaque pas.
-	Character->DetachFromActor(FDetachmentTransformRules::KeepWorldTransform);
 
 	if (UCharacterMovementComponent* Movement = Character->GetCharacterMovement())
 	{
@@ -303,7 +299,16 @@ void AHP_CrankTurret::Tick(float DeltaTime)
 		return;
 	}
 
+	// LE JOUEUR TOURNE AVEC LA TOURELLE. `GetOperatorLocation()` lit l'ancre, qui est accrochée à la
+	// TÊTE : dès que la visée pivote, le poste de tir décrit un arc autour du socle et le tireur
+	// suit. C'est la différence entre « faire le tour d'une manivelle en la manœuvrant » et rester
+	// planté derrière pendant que le canon balaie.
+	//
+	// L'ordre compte : on vise D'ABORD (la tête bouge), on repose le joueur ENSUITE, sinon il
+	// accuserait une frame de retard sur sa propre tourelle.
 	UpdateAim(DeltaTime);
+	Character->SetActorLocation(GetOperatorLocation(), /*bSweep=*/false);
+
 	UpdateCrank(DeltaTime);
 }
 

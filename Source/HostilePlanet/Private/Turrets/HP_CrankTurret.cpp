@@ -1,5 +1,6 @@
 #include "Turrets/HP_CrankTurret.h"
 
+#include "Components/LineBatchComponent.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Creature/FGCreature.h"
@@ -164,6 +165,14 @@ void AHP_CrankTurret::BeginPlay()
 
 	ImpactDamageClass = LoadClass<UFGDamageType>(nullptr,
 		TEXT("/Game/FactoryGame/-Shared/Blueprint/DamageTypes/BP_PointDamageType_Energy.BP_PointDamageType_Energy_C"));
+
+	// On DIT ce qui a été résolu : ces assets vivent dans le pak du jeu, un chemin faux ne produit
+	// aucune erreur — juste un tir muet qu'on passerait une soirée à chercher ailleurs.
+	UE_LOG(LogHPCrankTurret, Log,
+		TEXT("[HP] Tourelle a manivelle : tir=%s impact=%s degats=%s"),
+		FireSound ? TEXT("OK") : TEXT("INTROUVABLE"),
+		ImpactSound ? TEXT("OK") : TEXT("INTROUVABLE"),
+		ImpactDamageClass ? TEXT("OK") : TEXT("INTROUVABLE"));
 
 	// Un seul type accepté : c'est le magasin d'une arme, pas un coffre. Sans la restriction, on
 	// pourrait y ranger du minerai et croire avoir rechargé.
@@ -403,6 +412,12 @@ void AHP_CrankTurret::OnLeavePressed()
 void AHP_CrankTurret::OnFirePressed()
 {
 	bCranking = true;
+
+	// UN COUP PART TOUT DE SUITE. Sans cette remise à zéro, le compte à rebours du tir précédent
+	// courait encore : au ralenti (1 coup/s), relâcher puis recliquer pouvait laisser une seconde
+	// entière sans rien — le clic paraissait ignoré. La montée en régime reste la contrainte ;
+	// le premier coup, lui, est dû.
+	NextShotIn = 0.f;
 }
 
 void AHP_CrankTurret::OnFireReleased()
@@ -519,6 +534,27 @@ FVector AHP_CrankTurret::GetMuzzleLocation() const
 	return BarrelMesh->GetComponentLocation() + BarrelMesh->GetForwardVector() * 150.f;
 }
 
+void AHP_CrankTurret::DrawTracer(const FVector& From, const FVector& To) const
+{
+	UWorld* World = GetWorld();
+	if (!World)
+	{
+		return;
+	}
+
+	// LE TRAIT DE TIR : sans lui, on ne sait pas d'où part la balle ni où elle va, et viser au jugé
+	// est impossible. Il vaut aussi diagnostic — c'est ce trait qui dit si le canon pointe là où le
+	// joueur croit.
+	//
+	// ⚠️ PAS `DrawDebugLine` : tout `DrawDebugHelpers.h` est derrière `#if ENABLE_DRAW_DEBUG`, faux
+	// en Shipping — le tracé serait compilé en néant dans le jeu livré. Le line batcher, lui, est le
+	// canal que DrawDebugLine utilise en interne et n'est pas conditionné.
+	if (ULineBatchComponent* Batcher = World->GetLineBatcher(UWorld::ELineBatcherType::World))
+	{
+		Batcher->DrawLine(From, To, FLinearColor(1.f, 0.9f, 0.5f), SDPG_World, 2.f, 0.08f);
+	}
+}
+
 void AHP_CrankTurret::PlayImpact(const FVector& Location) const
 {
 	UWorld* World = GetWorld();
@@ -605,16 +641,17 @@ void AHP_CrankTurret::FireOnce()
 
 	// Le coup de feu se joue TOUJOURS, touché ou raté : c'est le retour qui dit au joueur que la
 	// manivelle mord et que sa munition est partie.
+	const FVector Muzzle = GetMuzzleLocation();
 	if (FireSound)
 	{
-		UAkGameplayStatics::PostAkEventAtLocation(World, FireSound, GetMuzzleLocation(), GetActorRotation());
+		UAkGameplayStatics::PostAkEventAtLocation(World, FireSound, Muzzle, GetActorRotation());
 	}
 
 	// HITSCAN et pas projectile : ici c'est le JOUEUR qui vise, la sanction doit être immédiate et
 	// lisible. Un projectile à tête chercheuse viserait à sa place, un projectile balistique
 	// demanderait de compenser la vitesse — deux façons de reprendre ce qu'on lui donne en le
 	// collant à la manivelle.
-	const FVector Start = GetMuzzleLocation();
+	const FVector Start = Muzzle;
 	const FVector End = Start + BarrelMesh->GetForwardVector() * CrankRangeCm;
 
 	FCollisionQueryParams Params;
@@ -630,12 +667,14 @@ void AHP_CrankTurret::FireOnce()
 		// Rien dans la portée : la balle se perd. On marque quand même la fin de course, sinon un
 		// tir vers le ciel n'a aucun retour et le joueur croit que l'arme s'est enrayée.
 		PlayImpact(End);
+		DrawTracer(Start, End);
 		return;
 	}
 
 	// L'IMPACT SE JOUE PARTOUT — décor compris. C'est lui qui dit au joueur OÙ sa balle est partie,
 	// et sans lui viser au jugé est impossible : on ne corrige pas un tir qu'on ne voit pas tomber.
 	PlayImpact(Hit.ImpactPoint);
+	DrawTracer(Start, Hit.ImpactPoint);
 
 	AFGCreature* Creature = Cast<AFGCreature>(Hit.GetActor());
 	if (!Creature)

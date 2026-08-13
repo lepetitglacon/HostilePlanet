@@ -226,6 +226,9 @@ private:
 	/** Marque la fin de course de la balle, touche ou non. */
 	void PlayImpact(const FVector& Location) const;
 
+	/** Le trait de tir, visible EN JEU (line batcher — DrawDebugLine n'existe pas en Shipping). */
+	void DrawTracer(const FVector& From, const FVector& To) const;
+
 	/** Position monde du poste de tir — dérivée de l'ancre, donc déjà tournée avec la tête. */
 	FVector GetOperatorLocation() const;
 

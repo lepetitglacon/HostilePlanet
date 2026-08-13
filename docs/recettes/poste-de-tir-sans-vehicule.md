@@ -125,15 +125,49 @@ void AHP_MonPoste::StopOperating()
 
 ## Les pièges
 
-1. **Oublier `EndPlay`.** Démonter le poste pendant qu'on l'occupe fige le joueur définitivement :
+1. **Le `Tick` d'un `AFGBuildable` ne démarre pas tout seul.** `AFGBuildable` coupe **deux**
+   drapeaux dans son constructeur :
+
+   ```cpp
+   PrimaryActorTick.bCanEverTick = false;
+   PrimaryActorTick.bStartWithTickEnabled = false;   // ← celui qu'on oublie
+   ```
+
+   Remettre `bCanEverTick = true` **autorise** le tick sans jamais le **démarrer** : la fonction
+   n'est appelée aucune fois, en silence, sans le moindre log. **Symptôme** : rien ne bouge — pas
+   de visée, pas d'action — alors que tout le reste (interaction, caméra, entrées) fonctionne, ce
+   qui envoie chercher le problème partout ailleurs. *Ce piège a coûté trois correctifs qui
+   tentaient de réparer une rotation qui n'existait pas.*
+
+   Le mieux : `bStartWithTickEnabled = false` assumé, puis `SetActorTickEnabled(true)` quand le
+   joueur prend les commandes et `false` quand il les lâche. Le coût au repos est alors nul **par
+   construction**, et non par accident.
+
+2. **Un `ACharacter` ne suit pas une attache.** `AttachToComponent()` semble le bon outil pour
+   « poser le joueur sur un objet qui tourne » — il ne marche pas : le
+   `UCharacterMovementComponent` continue de ticker même en `MOVE_None` et réimpose la position
+   qu'il a mémorisée. Le personnage reste sur place pendant que l'ancre tourne, et seule sa
+   rotation suit. **Poser la position soi-même à chaque frame** est déterministe et ne dépend
+   d'aucune subtilité du mouvement de personnage.
+
+3. **Oublier `EndPlay`.** Démonter le poste pendant qu'on l'occupe fige le joueur définitivement :
    plus de déplacement, et plus aucun objet pour lui rendre la main.
-2. **Ne pas ré-ancrer au tick.** Une créature qui pousse le joueur, une explosion, et il se retrouve
+4. **Ne pas ré-ancrer au tick.** Une créature qui pousse le joueur, une explosion, et il se retrouve
    à dix mètres de son poste, toujours aux commandes. Une ligne de `SetActorLocation` par tick.
-3. **Ne pas rendre le mode caméra précédent.** Le joueur en 1ʳᵉ personne se retrouve en 3ᵉ pour le
+5. **Ne pas rendre le mode caméra précédent.** Le joueur en 1ʳᵉ personne se retrouve en 3ᵉ pour le
    reste de sa partie, sans comprendre pourquoi.
-4. **Réutiliser `IA_Use` pour sortir**, et non une touche à nous : le joueur sort avec la touche
+6. **Réutiliser `IA_Use` pour sortir**, et non une touche à nous : le joueur sort avec la touche
    avec laquelle il est entré, remapping compris.
-5. **`mHologramClass` et la catégorie de menu** restent obligatoires, comme pour tout bâtiment.
+7. **`mHologramClass` et la catégorie de menu** restent obligatoires, comme pour tout bâtiment.
+8. **`mIsUseable` est PRIVÉ et vaut `false`.** Sans rien faire, le jeu ne propose même pas l'invite
+   « appuyer sur E » — et il n'existe aucun setter. Deux issues : cocher *Is Useable* sur une
+   coquille Blueprint (ce que fait le jeu), ou **surcharger la méthode virtuelle** :
+
+   ```cpp
+   virtual bool IsUseable_Implementation() const override { return true; }
+   ```
+
+   Penser aussi à `GetLookAtDecription_Implementation()`, sinon l'invite est vide.
 
 ## Vérifier en jeu
 

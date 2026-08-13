@@ -11,7 +11,8 @@ jeu** — elle décrit ce qui marche, ce qui plante, et le symptôme exact qui t
 
 | … faire ça | Recette | Statut |
 |---|---|---|
-| **un objet sur lequel le joueur monte et qu'il pilote** (tourelle habitée, machine à conduire) | [vehicule-pilotable.md](vehicule-pilotable.md) | validé #86 |
+| **un poste que le joueur occupe** (tourelle habitée, machine qu'on manœuvre) — *il ne se déplace pas* | [poste-de-tir-sans-vehicule.md](poste-de-tir-sans-vehicule.md) | livré #86 |
+| **un vrai véhicule** (ça roule) | [vehicule-pilotable.md](vehicule-pilotable.md) | ⚠️ abandonné en C++ pur — lire l'encadré |
 | **un objet tenu en main** (arme, outil, gadget) qui soit *visible* | [equipement-tenu-en-main.md](equipement-tenu-en-main.md) | validé #45 |
 | **un bâtiment** qui produit / travaille seul | skill `satisfactory-buildable-cpp` | — |
 | **habiller un bâtiment C++** de meshes et de pièces mobiles | [coquille-blueprint-d-un-buildable.md](coquille-blueprint-d-un-buildable.md) | validé (tourelle) |
@@ -45,7 +46,12 @@ Elles valent pour **toutes** les recettes. La plupart ont coûté au moins une j
 7. **`./build.sh` vert ne prouve pas que le ship passe.** Le build éditeur est clang/Linux, le ship
    est MSVC en warnings-as-errors. Piège récurrent : une locale ou un paramètre nommé comme un
    membre hérité (`Owner`, `InputComponent`) → C4458, `ExitCode=6`.
-8. **Le mesh provisoire est assumé.** Aucun passage par Blender tant que le comportement n'est pas
+8. **Avant d'hériter d'une grosse classe du jeu, vérifier qu'on peut la DÉBOGUER.** Les `.cpp` de
+   `Source/FactoryGame/Private/` sont des **stubs** : constructeurs réels, corps de fonction vides.
+   Un système dont le comportement n'est ni lisible ni copiable depuis un asset se paie très cher —
+   c'est ce qui a fait abandonner le chemin véhicule. Décomposer le besoin d'abord : souvent, trois
+   quarts de ce qu'on croyait devoir hériter est gratuit ailleurs.
+9. **Le mesh provisoire est assumé.** Aucun passage par Blender tant que le comportement n'est pas
    bon — sinon on règle des proportions sur un objet dont on ignore encore s'il est amusant.
 
 ## Écrire une nouvelle recette

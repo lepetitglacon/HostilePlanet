@@ -1,8 +1,28 @@
 # Créer un véhicule pilotable (objet sur lequel le joueur monte)
 
+> ## ⚠️ LIRE CECI AVANT DE SUIVRE CETTE RECETTE
+>
+> **Le chemin `AFGVehicle` a été ABANDONNÉ sur ce projet (2026-08-12), après une journée d'essais.**
+> Sa caméra n'a jamais fonctionné, et la cause est structurelle : les `.cpp` de FactoryGame livrés
+> avec le starter SML sont des **stubs** (`void AFGDriveablePawn::CalcCamera(...){ }`, `DriverEnter`
+> qui rend `bool()`), le vrai code vit dans le binaire du jeu, et les véhicules vanilla branchent
+> leur caméra depuis une **coquille Blueprint** (`SpringArm_GEN_VARIABLE` et `Camera_GEN_VARIABLE`
+> dans `BP_Explorer`). Le comportement du système véhicule est donc **indevinable depuis les
+> sources** — on ne peut que le copier depuis un asset, pas le déduire.
+>
+> **Si ton objet n'a pas besoin de rouler**, ne prends pas ce chemin : un `AFGBuildable` sur lequel
+> le joueur « monte » coûte quatre fois moins cher et n'a aucun de ces pièges. Voir
+> [poste-de-tir-sans-vehicule.md](poste-de-tir-sans-vehicule.md).
+>
+> **Si tu as vraiment besoin d'un véhicule** : passe par une coquille Blueprint dès le départ, comme
+> le jeu. Le C++ seul ne suffira pas pour la caméra.
+>
+> Ce qui suit reste exact et utile — chaîne de construction, hologramme, entrées, pièges — mais
+> n'a jamais été mené jusqu'à un véhicule qui marche.
+
 > **Objectif** : un objet posable à la build gun, sur lequel le joueur **monte** (touche E), qu'il
 > **pilote en 3ᵉ personne**, et dont il **ressort** proprement. Entièrement en C++.
-> **Statut** : validé en jeu — poste de tir à manivelle (#86), 2026-08-12.
+> **Statut** : ABANDONNÉ — la caméra n'a jamais fonctionné (voir l'encadré ci-dessus).
 > **Ce que ça remplace** : rien dans la doc officielle SML ne traite les véhicules.
 
 ## Quand prendre ce chemin plutôt qu'un buildable

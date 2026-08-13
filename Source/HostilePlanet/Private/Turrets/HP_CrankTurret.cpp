@@ -44,6 +44,11 @@ AHP_CrankTurret::AHP_CrankTurret()
 	BarrelMesh->SetupAttachment(YawMesh);
 	BarrelMesh->SetRelativeLocation(FVector(60.f, 0.f, 0.f));
 
+	// LE POSTE DE TIR, accroché à la TÊTE et non au socle : c'est ce qui fait tourner le joueur
+	// AUTOUR de la tourelle quand il vise. Une manivelle, on en fait le tour en la manœuvrant.
+	OperatorAnchor = CreateDefaultSubobject<USceneComponent>(TEXT("OperatorAnchor"));
+	OperatorAnchor->SetupAttachment(YawMesh);
+
 	static ConstructorHelpers::FObjectFinder<UStaticMesh> RotorMesh(
 		TEXT("/Game/FactoryGame/Resource/Parts/Rotor/SM_Rotor_01.SM_Rotor_01"));
 	if (RotorMesh.Succeeded())
@@ -93,6 +98,13 @@ AHP_CrankTurret::AHP_CrankTurret()
 void AHP_CrankTurret::BeginPlay()
 {
 	Super::BeginPlay();
+
+	// L'offset est un réglage : on l'applique ici, pas au constructeur, pour qu'une valeur changée
+	// sur la classe (ou plus tard sur la coquille BP) prenne effet sans recompiler.
+	if (OperatorAnchor)
+	{
+		OperatorAnchor->SetRelativeLocation(OperatorOffset);
+	}
 
 	if (AmmoInventory)
 	{
@@ -177,12 +189,18 @@ void AHP_CrankTurret::StartOperating(AFGCharacterPlayer* Character)
 
 	Operator = Character;
 
-	// 1. L'ancrage. Le joueur GARDE SON CORPS — on le pose derrière la tourelle et on lui coupe le
-	//    déplacement. C'est toute l'immobilisation : une règle de jeu, pas un rouage moteur.
-	Character->SetActorLocation(GetOperatorLocation(), /*bSweep=*/false);
+	// 1. L'ancrage. Le joueur GARDE SON CORPS — on le coupe du déplacement et on l'ATTACHE au poste
+	//    de tir. L'attache plutôt qu'une téléportation par frame : le poste étant solidaire de la
+	//    tête, le joueur tourne avec la tourelle sans qu'on écrive une ligne pour ça, et c'est le
+	//    moteur qui tient la transformation.
 	if (UCharacterMovementComponent* Movement = Character->GetCharacterMovement())
 	{
 		Movement->DisableMovement();
+	}
+	Character->SetActorLocation(GetOperatorLocation(), /*bSweep=*/false);
+	if (OperatorAnchor)
+	{
+		Character->AttachToComponent(OperatorAnchor, FAttachmentTransformRules::SnapToTargetNotIncludingScale);
 	}
 
 	// 2. La 3ᵉ personne, avec la caméra QUI MARCHE : la sienne. C'est ce que le détour par
@@ -232,6 +250,10 @@ void AHP_CrankTurret::StopOperating()
 		DisableInput(PlayerController);
 	}
 
+	// Détacher AVANT de rendre le déplacement : un personnage encore attaché qui remarche traînerait
+	// la tourelle dans ses mouvements, ou serait ramené dessus à chaque pas.
+	Character->DetachFromActor(FDetachmentTransformRules::KeepWorldTransform);
+
 	if (UCharacterMovementComponent* Movement = Character->GetCharacterMovement())
 	{
 		Movement->SetMovementMode(MOVE_Walking); // rendre le déplacement, sinon le joueur est figé à vie.
@@ -280,10 +302,6 @@ void AHP_CrankTurret::Tick(float DeltaTime)
 		StopOperating();
 		return;
 	}
-
-	// Ancrage maintenu : sans ça, la moindre poussée (créature, physique) éloignerait le tireur de
-	// son poste tout en le laissant aux commandes.
-	Character->SetActorLocation(GetOperatorLocation(), /*bSweep=*/false);
 
 	UpdateAim(DeltaTime);
 	UpdateCrank(DeltaTime);
@@ -344,7 +362,10 @@ void AHP_CrankTurret::UpdateCrank(float DeltaTime)
 
 FVector AHP_CrankTurret::GetOperatorLocation() const
 {
-	return GetActorTransform().TransformPosition(OperatorOffset);
+	// L'ancre EST la vérité : accrochée à la tête, elle porte déjà la rotation de la visée. Calculer
+	// la position depuis l'acteur redonnerait un poste fixe, et le joueur cesserait de tourner.
+	return OperatorAnchor ? OperatorAnchor->GetComponentLocation()
+	                      : GetActorTransform().TransformPosition(OperatorOffset);
 }
 
 FVector AHP_CrankTurret::GetMuzzleLocation() const

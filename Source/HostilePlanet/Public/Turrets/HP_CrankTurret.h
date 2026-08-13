@@ -43,6 +43,17 @@ class UStaticMeshComponent;
  * CE QU'ELLE N'EST PAS — elle n'acquiert AUCUNE cible et ne s'inscrit PAS au
  * `AHP_TargetingSubsystem` (#54). C'est le joueur qui vise. Tout automatisme ici détruirait la
  * raison d'être de l'objet.
+ *
+ * ---------------------------------------------------------------------------------------------
+ * CE QUE LE MESH MODÉLISÉ DEVRA PORTER (Blender, quand le contrôle sera bon — règle de #61)
+ *
+ *   `SOCKET_Operator` : où le tireur se tient. Il doit être sur la partie TOURNANTE, pas sur le
+ *                       socle : c'est lui qui fait tourner le joueur autour de la tourelle quand
+ *                       il vise. Remplacera `OperatorAnchor` et son offset provisoire.
+ *   `SOCKET_Muzzle`   : d'où part le tir, orienté dans l'axe du canon (+X sortant). Remplacera le
+ *                       « pivot du canon + 150 cm » de `GetMuzzleLocation()`.
+ *
+ * Deux repères posés à l'œil dans Blender valent mieux que deux offsets devinés ici.
  */
 UCLASS()
 class HOSTILEPLANET_API AHP_CrankTurret : public AFGBuildable
@@ -92,9 +103,17 @@ public:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "HostilePlanet|CrankTurret")
 	int32 AmmoSlots = 1;
 
-	/** Où le tireur se tient, en repère local. Le joueur y est ancré tant qu'il opère. */
+	/**
+	 * Où le tireur se tient, RELATIVEMENT À LA TÊTE qui pivote — pas à la tourelle.
+	 *
+	 * C'est ce qui fait tourner le joueur AUTOUR de la tourelle quand il vise : une manivelle, on en
+	 * fait le tour en la manœuvrant, on ne reste pas planté derrière pendant que le canon balaie.
+	 *
+	 * Valeur provisoire tant qu'il n'y a pas de modèle : environ 2 m derrière l'axe. Elle
+	 * disparaîtra au profit d'un socket `SOCKET_Operator` du mesh (voir le commentaire de classe).
+	 */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "HostilePlanet|CrankTurret")
-	FVector OperatorOffset = FVector(-150.f, 0.f, 0.f);
+	FVector OperatorOffset = FVector(-200.f, 0.f, 0.f);
 
 	// --- État lisible ---------------------------------------------------------------------
 
@@ -166,7 +185,7 @@ private:
 	/** Bout du canon, orienté par la visée. */
 	FVector GetMuzzleLocation() const;
 
-	/** Position monde où l'opérateur se tient. */
+	/** Position monde du poste de tir — dérivée de l'ancre, donc déjà tournée avec la tête. */
 	FVector GetOperatorLocation() const;
 
 	void OnFirePressed();
@@ -183,6 +202,16 @@ private:
 	/** Bascule en site (pitch) — d'où part le tir. */
 	UPROPERTY()
 	TObjectPtr<UStaticMeshComponent> BarrelMesh;
+
+	/**
+	 * LE POSTE DE TIR : un point accroché à la TÊTE, donc solidaire de la rotation.
+	 *
+	 * Le joueur y est attaché (pas téléporté à chaque frame) : il tourne avec la tourelle sans une
+	 * ligne de code, et le moteur s'occupe de la transformation. Quand le mesh modélisé arrivera,
+	 * ce composant se posera sur le socket `SOCKET_Operator` du squelette.
+	 */
+	UPROPERTY()
+	TObjectPtr<USceneComponent> OperatorAnchor;
 
 	/**
 	 * Le magasin. Rempli à la main AVANT la vague : la tourelle ne pioche pas dans l'inventaire du

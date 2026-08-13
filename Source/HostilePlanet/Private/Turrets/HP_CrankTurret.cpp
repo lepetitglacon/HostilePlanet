@@ -26,7 +26,14 @@ namespace
 
 AHP_CrankTurret::AHP_CrankTurret()
 {
+	// ⚠️ LES DEUX LIGNES, PAS UNE.
+	//
+	// `AFGBuildable` coupe le tick dans SON constructeur — `bCanEverTick = false` ET
+	// `bStartWithTickEnabled = false` — et le nôtre s'exécute après. Remettre `bCanEverTick` seul
+	// autorise le tick sans jamais le DÉMARRER : la fonction n'est appelée aucune fois, en silence.
+	// Aucune visée, aucun repositionnement, aucune manivelle, et rien dans les logs pour le dire.
 	PrimaryActorTick.bCanEverTick = true;
+	PrimaryActorTick.bStartWithTickEnabled = false; // allumé seulement quand quelqu'un est aux commandes
 
 	// ---- Le corps : socle fixe, tête qui tourne, canon qui bascule ----
 	//
@@ -225,6 +232,10 @@ void AHP_CrankTurret::StartOperating(AFGCharacterPlayer* Character)
 		}
 	}
 
+	// Le tick ne tourne QUE pendant l'occupation : une tourelle posée et laissée là ne coûte rien,
+	// et c'est aussi ce qui rend l'oubli du démarrage (voir le constructeur) invisible au repos.
+	SetActorTickEnabled(true);
+
 	UE_LOG(LogHPCrankTurret, Log, TEXT("[HP] Tourelle a manivelle : %s prend les commandes."),
 		*Character->GetName());
 }
@@ -239,6 +250,7 @@ void AHP_CrankTurret::StopOperating()
 	bCranking = false;
 	SpinFraction = 0.f;
 	NextShotIn = 0.f;
+	SetActorTickEnabled(false);
 
 	if (!Character)
 	{
@@ -284,7 +296,7 @@ void AHP_CrankTurret::Tick(float DeltaTime)
 {
 	Super::Tick(DeltaTime);
 
-	// Personne aux commandes = coût nul. Une tourelle posée et laissée là ne tick pour rien.
+	// Filet : le tick est censé être éteint quand personne n'est aux commandes (voir StopOperating).
 	AFGCharacterPlayer* Character = Operator.Get();
 	if (!Character)
 	{

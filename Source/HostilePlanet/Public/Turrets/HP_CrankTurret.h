@@ -1,12 +1,11 @@
 #pragma once
 
 #include "CoreMinimal.h"
-#include "FGVehicle.h"
+#include "Buildables/FGBuildable.h"
 #include "HP_CrankTurret.generated.h"
 
-class UCameraComponent;
+class AFGCharacterPlayer;
 class UFGInventoryComponent;
-class USpringArmComponent;
 class UStaticMeshComponent;
 
 /**
@@ -18,30 +17,42 @@ class UStaticMeshComponent;
  * rien pendant une absence. C'est la mise en scène de « pourquoi l'automatisation vaut le
  * détour » — quand la tourelle automatique arrive, le joueur sait exactement ce qu'il achète.
  *
- * POURQUOI UN VÉHICULE ET PAS UN BUILDABLE — décision du proprio : on veut la 3ᵉ personne, donc un
- * pawn possédé. `AFGVehicle` donne TOUT ce que l'issue réclame, sans qu'on l'écrive :
- *   - `IFGUseableInterface`   : appuyer sur E pour monter ;
- *   - `DriverEnter/DriverLeave`, `PlaceExitingDriver`, `GetSafeExitLocation` : la sortie propre —
- *     « ne jamais laisser le joueur coincé » est du code du JEU, pas du nôtre ;
- *   - `IFGDismantleInterface` : le déplacement (on démonte, on repose) ;
- *   - clearance, sauvegarde, significance, réplication.
- * Le placement passe par `AFGVehicleHologram`, qui construit le pawn depuis le descriptor.
+ * ---------------------------------------------------------------------------------------------
+ * POURQUOI UN BÂTIMENT ET PAS UN VÉHICULE (décision du 2026-08-12, après essai)
+ *
+ * Première version : `AFGVehicle`, pour avoir la 3ᵉ personne « gratuitement ». En pratique, le
+ * système caméra des véhicules s'est révélé impossible à faire fonctionner depuis un mod : les
+ * `.cpp` de FactoryGame livrés avec le starter sont des STUBS (`CalcCamera(...){ }`), le vrai code
+ * vit dans le binaire du jeu, et les véhicules vanilla branchent leur caméra depuis une coquille
+ * Blueprint. Quatre correctifs à l'aveugle plus tard, la vue restait plantée à l'origine de
+ * l'acteur.
+ *
+ * Le constat : on payait un système entier pour QUATRE besoins, dont trois sont gratuits ailleurs.
+ *
+ *   monter dessus    -> `IFGUseableInterface`, que `AFGBuildable` implémente déjà ;
+ *   3ᵉ personne      -> `AFGCharacterPlayer::SetCameraMode()`, public, et c'est LA caméra qui
+ *                       marche déjà — celle du joueur ;
+ *   viser            -> la rotation de son contrôleur, qu'on lit sans rien posséder ;
+ *   être immobilisé  -> couper son déplacement. Une règle de jeu, pas un rouage moteur.
+ *
+ * Le joueur n'est donc PAS assis au sens du moteur : il reste lui-même, debout derrière la
+ * tourelle, ancré et privé de déplacement. Pour une manivelle, c'est même plus juste qu'un siège.
+ * Et tout ce que `AFGBuildable` apporte — pose, démontage, sauvegarde, clearance — est un terrain
+ * qu'on maîtrise déjà ici (tourelle auto, nid, poste de maintenance).
  *
  * CE QU'ELLE N'EST PAS — elle n'acquiert AUCUNE cible et ne s'inscrit PAS au
  * `AHP_TargetingSubsystem` (#54). C'est le joueur qui vise. Tout automatisme ici détruirait la
  * raison d'être de l'objet.
  */
 UCLASS()
-class HOSTILEPLANET_API AHP_CrankTurret : public AFGVehicle
+class HOSTILEPLANET_API AHP_CrankTurret : public AFGBuildable
 {
 	GENERATED_BODY()
 
 public:
 	AHP_CrankTurret();
 
-	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
-
-	// --- Réglages du modèle (défauts de classe, comme la tourelle auto) -------------------
+	// --- Réglages du modèle ---------------------------------------------------------------
 
 	/** Dégâts d'un rebar tiré. Le rebar vanilla en fait ~50 ; on reste dans cet ordre. */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "HostilePlanet|CrankTurret")
@@ -77,70 +88,75 @@ public:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "HostilePlanet|CrankTurret")
 	float TraverseSpeed = 120.f;
 
-	/** Rebars que la tourelle peut stocker. */
+	/** Emplacements de rebars du magasin. */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "HostilePlanet|CrankTurret")
 	int32 AmmoSlots = 1;
 
-	// --- État lisible (HUD, cheats) ------------------------------------------------------
+	/** Où le tireur se tient, en repère local. Le joueur y est ancré tant qu'il opère. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "HostilePlanet|CrankTurret")
+	FVector OperatorOffset = FVector(-150.f, 0.f, 0.f);
+
+	// --- État lisible ---------------------------------------------------------------------
 
 	/** Régime courant, 0 (ralenti) à 1 (plein régime). */
 	UFUNCTION(BlueprintPure, Category = "HostilePlanet|CrankTurret")
 	float GetSpinFraction() const { return SpinFraction; }
 
-	/** Rebars restants dans le magasin. */
 	UFUNCTION(BlueprintPure, Category = "HostilePlanet|CrankTurret")
 	int32 GetAmmoCount() const;
 
 	UFUNCTION(BlueprintPure, Category = "HostilePlanet|CrankTurret")
 	UFGInventoryComponent* GetAmmoInventory() const { return AmmoInventory; }
 
-	/** Tirs effectués et créatures tuées depuis la construction — pour `/turret stats`. */
+	/** Le joueur aux commandes, ou null. */
+	UFUNCTION(BlueprintPure, Category = "HostilePlanet|CrankTurret")
+	AFGCharacterPlayer* GetOperator() const { return Operator.Get(); }
+
 	UPROPERTY(SaveGame, BlueprintReadOnly, Category = "HostilePlanet|CrankTurret")
 	int32 Shots = 0;
 
 	UPROPERTY(SaveGame, BlueprintReadOnly, Category = "HostilePlanet|CrankTurret")
 	int32 Kills = 0;
 
+	// --- Prise et lâcher des commandes -----------------------------------------------------
+
+	/** Met `Character` aux commandes : ancré, immobilisé, en 3ᵉ personne, entrées branchées. */
+	void StartOperating(AFGCharacterPlayer* Character);
+
+	/** Rend la main au joueur. Idempotent — c'est LA porte de sortie, tous chemins confondus. */
+	UFUNCTION(BlueprintCallable, Category = "HostilePlanet|CrankTurret")
+	void StopOperating();
+
 protected:
 	virtual void BeginPlay() override;
-
-	/** Déclare nos composants caméra au pawn — sur l'INSTANCE, jamais dans le constructeur. */
-	virtual void PostInitializeComponents() override;
-
-	/** Repose le pilote sur le siège : sans socket squelettique, la base l'attache au niveau du sol. */
-	virtual void AttachDriver(class AFGCharacterPlayer* Driver) override;
-
-	/**
-	 * LE point de décision de la caméra. On le surcharge parce que l'implémentation du jeu ne
-	 * trouve pas la nôtre et retombe sur l'origine de l'acteur — vue dans le sol, sans orbite.
-	 */
-	virtual void CalcCamera(float DeltaTime, struct FMinimalViewInfo& OutResult) override;
+	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 	virtual void Tick(float DeltaTime) override;
 
-	// Begin AFGDriveablePawn
-	/** Le paramètre ne s'appelle pas `InputComponent` : ce nom masque `AActor::InputComponent` (C4458 au ship). */
-	virtual void AddInputBindings(UInputComponent* PawnInput) override;
-	virtual void OnDrivingStatusChanged() override;
-	// End AFGDriveablePawn
+	//~ Begin IFGUseableInterface
+	virtual void OnUse_Implementation(AFGCharacterPlayer* byCharacter, const FUseState& state) override;
+	virtual void UpdateUseState_Implementation(AFGCharacterPlayer* byCharacter, const FVector& atLocation,
+		UPrimitiveComponent* componentHit, FUseState& out_useState) override;
+	//~ End IFGUseableInterface
 
 private:
-	/** Aligne progressivement la tête et le canon sur la visée du pilote. */
+	/** Aligne progressivement la tête et le canon sur la visée de l'opérateur. */
 	void UpdateAim(float DeltaTime);
 
 	/** Fait monter ou retomber le régime, et tire quand le compte à rebours arrive à zéro. */
 	void UpdateCrank(float DeltaTime);
 
-	/** Un coup : consomme un rebar, lance le projectile, applique les dégâts au premier touché. */
+	/** Un coup : consomme un rebar, trace, applique les dégâts. */
 	void FireOnce();
 
-	/** Point de sortie du canon (bout du canon, tourné par la visée). */
+	/** Bout du canon, orienté par la visée. */
 	FVector GetMuzzleLocation() const;
+
+	/** Position monde où l'opérateur se tient. */
+	FVector GetOperatorLocation() const;
 
 	void OnFirePressed();
 	void OnFireReleased();
-
-	/** Rotation caméra : le regard est branché par le personnage, donc un véhicule doit le refaire. */
-	void OnLook(const struct FInputActionValue& Value);
+	void OnLeavePressed();
 
 	UPROPERTY()
 	TObjectPtr<UStaticMeshComponent> BaseMesh;
@@ -153,44 +169,32 @@ private:
 	UPROPERTY()
 	TObjectPtr<UStaticMeshComponent> BarrelMesh;
 
-	/** Où le pilote s'assoit. Remplace le socket de siège tant qu'il n'y a pas de mesh modélisé. */
-	UPROPERTY()
-	TObjectPtr<USceneComponent> SeatComponent;
-
-	UPROPERTY()
-	TObjectPtr<USpringArmComponent> CameraArm;
-
-	UPROPERTY()
-	TObjectPtr<UCameraComponent> Camera;
-
 	/**
-	 * Le magasin. Rempli à la main AVANT la vague (décision du proprio) : la tourelle ne pioche
-	 * pas dans l'inventaire du joueur en plein combat, on prépare sa défense ou on la subit.
+	 * Le magasin. Rempli à la main AVANT la vague : la tourelle ne pioche pas dans l'inventaire du
+	 * joueur en plein combat — on prépare sa défense, ou on la subit.
 	 */
-	UPROPERTY(SaveGame, Replicated)
+	UPROPERTY(SaveGame)
 	TObjectPtr<UFGInventoryComponent> AmmoInventory;
 
-	/** La classe du rebar, résolue au constructeur (ConstructorHelpers y est le seul endroit légal). */
 	UPROPERTY()
 	TSubclassOf<class UFGItemDescriptor> RebarClass;
 
-	/** Les actions du joueur, résolues au constructeur (jamais ailleurs). */
+	/** Actions du joueur, résolues au constructeur (ConstructorHelpers n'est légal que là). */
 	UPROPERTY()
 	TObjectPtr<class UInputAction> FireAction;
 
 	UPROPERTY()
-	TObjectPtr<class UInputAction> LookAction;
+	TObjectPtr<class UInputAction> LeaveAction;
 
-	/** Vrai tant que le pilote maintient le tir. */
+	/** Le joueur aux commandes. Weak : s'il se déconnecte ou meurt, on ne le retient pas. */
+	TWeakObjectPtr<AFGCharacterPlayer> Operator;
+
+	/** Mode caméra du joueur avant qu'il ne prenne les commandes — on le lui rend en partant. */
+	uint8 PreviousCameraMode = 0;
+
 	bool bCranking = false;
-
-	/** 0 = ralenti, 1 = plein régime. Interpolé, jamais posé d'un coup. */
 	float SpinFraction = 0.f;
-
-	/** Secondes avant le prochain coup, dérivé de la cadence courante. */
 	float NextShotIn = 0.f;
-
-	/** Angles courants de la tête (degrés, repère de l'acteur). */
 	float CurrentYaw = 0.f;
 	float CurrentPitch = 0.f;
 };

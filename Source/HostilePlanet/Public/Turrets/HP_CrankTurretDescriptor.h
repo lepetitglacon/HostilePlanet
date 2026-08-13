@@ -1,20 +1,20 @@
 #pragma once
 
 #include "CoreMinimal.h"
-#include "Resources/FGVehicleDescriptor.h"
+#include "Resources/FGBuildingDescriptor.h"
 #include "HP_CrankTurretDescriptor.generated.h"
 
 /**
  * Ce que le menu de construction montre pour la tourelle à manivelle (#86).
  *
- * `UFGVehicleDescriptor` et non `UFGBuildingDescriptor` : notre tourelle est un pawn pilotable
- * (`AHP_CrankTurret : AFGVehicle`), et c'est ce descripteur-là qui sait poser un véhicule — il
- * fournit l'hologramme de véhicule du jeu, qui construit le pawn au lieu d'un buildable.
+ * Descripteur de BÂTIMENT depuis l'abandon du chemin véhicule (voir `AHP_CrankTurret`) : la
+ * tourelle se pose, se démonte et se sauvegarde comme n'importe quel bâtiment du mod, et le joueur
+ * y prend les commandes sans que rien ne le possède.
  *
- * La chaîne reste la nôtre : Schematic -> Recipe -> Descriptor -> l'objet posé.
+ * La chaîne reste la nôtre : Schematic -> Recipe -> Descriptor -> Buildable.
  */
 UCLASS()
-class HOSTILEPLANET_API UHP_CrankTurretDescriptor : public UFGVehicleDescriptor
+class HOSTILEPLANET_API UHP_CrankTurretDescriptor : public UFGBuildingDescriptor
 {
 	GENERATED_BODY()
 

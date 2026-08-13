@@ -7,7 +7,7 @@
 
 UHP_CrankTurretDescriptor::UHP_CrankTurretDescriptor()
 {
-	mVehicleClass = AHP_CrankTurret::StaticClass();
+	mBuildableClass = AHP_CrankTurret::StaticClass();
 
 	mDisplayName = FText::FromString(TEXT("Poste de tir a manivelle"));
 	mDescription = FText::FromString(

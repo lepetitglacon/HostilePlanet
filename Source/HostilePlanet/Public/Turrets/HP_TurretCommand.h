@@ -10,6 +10,7 @@
  * - /turret                     transforme le bâtiment VISÉ en tourelle
  * - /turret unlock              débloque la recette de tourelle dans le menu de construction
  * - /turret ammo [n]            charge n munitions (défaut 50) dans la tourelle visée (test sans tapis)
+ *                               — vise un poste à manivelle et ce sont des REBARS qu'il charge
  * - /turret off                 retire la tourelle du bâtiment visé
  * - /turret off all             retire toutes les tourelles
  * - /turret stats               état de toutes les tourelles (portée, dégâts, kills)

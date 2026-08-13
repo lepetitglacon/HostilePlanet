@@ -1,6 +1,7 @@
 #include "Turrets/HP_TurretCommand.h"
 
 #include "Turrets/HP_TargetingSubsystem.h"
+#include "Turrets/HP_CrankTurret.h"
 #include "Turrets/HP_TurretComponent.h"
 #include "Turrets/HP_TurretSchematic.h"
 #include "Turrets/HP_BuildableTurret.h"
@@ -263,11 +264,24 @@ EExecutionStatus AHP_TurretCommand::ExecuteCommand_Implementation(UCommandSender
 
 		// Les munitions vivent dans l'inventaire d'entrée natif du manufacturer : seule la vraie
 		// AHP_BuildableTurret en a un (un /turret sur un bâtiment quelconque tire en munitions infinies).
+		// LE POSTE DE TIR A MANIVELLE (#86) charge des REBARS, pas des munitions de tourelle — et il
+		// n'a pas encore d'interface pour le faire à la main. Sans cette branche, son magasin serait
+		// impossible à remplir et l'objet intestable.
+		if (AHP_CrankTurret* CrankTurret = Cast<AHP_CrankTurret>(Buildable))
+		{
+			const int32 AddedRebars = CrankTurret->LoadAmmo(Count);
+			Sender->SendChatMessage(
+				FString::Printf(TEXT("%d rebar(s) charge(s). Magasin : %d."),
+					AddedRebars, CrankTurret->GetAmmoCount()),
+				AddedRebars > 0 ? FLinearColor::Green : FLinearColor::Yellow);
+			return EExecutionStatus::COMPLETED;
+		}
+
 		AHP_BuildableTurret* TurretBuilding = Cast<AHP_BuildableTurret>(Buildable);
 		if (!TurretBuilding)
 		{
 			Sender->SendChatMessage(
-				TEXT("Vise une vraie Tourelle de defense (les autres tirent en munitions infinies)."),
+				TEXT("Vise une vraie Tourelle de defense, ou un poste de tir a manivelle."),
 				FLinearColor::Yellow);
 			return EExecutionStatus::UNCOMPLETED;
 		}

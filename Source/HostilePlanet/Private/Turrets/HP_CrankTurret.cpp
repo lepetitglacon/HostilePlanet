@@ -397,6 +397,18 @@ FVector AHP_CrankTurret::GetMuzzleLocation() const
 	return BarrelMesh->GetComponentLocation() + BarrelMesh->GetForwardVector() * 150.f;
 }
 
+int32 AHP_CrankTurret::LoadAmmo(int32 Count)
+{
+	if (!AmmoInventory || !RebarClass || Count <= 0)
+	{
+		return 0;
+	}
+
+	// `allowPartialAdd` : un magasin presque plein accepte ce qu'il peut au lieu de tout refuser —
+	// on veut savoir combien est entré, pas se faire renvoyer un échec binaire.
+	return AmmoInventory->AddStack(FInventoryStack(Count, RebarClass), /*allowPartialAdd=*/true);
+}
+
 int32 AHP_CrankTurret::GetAmmoCount() const
 {
 	return (AmmoInventory && RebarClass) ? AmmoInventory->GetNumItems(RebarClass) : 0;

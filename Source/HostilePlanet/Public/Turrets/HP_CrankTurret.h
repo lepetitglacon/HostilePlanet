@@ -127,6 +127,16 @@ public:
 	UFUNCTION(BlueprintPure, Category = "HostilePlanet|CrankTurret")
 	UFGInventoryComponent* GetAmmoInventory() const { return AmmoInventory; }
 
+	/**
+	 * Charge des rebars dans le magasin ; rend le nombre réellement ajouté.
+	 *
+	 * PROVISOIRE — c'est le cheat `/turret ammo` qui l'appelle. Le vrai chargement (interface au
+	 * survol, ou convoyeur) reste à faire : sans lui, le magasin est impossible à remplir en jeu
+	 * puisque E prend les commandes au lieu d'ouvrir un inventaire.
+	 */
+	UFUNCTION(BlueprintCallable, Category = "HostilePlanet|CrankTurret")
+	int32 LoadAmmo(int32 Count);
+
 	/** Le joueur aux commandes, ou null. */
 	UFUNCTION(BlueprintPure, Category = "HostilePlanet|CrankTurret")
 	AFGCharacterPlayer* GetOperator() const { return Operator.Get(); }

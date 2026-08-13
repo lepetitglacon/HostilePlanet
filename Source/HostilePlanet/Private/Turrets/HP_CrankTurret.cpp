@@ -51,6 +51,14 @@ AHP_CrankTurret::AHP_CrankTurret()
 	BarrelMesh->SetupAttachment(YawMesh);
 	BarrelMesh->SetRelativeLocation(FVector(60.f, 0.f, 0.f));
 
+	// LE MAGASIN : sur le SOCLE, pas sur la tête — on recharge une tourelle par le côté, elle ne
+	// promène pas sa caisse de munitions en pivotant. C'est aussi ce qui le rend visable de façon
+	// stable, quelle que soit l'orientation du canon.
+	AmmoBoxMesh = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("AmmoBoxMesh"));
+	AmmoBoxMesh->SetupAttachment(BaseMesh);
+	AmmoBoxMesh->SetRelativeLocation(FVector(0.f, 70.f, 20.f));
+	AmmoBoxMesh->SetRelativeScale3D(FVector(0.5f));
+
 	// LE POSTE DE TIR, accroché à la TÊTE et non au socle : c'est ce qui fait tourner le joueur
 	// AUTOUR de la tourelle quand il vise. Une manivelle, on en fait le tour en la manœuvrant.
 	OperatorAnchor = CreateDefaultSubobject<USceneComponent>(TEXT("OperatorAnchor"));
@@ -63,6 +71,7 @@ AHP_CrankTurret::AHP_CrankTurret()
 		BaseMesh->SetStaticMesh(RotorMesh.Object);
 		YawMesh->SetStaticMesh(RotorMesh.Object);
 		BarrelMesh->SetStaticMesh(RotorMesh.Object);
+		AmmoBoxMesh->SetStaticMesh(RotorMesh.Object);
 		BaseMesh->SetWorldScale3D(FVector(2.f));
 	}
 
@@ -71,6 +80,9 @@ AHP_CrankTurret::AHP_CrankTurret()
 	BaseMesh->SetCollisionEnabled(ECollisionEnabled::QueryAndPhysics);
 	YawMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 	BarrelMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	// Le magasin doit être VISABLE pour qu'on puisse le distinguer du reste : sans collision de
+	// requête, le trace du joueur le traverserait et on ne saurait jamais qu'il le regarde.
+	AmmoBoxMesh->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
 
 	// Hologramme : obligatoire, sinon cliquer l'objet dans le menu de construction crashe le jeu.
 	mHologramClass = AFGBuildableHologram::StaticClass();
@@ -154,6 +166,14 @@ void AHP_CrankTurret::UpdateUseState_Implementation(AFGCharacterPlayer* byCharac
 
 FText AHP_CrankTurret::GetLookAtDecription_Implementation(AFGCharacterPlayer* byCharacter, const FUseState& state) const
 {
+	// L'invite doit dire ce que CETTE pièce fait : c'est elle qui apprend au joueur que la tourelle
+	// a deux zones, sans qu'on ait à l'écrire nulle part.
+	if (state.UseComponent && state.UseComponent == AmmoBoxMesh)
+	{
+		return FText::FromString(FString::Printf(
+			TEXT("Charger des rebars  (magasin : %d)"), GetAmmoCount()));
+	}
+
 	if (Operator.IsValid())
 	{
 		return Operator.Get() == byCharacter
@@ -169,6 +189,16 @@ void AHP_CrankTurret::OnUse_Implementation(AFGCharacterPlayer* byCharacter, cons
 {
 	if (!byCharacter)
 	{
+		return;
+	}
+
+	// DEUX ZONES, COMME UN VÉHICULE DU JEU : le magasin se recharge, le reste se pilote — exactement
+	// le coffre et le siège d'un camion. `FUseState::UseComponent` dit laquelle le joueur visait.
+	if (state.UseComponent && state.UseComponent == AmmoBoxMesh)
+	{
+		const int32 Loaded = LoadAmmoFrom(byCharacter);
+		UE_LOG(LogHPCrankTurret, Log, TEXT("[HP] Tourelle a manivelle : %d rebar(s) charge(s), magasin %d."),
+			Loaded, GetAmmoCount());
 		return;
 	}
 
@@ -407,6 +437,37 @@ int32 AHP_CrankTurret::LoadAmmo(int32 Count)
 	// `allowPartialAdd` : un magasin presque plein accepte ce qu'il peut au lieu de tout refuser —
 	// on veut savoir combien est entré, pas se faire renvoyer un échec binaire.
 	return AmmoInventory->AddStack(FInventoryStack(Count, RebarClass), /*allowPartialAdd=*/true);
+}
+
+int32 AHP_CrankTurret::LoadAmmoFrom(AFGCharacterPlayer* Character)
+{
+	if (!Character || !AmmoInventory || !RebarClass)
+	{
+		return 0;
+	}
+
+	UFGInventoryComponent* PlayerInventory = Character->GetInventory();
+	if (!PlayerInventory)
+	{
+		return 0;
+	}
+
+	// Ce que le joueur porte, borné par ce que le magasin peut encore prendre : on ne lui vide pas
+	// les poches pour rien, et on ne prétend pas avoir chargé ce qui n'est pas entré.
+	const int32 Owned = PlayerInventory->GetNumItems(RebarClass);
+	if (Owned <= 0)
+	{
+		return 0;
+	}
+
+	const int32 Loaded = AmmoInventory->AddStack(
+		FInventoryStack(Owned, RebarClass), /*allowPartialAdd=*/true);
+	if (Loaded > 0)
+	{
+		PlayerInventory->Remove(RebarClass, Loaded);
+	}
+
+	return Loaded;
 }
 
 int32 AHP_CrankTurret::GetAmmoCount() const

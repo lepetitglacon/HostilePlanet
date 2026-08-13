@@ -137,6 +137,10 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "HostilePlanet|CrankTurret")
 	int32 LoadAmmo(int32 Count);
 
+	/** Vide les rebars de l'inventaire du joueur dans le magasin. Rend le nombre transféré. */
+	UFUNCTION(BlueprintCallable, Category = "HostilePlanet|CrankTurret")
+	int32 LoadAmmoFrom(AFGCharacterPlayer* Character);
+
 	/** Le joueur aux commandes, ou null. */
 	UFUNCTION(BlueprintPure, Category = "HostilePlanet|CrankTurret")
 	AFGCharacterPlayer* GetOperator() const { return Operator.Get(); }
@@ -212,6 +216,16 @@ private:
 	/** Bascule en site (pitch) — d'où part le tir. */
 	UPROPERTY()
 	TObjectPtr<UStaticMeshComponent> BarrelMesh;
+
+	/**
+	 * LE MAGASIN, une pièce à part sur le socle — et c'est tout l'intérêt : regarder CETTE pièce et
+	 * appuyer sur E recharge, regarder le reste prend les commandes.
+	 *
+	 * Même principe que les véhicules du jeu : le coffre d'un camion et son siège sont deux zones
+	 * distinctes du même objet. `FUseState::UseComponent` dit laquelle le joueur vise.
+	 */
+	UPROPERTY()
+	TObjectPtr<UStaticMeshComponent> AmmoBoxMesh;
 
 	/**
 	 * LE POSTE DE TIR : un point accroché à la TÊTE, donc solidaire de la rotation.

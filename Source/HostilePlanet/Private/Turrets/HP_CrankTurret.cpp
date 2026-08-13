@@ -1,5 +1,6 @@
 #include "Turrets/HP_CrankTurret.h"
 
+#include "Components/SkeletalMeshComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Creature/FGCreature.h"
 #include "EnhancedInputComponent.h"
@@ -11,6 +12,9 @@
 #include "FGPlayerController.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/DamageType.h"
+#include "AkAudioEvent.h"
+#include "AkGameplayStatics.h"
+#include "DamageTypes/FGDamageType.h"
 #include "FGHUD.h"
 #include "Hologram/FGBuildableHologram.h"
 #include "InputAction.h"
@@ -139,6 +143,23 @@ void AHP_CrankTurret::BeginPlay()
 		OperatorAnchor->SetRelativeLocation(OperatorOffset);
 	}
 
+	// Son et impact : `LoadObject`/`LoadClass` au BeginPlay, JAMAIS ConstructorHelpers hors
+	// constructeur. Ces assets vivent dans le pak du jeu et pas dans le projet — on les résout donc
+	// au runtime, et leur absence ne casse rien (tir muet, mais tir).
+	FireSound = LoadObject<UAkAudioEvent>(nullptr,
+		TEXT("/Game/WwiseAudio/Events/Equipment/RebarGun/Play_RebarGun_Fire.Play_RebarGun_Fire"));
+	if (!FireSound)
+	{
+		// Repli sur un event dont on est SÛR qu'il existe : le katana s'en sert déjà.
+		FireSound = LoadObject<UAkAudioEvent>(nullptr,
+			TEXT("/Game/WwiseAudio/Events/Equipment/RebarGun/Play_RebarGun_StunFire.Play_RebarGun_StunFire"));
+	}
+
+	// Le type de dégâts du jeu porte les ÉTINCELLES, le décal et le son de choc. C'est ce qui rend
+	// l'impact visible, exactement comme pour le fusil et le katana.
+	ImpactDamageClass = LoadClass<UFGDamageType>(nullptr,
+		TEXT("/Game/FactoryGame/-Shared/Blueprint/DamageTypes/BP_PointDamageType_Energy.BP_PointDamageType_Energy_C"));
+
 	// Un seul type accepté : c'est le magasin d'une arme, pas un coffre. Sans la restriction, on
 	// pourrait y ranger du minerai et croire avoir rechargé.
 	if (UFGInventoryComponent* Magazine = GetAmmoInventory())
@@ -265,8 +286,21 @@ void AHP_CrankTurret::StartOperating(AFGCharacterPlayer* Character)
 	if (UCharacterMovementComponent* Movement = Character->GetCharacterMovement())
 	{
 		Movement->DisableMovement();
+		// La VÉLOCITÉ aussi : `DisableMovement` arrête de déplacer le personnage mais lui laisse sa
+		// vitesse résiduelle, dont l'animation continue de se nourrir. Sans ça, le pionnier court
+		// sur place au poste de tir.
+		Movement->Velocity = FVector::ZeroVector;
+		Movement->StopMovementImmediately();
 	}
 	Character->SetActorLocation(GetOperatorLocation(), /*bSweep=*/false);
+
+	// GELER L'ANIMATION. Comme dans un véhicule : le personnage n'est plus un pionnier qui marche,
+	// c'est une pose fixe posée à un endroit. On met en pause l'arbre d'animation plutôt que de
+	// chercher un montage « assis » qui n'existe pas pour cette posture.
+	if (USkeletalMeshComponent* Mesh = Character->GetMesh())
+	{
+		Mesh->bPauseAnims = true;
+	}
 
 	// 2. La 3ᵉ personne, avec la caméra QUI MARCHE : la sienne. C'est ce que le détour par
 	//    AFGVehicle promettait sans jamais y arriver.
@@ -318,6 +352,13 @@ void AHP_CrankTurret::StopOperating()
 	if (AFGPlayerController* PlayerController = Cast<AFGPlayerController>(Character->GetController()))
 	{
 		DisableInput(PlayerController);
+	}
+
+	// Rendre l'animation AVANT le déplacement : un personnage qui remarche avec son arbre
+	// d'animation en pause glisserait au sol comme un mannequin.
+	if (USkeletalMeshComponent* Mesh = Character->GetMesh())
+	{
+		Mesh->bPauseAnims = false;
 	}
 
 	if (UCharacterMovementComponent* Movement = Character->GetCharacterMovement())
@@ -525,6 +566,13 @@ void AHP_CrankTurret::FireOnce()
 	Magazine->Remove(RebarClass, 1);
 	++Shots;
 
+	// Le coup de feu se joue TOUJOURS, touché ou raté : c'est le retour qui dit au joueur que la
+	// manivelle mord et que sa munition est partie.
+	if (FireSound)
+	{
+		UAkGameplayStatics::PostAkEventAtLocation(World, FireSound, GetMuzzleLocation(), GetActorRotation());
+	}
+
 	// HITSCAN et pas projectile : ici c'est le JOUEUR qui vise, la sanction doit être immédiate et
 	// lisible. Un projectile à tête chercheuse viserait à sa place, un projectile balistique
 	// demanderait de compenser la vitesse — deux façons de reprendre ce qu'on lui donne en le
@@ -557,7 +605,12 @@ void AHP_CrankTurret::FireOnce()
 		return;
 	}
 
-	Health->TakeDamage(Creature, Damage, GetDefault<UDamageType>(), nullptr, this);
+	// Le type de dégâts VANILLA plutôt qu'un UDamageType nu : il porte les étincelles, le décal et
+	// le son de choc du jeu. C'est ce qui montre l'impact, comme pour le fusil.
+	const UDamageType* ImpactDamage = ImpactDamageClass
+		? GetDefault<UDamageType>(ImpactDamageClass)
+		: GetDefault<UDamageType>();
+	Health->TakeDamage(Creature, Damage, ImpactDamage, nullptr, this);
 
 	if (Health->IsDead())
 	{

@@ -110,6 +110,18 @@ public:
 	UPROPERTY()
 	TSubclassOf<class UFGInteractWidget> StorageWidgetClass;
 
+	/** Son du coup de feu. Résolu au BeginPlay : l'event vit dans le pak du jeu, pas dans le projet. */
+	UPROPERTY()
+	TObjectPtr<class UAkAudioEvent> FireSound;
+
+	/**
+	 * Le type de dégâts VANILLA appliqué à l'impact, et pas un `UDamageType` nu : c'est LUI qui
+	 * porte les étincelles, le décal et le son de choc du jeu. Sans lui, la créature perd des PV en
+	 * silence et rien ne montre où la balle a frappé.
+	 */
+	UPROPERTY()
+	TSubclassOf<class UFGDamageType> ImpactDamageClass;
+
 	/**
 	 * Où le tireur se tient, RELATIVEMENT À LA TÊTE qui pivote — pas à la tourelle.
 	 *

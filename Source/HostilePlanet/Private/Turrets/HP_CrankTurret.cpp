@@ -133,6 +133,19 @@ void AHP_CrankTurret::UpdateUseState_Implementation(AFGCharacterPlayer* byCharac
 	Super::UpdateUseState_Implementation(byCharacter, atLocation, componentHit, out_useState);
 }
 
+FText AHP_CrankTurret::GetLookAtDecription_Implementation(AFGCharacterPlayer* byCharacter, const FUseState& state) const
+{
+	if (Operator.IsValid())
+	{
+		return Operator.Get() == byCharacter
+			? FText::FromString(TEXT("Lacher les commandes"))
+			: FText::FromString(TEXT("Occupee"));
+	}
+
+	return FText::FromString(FString::Printf(
+		TEXT("Prendre les commandes  (%d rebars)"), GetAmmoCount()));
+}
+
 void AHP_CrankTurret::OnUse_Implementation(AFGCharacterPlayer* byCharacter, const FUseState& state)
 {
 	if (!byCharacter)

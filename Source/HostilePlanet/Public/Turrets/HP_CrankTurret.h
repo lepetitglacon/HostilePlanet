@@ -136,6 +136,21 @@ protected:
 	virtual void OnUse_Implementation(AFGCharacterPlayer* byCharacter, const FUseState& state) override;
 	virtual void UpdateUseState_Implementation(AFGCharacterPlayer* byCharacter, const FVector& atLocation,
 		UPrimitiveComponent* componentHit, FUseState& out_useState) override;
+
+	/**
+	 * ⚠️ SANS CETTE SURCHARGE, LE JEU NE PROPOSE MÊME PAS D'APPUYER SUR E.
+	 *
+	 * `AFGBuildable::IsUseable_Implementation()` rend `mIsUseable`, un champ **privé** initialisé à
+	 * `false` et sans setter : en C++ pur, on ne peut pas le passer à vrai. C'est pour ça que la
+	 * tourelle automatique du mod coche « Is Useable » sur sa coquille Blueprint.
+	 *
+	 * La méthode, elle, est virtuelle — la surcharger court-circuite le champ et évite d'imposer un
+	 * Blueprint juste pour un booléen.
+	 */
+	virtual bool IsUseable_Implementation() const override { return true; }
+
+	/** Le texte affiché quand on regarde la tourelle. Sans lui, l'invite d'interaction est vide. */
+	virtual FText GetLookAtDecription_Implementation(AFGCharacterPlayer* byCharacter, const FUseState& state) const override;
 	//~ End IFGUseableInterface
 
 private:

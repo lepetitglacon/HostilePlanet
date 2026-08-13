@@ -1,7 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
-#include "Buildables/FGBuildable.h"
+#include "Buildables/FGBuildableStorage.h"
 #include "HP_CrankTurret.generated.h"
 
 class AFGCharacterPlayer;
@@ -40,6 +40,13 @@ class UStaticMeshComponent;
  * Et tout ce que `AFGBuildable` apporte — pose, démontage, sauvegarde, clearance — est un terrain
  * qu'on maîtrise déjà ici (tourelle auto, nid, poste de maintenance).
  *
+ * POURQUOI `AFGBuildableStorage` ET PAS `AFGBuildable` — pour le MAGASIN, uniquement. Le widget
+ * d'inventaire du jeu (`Widget_Storage`) caste vers `AFGBuildableStorage` : depuis un buildable
+ * ordinaire, la fenêtre s'ouvrirait vide. En héritant du stockage, on obtient l'inventaire géré par
+ * le jeu ET la vraie fenêtre — glisser-déposer, « tout prendre », tri — sans écrire une ligne d'UI.
+ * La couche « usine » qui vient avec ne sert à rien ici et ne coûte rien : sans connecteur
+ * électrique, la tourelle ne consomme pas de courant, ce que l'issue exige.
+ *
  * CE QU'ELLE N'EST PAS — elle n'acquiert AUCUNE cible et ne s'inscrit PAS au
  * `AHP_TargetingSubsystem` (#54). C'est le joueur qui vise. Tout automatisme ici détruirait la
  * raison d'être de l'objet.
@@ -56,7 +63,7 @@ class UStaticMeshComponent;
  * Deux repères posés à l'œil dans Blender valent mieux que deux offsets devinés ici.
  */
 UCLASS()
-class HOSTILEPLANET_API AHP_CrankTurret : public AFGBuildable
+class HOSTILEPLANET_API AHP_CrankTurret : public AFGBuildableStorage
 {
 	GENERATED_BODY()
 
@@ -99,9 +106,9 @@ public:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "HostilePlanet|CrankTurret")
 	float TraverseSpeed = 120.f;
 
-	/** Emplacements de rebars du magasin. */
-	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "HostilePlanet|CrankTurret")
-	int32 AmmoSlots = 1;
+	/** La classe de widget ouverte devant le magasin. Le coffre vanilla, résolu au constructeur. */
+	UPROPERTY()
+	TSubclassOf<class UFGInteractWidget> StorageWidgetClass;
 
 	/**
 	 * Où le tireur se tient, RELATIVEMENT À LA TÊTE qui pivote — pas à la tourelle.
@@ -124,8 +131,9 @@ public:
 	UFUNCTION(BlueprintPure, Category = "HostilePlanet|CrankTurret")
 	int32 GetAmmoCount() const;
 
+	/** Le magasin, c'est l'inventaire de stockage du jeu — celui que la fenêtre affiche. */
 	UFUNCTION(BlueprintPure, Category = "HostilePlanet|CrankTurret")
-	UFGInventoryComponent* GetAmmoInventory() const { return AmmoInventory; }
+	UFGInventoryComponent* GetAmmoInventory() const;
 
 	/**
 	 * Charge des rebars dans le magasin ; rend le nombre réellement ajouté.
@@ -236,13 +244,6 @@ private:
 	 */
 	UPROPERTY()
 	TObjectPtr<USceneComponent> OperatorAnchor;
-
-	/**
-	 * Le magasin. Rempli à la main AVANT la vague : la tourelle ne pioche pas dans l'inventaire du
-	 * joueur en plein combat — on prépare sa défense, ou on la subit.
-	 */
-	UPROPERTY(SaveGame)
-	TObjectPtr<UFGInventoryComponent> AmmoInventory;
 
 	UPROPERTY()
 	TSubclassOf<class UFGItemDescriptor> RebarClass;

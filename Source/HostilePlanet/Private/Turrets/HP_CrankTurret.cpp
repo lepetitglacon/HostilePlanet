@@ -11,6 +11,7 @@
 #include "FGPlayerController.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/DamageType.h"
+#include "FGHUD.h"
 #include "Hologram/FGBuildableHologram.h"
 #include "InputAction.h"
 #include "Resources/FGItemDescriptor.h"
@@ -87,7 +88,20 @@ AHP_CrankTurret::AHP_CrankTurret()
 	// Hologramme : obligatoire, sinon cliquer l'objet dans le menu de construction crashe le jeu.
 	mHologramClass = AFGBuildableHologram::StaticClass();
 
-	AmmoInventory = CreateDefaultSubobject<UFGInventoryComponent>(TEXT("AmmoInventory"));
+	// Le magasin est l'inventaire de STOCKAGE du jeu (`mStorageInventory`, créé par la classe de
+	// base) : deux emplacements suffisent pour des rebars, et c'est lui que la fenêtre affichera.
+	mInventorySizeX = 2;
+	mInventorySizeY = 1;
+
+	// La fenêtre du coffre vanilla. Elle caste vers `AFGBuildableStorage` — d'où le choix de la
+	// classe de base. On l'ouvre nous-mêmes (`AFGHUD::OpenInteractUI`, publique) parce que le champ
+	// `mInteractWidgetSoftClass` du buildable est PRIVÉ et ne se règle que sur une coquille BP.
+	static ConstructorHelpers::FClassFinder<UFGInteractWidget> StorageWidget(
+		TEXT("/Game/FactoryGame/Buildable/-Shared/Widgets/Widget_Storage.Widget_Storage_C"));
+	if (StorageWidget.Succeeded())
+	{
+		StorageWidgetClass = StorageWidget.Class;
+	}
 
 	// ---- Les entrées ----
 	// On se branche sur les actions DU JOUEUR : il tirera et sortira avec ses propres touches,
@@ -125,16 +139,15 @@ void AHP_CrankTurret::BeginPlay()
 		OperatorAnchor->SetRelativeLocation(OperatorOffset);
 	}
 
-	if (AmmoInventory)
+	// Un seul type accepté : c'est le magasin d'une arme, pas un coffre. Sans la restriction, on
+	// pourrait y ranger du minerai et croire avoir rechargé.
+	if (UFGInventoryComponent* Magazine = GetAmmoInventory())
 	{
-		AmmoInventory->Resize(FMath::Max(1, AmmoSlots));
 		if (RebarClass)
 		{
-			// Un seul type accepté : c'est le magasin d'une arme, pas un coffre. Sans la
-			// restriction, on pourrait y ranger du minerai et croire avoir rechargé.
-			for (int32 Index = 0; Index < AmmoInventory->GetSizeLinear(); ++Index)
+			for (int32 Index = 0; Index < Magazine->GetSizeLinear(); ++Index)
 			{
-				AmmoInventory->SetAllowedItemOnIndex(Index, RebarClass);
+				Magazine->SetAllowedItemOnIndex(Index, RebarClass);
 			}
 		}
 		else
@@ -196,9 +209,24 @@ void AHP_CrankTurret::OnUse_Implementation(AFGCharacterPlayer* byCharacter, cons
 	// le coffre et le siège d'un camion. `FUseState::UseComponent` dit laquelle le joueur visait.
 	if (state.UseComponent && state.UseComponent == AmmoBoxMesh)
 	{
+		// La vraie fenêtre d'inventaire du jeu : glisser-déposer, « tout prendre », tri. Seul un
+		// contrôleur LOCAL peut créer un widget — sur un serveur dédié, il n'y a rien à ouvrir.
+		APlayerController* PlayerController = Cast<APlayerController>(byCharacter->GetController());
+		if (StorageWidgetClass && PlayerController && PlayerController->IsLocalPlayerController())
+		{
+			if (AFGHUD* Hud = Cast<AFGHUD>(PlayerController->GetHUD()))
+			{
+				Hud->OpenInteractUI(StorageWidgetClass, this);
+				return;
+			}
+		}
+
+		// Repli si la fenêtre manque : on transfère quand même, plutôt que de ne rien faire du tout
+		// devant un joueur qui vient d'appuyer sur une touche.
 		const int32 Loaded = LoadAmmoFrom(byCharacter);
-		UE_LOG(LogHPCrankTurret, Log, TEXT("[HP] Tourelle a manivelle : %d rebar(s) charge(s), magasin %d."),
-			Loaded, GetAmmoCount());
+		UE_LOG(LogHPCrankTurret, Warning,
+			TEXT("[HP] Tourelle a manivelle : fenetre indisponible, %d rebar(s) transfere(s) directement."),
+			Loaded);
 		return;
 	}
 
@@ -429,19 +457,28 @@ FVector AHP_CrankTurret::GetMuzzleLocation() const
 
 int32 AHP_CrankTurret::LoadAmmo(int32 Count)
 {
-	if (!AmmoInventory || !RebarClass || Count <= 0)
+	UFGInventoryComponent* Magazine = GetAmmoInventory();
+	if (!Magazine || !RebarClass || Count <= 0)
 	{
 		return 0;
 	}
 
 	// `allowPartialAdd` : un magasin presque plein accepte ce qu'il peut au lieu de tout refuser —
 	// on veut savoir combien est entré, pas se faire renvoyer un échec binaire.
-	return AmmoInventory->AddStack(FInventoryStack(Count, RebarClass), /*allowPartialAdd=*/true);
+	return Magazine->AddStack(FInventoryStack(Count, RebarClass), /*allowPartialAdd=*/true);
+}
+
+UFGInventoryComponent* AHP_CrankTurret::GetAmmoInventory() const
+{
+	// `GetStorageInventory()` n'est pas const côté jeu : on retire la constance de `this` plutôt que
+	// de dupliquer un pointeur qui pourrait diverger de celui de la classe de base.
+	return const_cast<AHP_CrankTurret*>(this)->GetStorageInventory();
 }
 
 int32 AHP_CrankTurret::LoadAmmoFrom(AFGCharacterPlayer* Character)
 {
-	if (!Character || !AmmoInventory || !RebarClass)
+	UFGInventoryComponent* Magazine = GetAmmoInventory();
+	if (!Character || !Magazine || !RebarClass)
 	{
 		return 0;
 	}
@@ -460,7 +497,7 @@ int32 AHP_CrankTurret::LoadAmmoFrom(AFGCharacterPlayer* Character)
 		return 0;
 	}
 
-	const int32 Loaded = AmmoInventory->AddStack(
+	const int32 Loaded = Magazine->AddStack(
 		FInventoryStack(Owned, RebarClass), /*allowPartialAdd=*/true);
 	if (Loaded > 0)
 	{
@@ -472,18 +509,20 @@ int32 AHP_CrankTurret::LoadAmmoFrom(AFGCharacterPlayer* Character)
 
 int32 AHP_CrankTurret::GetAmmoCount() const
 {
-	return (AmmoInventory && RebarClass) ? AmmoInventory->GetNumItems(RebarClass) : 0;
+	const UFGInventoryComponent* Magazine = GetAmmoInventory();
+	return (Magazine && RebarClass) ? Magazine->GetNumItems(RebarClass) : 0;
 }
 
 void AHP_CrankTurret::FireOnce()
 {
 	UWorld* World = GetWorld();
-	if (!World || !AmmoInventory || !RebarClass || !BarrelMesh)
+	UFGInventoryComponent* Magazine = GetAmmoInventory();
+	if (!World || !Magazine || !RebarClass || !BarrelMesh)
 	{
 		return;
 	}
 
-	AmmoInventory->Remove(RebarClass, 1);
+	Magazine->Remove(RebarClass, 1);
 	++Shots;
 
 	// HITSCAN et pas projectile : ici c'est le JOUEUR qui vise, la sanction doit être immédiate et

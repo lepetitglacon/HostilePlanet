@@ -157,6 +157,11 @@ void AHP_CrankTurret::BeginPlay()
 
 	// Le type de dégâts du jeu porte les ÉTINCELLES, le décal et le son de choc. C'est ce qui rend
 	// l'impact visible, exactement comme pour le fusil et le katana.
+	// Le choc au point d'impact : l'atterrissage du projectile de spitter, déjà utilisé par l'onde
+	// du katana, donc un event dont on sait qu'il existe.
+	ImpactSound = LoadObject<UAkAudioEvent>(nullptr,
+		TEXT("/Game/WwiseAudio/Events/Character/Enemy/Spitter/Play_E_Spitter_Projectile_Land.Play_E_Spitter_Projectile_Land"));
+
 	ImpactDamageClass = LoadClass<UFGDamageType>(nullptr,
 		TEXT("/Game/FactoryGame/-Shared/Blueprint/DamageTypes/BP_PointDamageType_Energy.BP_PointDamageType_Energy_C"));
 
@@ -294,12 +299,22 @@ void AHP_CrankTurret::StartOperating(AFGCharacterPlayer* Character)
 	}
 	Character->SetActorLocation(GetOperatorLocation(), /*bSweep=*/false);
 
-	// GELER L'ANIMATION. Comme dans un véhicule : le personnage n'est plus un pionnier qui marche,
-	// c'est une pose fixe posée à un endroit. On met en pause l'arbre d'animation plutôt que de
-	// chercher un montage « assis » qui n'existe pas pour cette posture.
-	if (USkeletalMeshComponent* Mesh = Character->GetMesh())
+	// RANGER L'ÉQUIPEMENT. C'est ce que fait le jeu quand on monte dans un véhicule — et sans ça, le
+	// clic de tir de la tourelle déclenche AUSSI l'arme tenue en main : le pionnier balance des
+	// coups de katana en manœuvrant sa manivelle.
+	Character->UnEquipAllEquipment();
+
+	// GELER L'ANIMATION, sur le mesh 3ᵉ PERSONNE — c'est celui qu'on voit ici.
+	// ⚠️ `GetMesh()` est le mesh 1ʳᵉ personne (`GetMesh1P()` le renvoie tel quel) : le mettre en
+	// pause ne change rien à ce que le joueur a sous les yeux. Le pionnier continuait donc de
+	// s'animer alors que la pause était bien appliquée — au mauvais squelette.
+	if (USkeletalMeshComponent* Mesh3P = Character->GetMesh3P())
 	{
-		Mesh->bPauseAnims = true;
+		Mesh3P->bPauseAnims = true;
+	}
+	if (USkeletalMeshComponent* Mesh1P = Character->GetMesh1P())
+	{
+		Mesh1P->bPauseAnims = true; // au cas où le joueur rebascule en 1ʳᵉ personne
 	}
 
 	// 2. La 3ᵉ personne, avec la caméra QUI MARCHE : la sienne. C'est ce que le détour par
@@ -356,10 +371,18 @@ void AHP_CrankTurret::StopOperating()
 
 	// Rendre l'animation AVANT le déplacement : un personnage qui remarche avec son arbre
 	// d'animation en pause glisserait au sol comme un mannequin.
-	if (USkeletalMeshComponent* Mesh = Character->GetMesh())
+	if (USkeletalMeshComponent* Mesh3P = Character->GetMesh3P())
 	{
-		Mesh->bPauseAnims = false;
+		Mesh3P->bPauseAnims = false;
 	}
+	if (USkeletalMeshComponent* Mesh1P = Character->GetMesh1P())
+	{
+		Mesh1P->bPauseAnims = false;
+	}
+
+	// Rendre son arme. `ReEquipExistingEquipment` est la fonction que le jeu utilise en sortant
+	// d'un véhicule : elle remet ce que le joueur avait, sans qu'on ait à le mémoriser.
+	Character->ReEquipExistingEquipment();
 
 	if (UCharacterMovementComponent* Movement = Character->GetCharacterMovement())
 	{
@@ -496,6 +519,20 @@ FVector AHP_CrankTurret::GetMuzzleLocation() const
 	return BarrelMesh->GetComponentLocation() + BarrelMesh->GetForwardVector() * 150.f;
 }
 
+void AHP_CrankTurret::PlayImpact(const FVector& Location) const
+{
+	UWorld* World = GetWorld();
+	if (!World || !ImpactSound)
+	{
+		return;
+	}
+
+	// Un son 3D au point d'impact : c'est le retour le plus lisible dont on dispose sans asset de
+	// particules. Les étincelles, elles, viennent du type de dégâts vanilla — donc seulement sur ce
+	// qui encaisse vraiment, c'est-à-dire les créatures.
+	UAkGameplayStatics::PostAkEventAtLocation(World, ImpactSound, Location, FRotator::ZeroRotator);
+}
+
 int32 AHP_CrankTurret::LoadAmmo(int32 Count)
 {
 	UFGInventoryComponent* Magazine = GetAmmoInventory();
@@ -590,13 +627,22 @@ void AHP_CrankTurret::FireOnce()
 	FHitResult Hit;
 	if (!World->LineTraceSingleByChannel(Hit, Start, End, ECC_Visibility, Params))
 	{
+		// Rien dans la portée : la balle se perd. On marque quand même la fin de course, sinon un
+		// tir vers le ciel n'a aucun retour et le joueur croit que l'arme s'est enrayée.
+		PlayImpact(End);
 		return;
 	}
+
+	// L'IMPACT SE JOUE PARTOUT — décor compris. C'est lui qui dit au joueur OÙ sa balle est partie,
+	// et sans lui viser au jugé est impossible : on ne corrige pas un tir qu'on ne voit pas tomber.
+	PlayImpact(Hit.ImpactPoint);
 
 	AFGCreature* Creature = Cast<AFGCreature>(Hit.GetActor());
 	if (!Creature)
 	{
-		return; // décor touché : le rebar est perdu, et c'est très bien ainsi.
+		// Décor ou bâtiment : le rebar est perdu. On ne lui applique AUCUN dégât — un tir raté ne
+		// doit pas démolir l'usine du joueur.
+		return;
 	}
 
 	UFGHealthComponent* Health = Creature->GetHealthComponent();

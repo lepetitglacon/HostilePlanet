@@ -114,6 +114,10 @@ public:
 	UPROPERTY()
 	TObjectPtr<class UAkAudioEvent> FireSound;
 
+	/** Son joué au point d'impact, décor compris — c'est ce qui dit au joueur où sa balle est tombée. */
+	UPROPERTY()
+	TObjectPtr<class UAkAudioEvent> ImpactSound;
+
 	/**
 	 * Le type de dégâts VANILLA appliqué à l'impact, et pas un `UDamageType` nu : c'est LUI qui
 	 * porte les étincelles, le décal et le son de choc du jeu. Sans lui, la créature perd des PV en
@@ -218,6 +222,9 @@ private:
 
 	/** Bout du canon, orienté par la visée. */
 	FVector GetMuzzleLocation() const;
+
+	/** Marque la fin de course de la balle, touche ou non. */
+	void PlayImpact(const FVector& Location) const;
 
 	/** Position monde du poste de tir — dérivée de l'ancre, donc déjà tournée avec la tête. */
 	FVector GetOperatorLocation() const;
